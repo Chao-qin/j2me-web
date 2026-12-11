@@ -1285,11 +1285,25 @@ export function handleSkillDetail(params = {}) {
   return skillDetailResponse(m?.skillDetails || [], u & 0xff);
 }
 
-// r=93 物品详情（ai.a(Vector,byte[]) @6345）
+// r=93 物品详情 / 商店目录（ai.a(Vector,byte[]) @6345）
+//
+// ★ 客户端商店购买链路：r93 返回的每条物品会写入 `bu.ae`（i32，物品定义 id），
+//   购买时 r94 `mid=bu.ae`。所以商店目录必须在这里下发，而不是只在 r80。
+//   `ab/ac/ad` 是三种货币价格（客户端买前会比对 ai.g.J/K/L）。
 export function handleItemDetail(params = {}) {
   const m = mapOf(params);
   const category = Number.parseInt(params.type ?? '1', 10) || 1;
-  return itemDetailResponse(m?.itemDetails || [], category & 0xff, category);
+  const configured = Array.isArray(m?.itemDetails) ? m.itemDetails : [];
+  const rows = configured.length ? configured : shop.listShop(m).map(r => ({
+    ...(r.raw || {}),
+    id: r.defId,
+    name: r.name || r.raw?.name || '',
+    ae: r.defId,      // 客户端购买时回传的 mid
+    aa: r.count,      // 单次购买数量/库存
+    ab: r.price,      // 金币价
+    ac: 0, ad: 0,     // 其它货币价
+  }));
+  return itemDetailResponse(rows, category & 0xff, category & 0xff || 1);
 }
 
 // r=94 技能/物品操作结果（ai.q(byte[]) @6408）
