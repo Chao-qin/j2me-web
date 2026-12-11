@@ -4,6 +4,7 @@
 // 让 WebSocket / 新 Web 前端 / 管理后台有正常的凭据体系。
 import { sessionTokens } from './sessionTokens.js';
 import { presence } from './presence.js';
+import { handleLiveOpsApi } from './liveopsApi.js';
 import { RateLimiter } from './rateLimit.js';
 import { clientIp } from './net.js';
 
@@ -238,6 +239,11 @@ export function handleHttpApi(req, res, pathname, config = {}, deps = {}) {
     }).catch(() => json(req, res, config, 400, { ok: false, error: '请求格式错误' }));
     return true;
   }
+
+  // 运营/社交/经济/GM 的 JSON API（见 liveopsApi.js）。
+  if (handleLiveOpsApi(req, res, pathname, config, {
+    accounts, json, readJson, tokenOf, sessionTokens, presence,
+  })) return true;
 
   json(req, res, config, 404, { ok: false, error: 'not found' });
   return true;

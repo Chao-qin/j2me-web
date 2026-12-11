@@ -48,12 +48,16 @@ const num = (v, def = 0) => {
   return Number.isFinite(n) ? n : def;
 };
 
-/** pid 必须存在（角色存在 = 已创建角色） */
+/** pid 必须存在（角色存在 = 已创建角色），且所属账号未被封禁。 */
 export function requirePlayer(params = {}) {
   const pid = num(params.pid, 0);
   if (!pid) return { code: -2, message: 'missing pid' };
   const acc = DEPS.accounts?.findPlayer?.(pid);
   if (!acc) return { code: -104, message: '角色不存在' };
+  const account = DEPS.accounts?.findAccountByUid?.(acc.uid);
+  if (account?.banned) {
+    return { code: -115, message: account.banReason || '账号已被封禁' };
+  }
   return null;
 }
 
@@ -167,7 +171,26 @@ export const GUARDS = {
   [CMD.BATTLE_AUTO]: [requirePlayer, requirePidOwner],
   [CMD.MAIN_LOGIN]: [requirePlayer, requirePidOwner],
   [CMD.CREATE_PLAYER]: [requireAccountKey],
+  // r64 删除角色：原版会带 un/key，这里复用会话校验。
   [CMD.SESSION_CHECK]: [requireSession],
+  // ── 运营系统（12-11）────────────────────────────────────────────
+  // r94 是商店购买/出售/撤单（客户端 ai.q），必须绑定 pid 归属。
+  [CMD.SKILL_INFO]: [requirePlayer, requirePidOwner],
+  [CMD.SKILL_OP]: [requirePlayer, requirePidOwner],
+  [CMD.SHOP]: [requirePlayer, requirePidOwner],
+  [CMD.AUCTION]: [requirePlayer, requirePidOwner],
+  [CMD.GEM]: [requirePlayer, requirePidOwner],
+  [CMD.TASK]: [requirePlayer, requirePidOwner],
+  [CMD.MAIL]: [requirePlayer, requirePidOwner],
+  [CMD.PET]: [requirePlayer, requirePidOwner],
+  [CMD.MERCENARY]: [requirePlayer, requirePidOwner],
+  [CMD.ARENA_OPPONENTS]: [requirePlayer, requirePidOwner],
+  [CMD.ARENA_INFO]: [requirePlayer, requirePidOwner],
+  [CMD.RANK_48]: [requirePlayer, requirePidOwner],
+  [CMD.RANK_52]: [requirePlayer, requirePidOwner],
+  [CMD.NATION_TEXT]: [requirePlayer, requirePidOwner],
+  [CMD.NATION_INFO]: [requirePlayer, requirePidOwner],
+  [CMD.NATION]: [requirePlayer, requirePidOwner],
 };
 
 /**

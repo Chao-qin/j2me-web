@@ -1115,12 +1115,20 @@ test('r54 区服登录：UTF au + 角色列表', () => {
   assert.equal(p.pos, b.length, 'r54 字节完全消费');
 });
 
-test('r64 删除角色 [64][0][i32]', () => {
-  const b = handleRemovePlayer({ id: '7' });
+test('r64 删除角色 [64][0][i32]，需会话且只能删自己的角色', () => {
+  const acc = accounts.findOrCreate('t64del', 'pw');
+  const p = accounts.createPlayer(acc.uid, 't64del_char').player;
+  // 无会话 → 不删
+  const denied = handleRemovePlayer({ id: String(p.id) });
+  assert.equal(denied.readInt32BE(3), 0);
+  assert.ok(accounts.findPlayer(p.id));
+  // 带 un/key → 删除成功
+  const b = handleRemovePlayer({ id: String(p.id), un: 't64del', key: acc.key });
   assert.equal(b[0], 64);
   assert.equal(b.readInt16BE(1), 0);
-  assert.equal(b.readInt32BE(3), 7);
+  assert.equal(b.readInt32BE(3), Number(p.id));
   assert.equal(b.length, 7);
+  assert.equal(accounts.findPlayer(p.id), null);
 });
 
 test('r69 验证码 [69][0][i32 len][bytes]', () => {

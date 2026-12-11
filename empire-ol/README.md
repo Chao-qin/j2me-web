@@ -61,6 +61,7 @@ empire-ol/
 - **文档**：
   - `CONTENT.md` **内容填充手册**（world.json 字段速查：地图/NPC/怪物/物品/技能/任务）
   - `RUNBOOK.md` 运行手册、环境变量、风险
+  - `LIVEOPS.md` 运营系统 API（商店/任务/邮件/社交/竞技/拍卖/账号/GM）
   - `PROGRESS.md` 进度总览（已完成 / 未做 / 阻塞）
   - `analysis/protocol-commands.md` 65 个命令表
   - `analysis/client-flow.md` 客户端启动与登录时序
@@ -79,7 +80,11 @@ empire-ol/
 - **WebSocket 双栈**：HTTP `/m/h` 保持兼容；新增 `/ws` 网关、token 登录、
   `/api/auth/login`、`/api/me`、`/healthz`、`/api/admin/*` 最小管理 API、
   chat/presence 频道。详见 `WEBSOCKET.md`。
-- **仍未完成**：商店购买、任务进度、社交/公会/邮件/宠物/竞技场等真实业务；
-  技能/怪物/掉落数值表未从原服恢复；内容仍是 2 张演示地图。
+- **运营系统**：金币账本、商店买卖、任务、邮件、好友/公会/国家、宠物、竞技场
+  匹配、拍卖、宝石、账号改密/改名/删角/找回、GM 封禁/补发/回滚/工单/审计。
+  J2ME 侧对应 r80/r94/r107/r47/r43/r45/r48/r52/r55/r64/r68/r79/r91/r92/r95/r96。
+  详见 `LIVEOPS.md`。
+- **仍未完成**：技能/怪物/掉落数值表未从原服恢复（现有为可玩近似值）；
+  内容仍是 2 张演示地图；公会审批/私聊/交易行竞价等原版流程未逆向完整。
 
 详见 `PROGRESS.md` 与 `RUNBOOK.md`。

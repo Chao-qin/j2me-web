@@ -143,6 +143,9 @@ export class AccountStore {
     const existing = this.state.accounts[name];
 
     if (existing) {
+      if (existing.banned) {
+        return { ok: false, error: existing.banReason || '账号已被封禁', code: -115 };
+      }
       const h = AccountStore.#hash(pwd, existing.salt);
       if (h !== existing.pwdHash) {
         return { ok: false, error: '密码错误', code: -104 };
@@ -165,6 +168,7 @@ export class AccountStore {
     this.state.accounts[name] = {
       uid, salt, pwdHash: AccountStore.#hash(pwd, salt), key,
       role: this.roleOf(name),
+      banned: false, banReason: '',
       createdAt: now, lastLoginAt: now,
     };
     this.#markAccount(name);
@@ -205,6 +209,52 @@ export class AccountStore {
     return a.key === key;
   }
 
+  /** 封禁/解封账号（GM）。 */
+  setBanned(un, banned, reason = '') {
+    const a = this.state.accounts[String(un || '').trim()];
+    if (!a) return null;
+    a.banned = !!banned;
+    a.banReason = banned ? String(reason || '').slice(0, 200) : '';
+    this.#markAccount(String(un).trim());
+    this.#save();
+    return { un: String(un).trim(), banned: a.banned, reason: a.banReason };
+  }
+
+  isBanned(un) {
+    return !!this.state.accounts[String(un || '').trim()]?.banned;
+  }
+
+  /** 找回流程用：验证码已在调用方校验，直接重置密码并轮换 key。 */
+  resetPassword(un, newPwd) {
+    const name = String(un || '').trim();
+    const a = this.state.accounts[name];
+    if (!a) return { ok: false, error: '账号不存在', code: -105 };
+    if (!newPwd || String(newPwd).length < 4) return { ok: false, error: '新密码至少 4 位', code: -106 };
+    a.salt = crypto.randomBytes(8).toString('hex');
+    a.pwdHash = AccountStore.#hash(newPwd, a.salt);
+    a.key = crypto.randomBytes(16).toString('hex');
+    this.#markAccount(name);
+    this.#save();
+    return { ok: true, uid: a.uid, key: a.key };
+  }
+
+  /** 改密：旧密码校验通过后换 salt/hash/key，并作废旧 key。 */
+  changePassword(un, oldPwd, newPwd) {
+    const name = String(un || '').trim();
+    const a = this.state.accounts[name];
+    if (!a) return { ok: false, error: '账号不存在', code: -105 };
+    if (!newPwd || String(newPwd).length < 4) return { ok: false, error: '新密码至少 4 位', code: -106 };
+    if (AccountStore.#hash(oldPwd, a.salt) !== a.pwdHash) {
+      return { ok: false, error: '旧密码错误', code: -104 };
+    }
+    a.salt = crypto.randomBytes(8).toString('hex');
+    a.pwdHash = AccountStore.#hash(newPwd, a.salt);
+    a.key = crypto.randomBytes(16).toString('hex');
+    this.#markAccount(name);
+    this.#save();
+    return { ok: true, uid: a.uid, key: a.key };
+  }
+
   // ── 角色 ──
   playersOf(uid) {
     return this.state.players.filter(p => p.uid === String(uid));
@@ -212,6 +262,40 @@ export class AccountStore {
 
   findPlayer(id) {
     return this.state.players.find(p => String(p.id) === String(id)) || null;
+  }
+
+  removePlayer(id) {
+    const i = this.state.players.findIndex(p => String(p.id) === String(id));
+    if (i < 0) return null;
+    const [p] = this.state.players.splice(i, 1);
+    this.dirtyPlayers.delete(String(id));
+    this.#save();
+    return p;
+  }
+
+  renamePlayer(id, name) {
+    const n = String(name || '').trim();
+    if (!n) return { ok: false, error: '角色名不能为空', code: -105 };
+    const p = this.findPlayer(id);
+    if (!p) return { ok: false, error: '角色不存在', code: -104 };
+    if (this.state.players.some(x => x !== p && x.name === n)) {
+      return { ok: false, error: '角色名已被使用', code: -107 };
+    }
+    p.name = n;
+    this.#markPlayer(p.id);
+    this.#save();
+    return { ok: true, player: p };
+  }
+
+  /** GM 回滚：用快照整体替换角色字段，保留 id/uid。 */
+  replacePlayer(id, snapshot) {
+    const i = this.state.players.findIndex(p => String(p.id) === String(id));
+    if (i < 0 || !snapshot) return null;
+    const keep = { id: String(snapshot.id ?? id), uid: String(snapshot.uid) };
+    this.state.players[i] = { ...snapshot, ...keep };
+    this.#markPlayer(keep.id);
+    this.#save();
+    return this.state.players[i];
   }
 
   createPlayer(uid, name, attrs = {}) {

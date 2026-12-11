@@ -1,0 +1,345 @@
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from '../src/index.js';
+import { loadConfig } from '../src/config.js';
+import { accounts } from '../src/handlers.js';
+import { world } from '../src/world.js';
+
+let server;
+let base;
+
+before(async () => {
+  process.env.EMPIRE_SHOW_RESET_CODE = '1';
+  const config = {
+    ...loadConfig({}),
+    host: '127.0.0.1',
+    port: 0,
+    publicAddr: '127.0.0.1:0',
+    captureRequests: false,
+    logLevel: 'silent',
+    authRatePerMin: 1000,
+    wsRatePerSec: 1000,
+  };
+  server = createServer(config);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+  await new Promise(resolve => server.close(resolve));
+  delete process.env.EMPIRE_SHOW_RESET_CODE;
+});
+
+function unique(prefix) {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+async function login(un, pwd = 'pw') {
+  const res = await fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ un, pwd }),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+async function api(path, { token, method = 'GET', body } = {}) {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+function newAccountPlayer(prefix, gold = 1000) {
+  const un = unique(prefix);
+  const acc = accounts.findOrCreate(un, 'pw');
+  const p = accounts.createPlayer(acc.uid, `${prefix}角色${Date.now()}${Math.random().toString(36).slice(2, 4)}`).player;
+  accounts.updatePlayer(p.id, { gold });
+  return { un, acc, p, pid: String(p.id) };
+}
+
+test('API 鉴权：无 token 401，非法 pid 403', async () => {
+  const a = newAccountPlayer('api-auth');
+  const anon = await api(`/api/quests?pid=${a.pid}`);
+  assert.equal(anon.status, 401);
+
+  const loginA = await login(a.un);
+  const b = newAccountPlayer('api-other');
+  const denied = await api(`/api/quests?pid=${b.pid}`, { token: loginA.body.token });
+  assert.equal(denied.status, 403);
+});
+
+test('商店 API：列表 / 购买 / 出售 / 账本', async () => {
+  const a = newAccountPlayer('api-shop');
+  const { body: l } = await login(a.un);
+  const list = await api(`/api/shop?pid=${a.pid}&map=1`, { token: l.token });
+  assert.equal(list.status, 200);
+  assert.ok(list.body.shop.length >= 2);
+  const price = list.body.shop.find(x => x.defId === 513).price;
+
+  const buy = await api('/api/shop/buy', {
+    token: l.token, method: 'POST', body: { pid: a.pid, defId: 513, count: 2 },
+  });
+  assert.equal(buy.status, 200);
+  assert.equal(buy.body.ok, true);
+  assert.equal(buy.body.gold, 1000 - price * 2);
+
+  const sell = await api('/api/shop/sell', {
+    token: l.token, method: 'POST', body: { pid: a.pid, defId: 513, count: 1 },
+  });
+  assert.equal(sell.status, 200);
+  assert.equal(sell.body.gold, 1000 - price * 2 + Math.max(1, Math.floor(price * 0.5)));
+
+  const ledger = await api(`/api/ledger?pid=${a.pid}`, { token: l.token });
+  assert.equal(ledger.body.ok, true);
+  assert.ok(ledger.body.ledger.some(e => e.reason === 'shop_buy'));
+  assert.ok(ledger.body.ledger.some(e => e.reason === 'shop_sell'));
+});
+
+test('任务 API：接取 → 进度 → 领奖', async () => {
+  const a = newAccountPlayer('api-quest');
+  const { body: l } = await login(a.un);
+  const list = await api(`/api/quests?pid=${a.pid}`, { token: l.token });
+  assert.ok(list.body.quests.some(q => q.id === 1001));
+
+  const accept = await api('/api/quests/accept', {
+    token: l.token, method: 'POST', body: { pid: a.pid, id: 1001 },
+  });
+  assert.equal(accept.body.ok, true);
+  assert.equal(accept.body.quest.state, 'active');
+
+  const early = await api('/api/quests/claim', {
+    token: l.token, method: 'POST', body: { pid: a.pid, id: 1001 },
+  });
+  assert.equal(early.status, 400);
+});
+
+test('邮件 API：管理员补发 → 玩家领取', async () => {
+  const admin = newAccountPlayer('api-admin-mail');
+  accounts.state.accounts[admin.un].role = 'admin';
+  accounts.updatePlayer(admin.p.id, { gold: 0 });
+  const { body: al } = await login(admin.un);
+
+  const player = newAccountPlayer('api-mail');
+  const { body: pl } = await login(player.un);
+
+  const sent = await api('/api/admin/mail', {
+    token: al.token, method: 'POST',
+    body: { pid: player.pid, title: '补偿', body: '抱歉', gold: 200, items: [{ defId: 513, count: 1 }] },
+  });
+  assert.equal(sent.status, 200);
+  assert.equal(sent.body.ok, true);
+
+  const inbox = await api(`/api/mail?pid=${player.pid}`, { token: pl.token });
+  assert.equal(inbox.body.mail.length, 1);
+  const mailId = inbox.body.mail[0].id;
+
+  const claim = await api('/api/mail/claim', {
+    token: pl.token, method: 'POST', body: { pid: player.pid, id: mailId },
+  });
+  assert.equal(claim.status, 200);
+  assert.equal(claim.body.result.gold, 200);
+
+  const p = accounts.findPlayer(player.pid);
+  assert.equal(Number(p.gold), 1200);
+});
+
+test('GM API：发放 / 快照 / 回滚 / 封禁 / 审计', async () => {
+  const admin = newAccountPlayer('api-admin-gm');
+  accounts.state.accounts[admin.un].role = 'admin';
+  const { body: al } = await login(admin.un);
+  const target = newAccountPlayer('api-target', 0);
+
+  const grant = await api('/api/admin/grant', {
+    token: al.token, method: 'POST',
+    body: { pid: target.pid, gold: 500, items: [{ defId: 513, count: 2 }], reason: '测试补发' },
+  });
+  assert.equal(grant.status, 200);
+  assert.equal(accounts.findPlayer(target.pid).gold, 500);
+
+  const snap = await api('/api/admin/snapshot', {
+    token: al.token, method: 'POST', body: { pid: target.pid },
+  });
+  assert.equal(snap.body.ok, true);
+
+  // 再发 100，然后回滚到快照（500）
+  await api('/api/admin/grant', {
+    token: al.token, method: 'POST', body: { pid: target.pid, gold: 100 },
+  });
+  assert.equal(accounts.findPlayer(target.pid).gold, 600);
+
+  const rb = await api('/api/admin/rollback', {
+    token: al.token, method: 'POST', body: { pid: target.pid, snapshotId: snap.body.snapshot.id },
+  });
+  assert.equal(rb.body.ok, true);
+  assert.equal(accounts.findPlayer(target.pid).gold, 500);
+
+  const ban = await api('/api/admin/ban', {
+    token: al.token, method: 'POST', body: { pid: target.pid, banned: true, reason: '测试' },
+  });
+  assert.equal(ban.body.ok, true);
+  assert.equal(accounts.findByName(target.un).banned, true);
+
+  const audit = await api('/api/admin/audit?limit=10', { token: al.token });
+  assert.ok(audit.body.audit.some(e => e.action === 'grant'));
+  assert.ok(audit.body.audit.some(e => e.action === 'ban'));
+  assert.ok(audit.body.audit.some(e => e.action === 'rollback'));
+
+  await api('/api/admin/ban', {
+    token: al.token, method: 'POST', body: { pid: target.pid, banned: false },
+  });
+});
+
+test('封禁账号登录被拒绝（-115）', async () => {
+  const a = newAccountPlayer('api-banned-login');
+  accounts.setBanned(a.un, true, '违规');
+  const r = await login(a.un);
+  assert.equal(r.status, 401);
+  assert.equal(r.body.code, -115);
+});
+
+test('账号找回：forgot → reset → 新密码登录', async () => {
+  const a = newAccountPlayer('api-reset');
+  const forgot = await api('/api/auth/forgot', {
+    method: 'POST', body: { un: a.un },
+  });
+  assert.equal(forgot.status, 200);
+  assert.ok(forgot.body.code, '开发模式返回验证码');
+
+  const reset = await api('/api/auth/reset', {
+    method: 'POST', body: { un: a.un, code: forgot.body.code, pwd: 'newpw' },
+  });
+  assert.equal(reset.status, 200);
+  assert.equal(reset.body.reset, true);
+
+  const bad = await login(a.un, 'pw');
+  assert.equal(bad.status, 401);
+  const good = await login(a.un, 'newpw');
+  assert.equal(good.status, 200);
+});
+
+test('账号管理 API：改名 / 改密 / 删角', async () => {
+  const a = newAccountPlayer('api-account');
+  const { body: l } = await login(a.un);
+
+  const renamed = await api('/api/account/rename', {
+    token: l.token, method: 'POST', body: { pid: a.pid, name: `新名字${Date.now()}` },
+  });
+  assert.equal(renamed.status, 200);
+  assert.equal(accounts.findPlayer(a.pid).name, renamed.body.player.name);
+
+  const changed = await api('/api/account/password', {
+    token: l.token, method: 'POST', body: { un: a.un, oldPwd: 'pw', newPwd: 'pw22' },
+  });
+  assert.equal(changed.status, 200);
+  assert.equal((await login(a.un, 'pw')).status, 401);
+  assert.equal((await login(a.un, 'pw22')).status, 200);
+
+  const deleted = await api('/api/account/delete', {
+    token: l.token, method: 'POST', body: { pid: a.pid },
+  });
+  assert.equal(deleted.status, 200);
+  assert.equal(accounts.findPlayer(a.pid), null);
+});
+
+test('拍卖 API：A 上架 → B 购买', async () => {
+  const a = newAccountPlayer('api-auc-a', 100);
+  const b = newAccountPlayer('api-auc-b', 1000);
+  const { body: al } = await login(a.un);
+  const { body: bl } = await login(b.un);
+
+  // 由后台发一件红宝石，避免依赖初始背包内容
+  const admin = newAccountPlayer('api-auc-admin');
+  accounts.state.accounts[admin.un].role = 'admin';
+  const { body: adl } = await login(admin.un);
+  await api('/api/admin/grant', {
+    token: adl.token, method: 'POST', body: { pid: a.pid, items: [{ defId: 513, count: 1 }] },
+  });
+
+  const sold = await api('/api/auction/sell', {
+    token: al.token, method: 'POST', body: { pid: a.pid, defId: 513, count: 1, price: 100 },
+  });
+  assert.equal(sold.status, 200, JSON.stringify(sold.body));
+  const listingId = sold.body.listing.id;
+
+  const list = await api('/api/auction');
+  assert.ok(list.body.auctions.some(x => x.id === listingId));
+
+  const buy = await api('/api/auction/buy', {
+    token: bl.token, method: 'POST', body: { pid: b.pid, listingId },
+  });
+  assert.equal(buy.status, 200, JSON.stringify(buy.body));
+  assert.equal(accounts.findPlayer(b.pid).gold, 900);
+});
+
+test('工单：玩家提交 → 客服回复/关闭', async () => {
+  const player = newAccountPlayer('api-ticket');
+  const { body: pl } = await login(player.un);
+  const created = await api('/api/tickets/create', {
+    token: pl.token, method: 'POST', body: { pid: player.pid, title: '卡住了', body: '进不去地图' },
+  });
+  assert.equal(created.body.ok, true);
+  const id = created.body.ticket.id;
+
+  const admin = newAccountPlayer('api-ticket-admin');
+  accounts.state.accounts[admin.un].role = 'admin';
+  const { body: al } = await login(admin.un);
+
+  const open = await api('/api/admin/tickets?status=open', { token: al.token });
+  assert.ok(open.body.tickets.some(t => t.id === id));
+
+  const reply = await api('/api/admin/tickets/reply', {
+    token: al.token, method: 'POST', body: { id, text: '请重启客户端' },
+  });
+  assert.equal(reply.body.ticket.status, 'replied');
+
+  const close = await api('/api/admin/tickets/close', {
+    token: al.token, method: 'POST', body: { id },
+  });
+  assert.equal(close.body.ticket.status, 'closed');
+});
+
+test('竞技场 API：两人排队可匹配', async () => {
+  const a = newAccountPlayer('api-arena-a');
+  const b = newAccountPlayer('api-arena-b');
+  const { body: al } = await login(a.un);
+  const { body: bl } = await login(b.un);
+
+  const q1 = await api('/api/arena/queue', { token: al.token, method: 'POST', body: { pid: a.pid } });
+  assert.equal(q1.body.matched, false);
+  const q2 = await api('/api/arena/queue', { token: bl.token, method: 'POST', body: { pid: b.pid } });
+  assert.equal(q2.body.matched, true);
+  assert.equal(q2.body.opponent.pid, a.pid);
+});
+
+test('公会 API：创建 / 加入 / 列表', async () => {
+  const a = newAccountPlayer('api-guild-a');
+  const b = newAccountPlayer('api-guild-b');
+  const { body: al } = await login(a.un);
+  const { body: bl } = await login(b.un);
+
+  const created = await api('/api/guilds/create', {
+    token: al.token, method: 'POST', body: { pid: a.pid, name: `公会${Date.now()}` },
+  });
+  assert.equal(created.status, 200);
+  const gid = created.body.guild.id;
+
+  const joined = await api('/api/guilds/join', {
+    token: bl.token, method: 'POST', body: { pid: b.pid, guildId: gid },
+  });
+  assert.equal(joined.body.ok, true);
+  const all = await api('/api/guilds');
+  assert.ok(all.body.guilds.some(g => g.id === gid && g.members.includes(b.pid)));
+});
+
+test('未知 /api 路径返回 404，不落 /m/h', async () => {
+  const res = await fetch(`${base}/api/nope`);
+  assert.equal(res.status, 404);
+  const body = await res.json();
+  assert.equal(body.ok, false);
+});

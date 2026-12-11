@@ -20,7 +20,18 @@ import { fighterOf } from './stats.js';
 import * as skills from './skills.js';
 import { battlePermits, battlePermitMode } from './battlePermit.js';
 import { sessionBindings } from './sessionBinding.js';
+import { sessionTokens } from './sessionTokens.js';
 import { errorResponse } from './protocol.js';
+import * as shop from './shop.js';
+import * as quests from './quests.js';
+import * as mailbox from './mail.js';
+import * as social from './social.js';
+import * as pets from './pets.js';
+import * as arena from './arena.js';
+import * as auction from './auction.js';
+import * as gems from './gems.js';
+import { grantGold, goldOf } from './economy.js';
+import { consumeResetCode } from './recovery.js';
 
 export const accounts = new AccountStore();
 
@@ -1116,10 +1127,61 @@ export function handleQuery28(params) {
 }
 
 // r=107 任务/成就列表（ai.o @ ai.java:3750）
-export function handleTaskList(params) {
-  const m = world.getMap(1);
+// 任务状态来自 player.quests（quests.js）；没有角色时退回内容里的静态任务。
+export function handleTaskList(params = {}) {
+  const m = mapOf(params);
   const type = Number.parseInt(params.type ?? '1', 10);
-  return taskListResponse(m?.tasks || [], type === 1 ? 1 : 0);
+  const acc = accounts.findPlayer(String(params.pid ?? '0'));
+  if (!acc) return taskListResponse(m?.tasks || [], type === 1 ? 1 : 0);
+
+  const rows = quests.listQuests(acc).map(q => {
+    const state = q.state === 'claimed' ? 3 : q.state === 'done' ? 2 : q.state === 'active' ? 1 : 0;
+    const progress = Math.max(0, Math.min(255, Number(q.progress) || 0));
+    const targetText = (q.targetDefIds || []).join(',');
+    const reward = q.reward || {};
+    const itemText = (reward.items || []).map(it => `${it.defId}x${it.count}`).join(' ');
+    return {
+      a: Number(q.id) || 0,
+      b: state,
+      c: q.name ?? '',
+      d: q.desc ?? '',
+      e: targetText,
+      f: progress,
+      g: Number(q.count) || 0,
+      h: `经验${reward.exp ?? 0} 金币${reward.gold ?? 0} ${itemText}`.trim(),
+      i: q.state === 'done' ? 1 : 0,
+      m: Number(reward.exp) || 0,
+      j: Number(reward.gold) || 0,
+      k: Number(reward.items?.[0]?.defId) || 0,
+      l: Number(reward.items?.[0]?.count) || 0,
+      n: q.state === 'claimed' ? '已领取' : q.state === 'done' ? '可领取' : q.state === 'active' ? `${progress}/${q.count}` : '可接取',
+    };
+  });
+  return taskListResponse(rows, type === 1 ? 1 : 0);
+}
+
+// 任务操作（HTTP/WS 调用；协议里 r107 只拉列表）。
+export function handleQuestOp(params = {}) {
+  const pid = String(params.pid ?? '0');
+  const acc = playerFor(pid, mapOf(params));
+  if (!acc) return { ok: false, reason: 'player_missing' };
+  const op = String(params.op ?? '').toLowerCase();
+  const id = Number.parseInt(params.id ?? params.qid ?? '0', 10) || 0;
+  let r;
+  if (op === 'accept') r = quests.accept(acc, id);
+  else if (op === 'claim') r = quests.claim(acc, id);
+  else return { ok: false, reason: 'bad_op' };
+  if (r.ok) {
+    const patch = { quests: acc.quests };
+    if (op === 'claim') {
+      patch.gold = acc.gold; patch.goldLedger = acc.goldLedger;
+      patch.exp = acc.exp; patch.level = acc.level; patch.expMax = acc.expMax;
+      patch.bag = acc.bag; patch.worn = acc.worn;
+      patch.inventory = acc.inventory; patch.equipment = acc.equipment;
+    }
+    accounts.updatePlayer(pid, patch);
+  }
+  return r;
 }
 
 // ★ 修正（12-05）：分发器映射
@@ -1129,28 +1191,69 @@ export function handleTaskList(params) {
 // 之前把 43 当邮件列表、47 当 bv 列表是把 case 号看串了，已按分发器改正。
 export function handlePetDetail(params = {}) {
   const m = mapOf(params);
-  const p = accounts.findPlayer(params.pid) || {};
+  const p = accounts.findPlayer(String(params.pid ?? '0'));
   const ov = m?.petDetail || {};
+  if (p) {
+    const d = pets.toDetail(p);
+    if (d) {
+      return petDetailResponse({
+        id: 1,
+        name: d.name,
+        level: d.level,
+        U: d.hp, V: d.mp, W: d.maxHp, X: d.maxMp,
+        b: d.atk, k: d.def,
+        ...ov,
+      });
+    }
+  }
   return petDetailResponse({
-    id: Number(p.id ?? params.petid ?? 1) || 1,
-    name: p.name ?? ov.name ?? 'Pet',
-    level: p.level ?? ov.level ?? 1,
+    id: Number(p?.id ?? params.petid ?? 1) || 1,
+    name: p?.name ?? ov.name ?? 'Pet',
+    level: p?.level ?? ov.level ?? 1,
     ...ov,
   });
 }
 
-export function handleMail(params) {
-  const m = world.getMap(1);
-  if (params.r === '44') return mailDetailResponse(m?.mailDetail || []);
-  return mailListResponse(m?.mails || []);   // 响应头 47：竞技场列表
+// r=47 邮件/对手列表；r=44 宠物属性详情（int[12]）。
+export function handleMail(params = {}) {
+  const p = accounts.findPlayer(String(params.pid ?? '0'));
+  if (params.r === '44') {
+    if (p) {
+      const d = pets.toDetail(p);
+      if (d) {
+        return mailDetailResponse([1, d.level, d.hp, d.maxHp, d.mp, d.maxMp, d.atk, d.def, d.exp, 0, 0, 0]);
+      }
+    }
+    const m = mapOf(params);
+    return mailDetailResponse(m?.mailDetail || []);
+  }
+  if (p) return mailListResponse(mailbox.protocolRows(p));
+  return mailListResponse(mapOf(params)?.mails || []);   // 响应头 47：竞技场列表
 }
 
 // r=45/46 雇佣兵列表/操作（case 45 → ai.e @2262；case 46 → ai.d/ai.c @2235）
+// 原版「雇佣兵」在单人游戏里就是可召唤的伙伴；这里映射为好友列表。
 export function handleMercenary(params = {}) {
-  const m = world.getMap(1);
+  const m = mapOf(params);
   const r = Number.parseInt(params.r ?? '45', 10);
-  if (r === 46) return simplePlayerListResponse(46, m?.mercenaries || []);
-  return bvListResponse(r, m?.mercenaries || []);
+  const acc = accounts.findPlayer(String(params.pid ?? '0'));
+  let rows = m?.mercenaries || [];
+  if (acc) {
+    rows = social.listFriends(acc)
+      .map(id => accounts.findPlayer(id))
+      .filter(Boolean)
+      .map(f => ({
+        id: Number(f.id) || 0, name: f.name ?? '',
+        level: Number(f.level ?? 1), race: Number(f.race ?? 0),
+        klass: Number(f.klass ?? 0), gender: Number(f.gender ?? 0),
+        hp: Number(f.hp ?? 100), maxHp: maxHpOf(f),
+        mp: Number(f.mp ?? 0), maxMp: maxMpOf(f),
+      }));
+  }
+  if (r === 46) {
+    return simplePlayerListResponse(46, rows.map(f => ({ id: f.id, name: f.name, klass: f.klass, level: f.level })));
+  }
+  return bvListResponse(r, rows);
 }
 
 // ── 第六批：分发器剩余可解析命令（12-05 续）───────────────────────
@@ -1159,6 +1262,26 @@ export function handleMercenary(params = {}) {
 export function handleSkillDetail(params = {}) {
   const m = mapOf(params);
   const u = Number.parseInt(params.type ?? '0', 10) || 0;
+  const acc = accounts.findPlayer(String(params.pid ?? '0'));
+  if (acc) {
+    const learned = skills.learnedOf(acc);
+    const ids = learned.length ? learned.map(s => s.id) : skills.allSkillDefs().map(s => s.id);
+    const rows = ids.map(id => {
+      const def = skills.skillDef(id);
+      if (!def) return null;
+      const owned = learned.find(s => s.id === id);
+      return {
+        a: def.id, d: def.name, e: def.kind,
+        b: def.attackType, c: def.round,
+        o: def.useMP, p: def.maxLevel,
+        f: def.power1, g: def.powerValue1, h: def.power2, i: def.powerValue2,
+        j: def.crit, k: 0, l: 0, m: 0, n: 0, q: 0, r: 0, s: 0, t: 0,
+        u: owned?.level ?? 0, v: 0,
+        w: owned ? 1 : 0, x: def.reqLevel ?? 1, y: 0, z: def.useMP,
+      };
+    }).filter(Boolean);
+    if (rows.length) return skillDetailResponse(rows, u & 0xff);
+  }
   return skillDetailResponse(m?.skillDetails || [], u & 0xff);
 }
 
@@ -1170,8 +1293,60 @@ export function handleItemDetail(params = {}) {
 }
 
 // r=94 技能/物品操作结果（ai.q(byte[]) @6408）
+//
+// 商店买卖走这里：客户端 bi.java:15891 发 `r=94&op=1&mid=<商品id>`（购买），
+// bi.java:15735 发 `op=2&mid=<商品id>`（出售），op=3 带入 `&pos=` 用于个人摊位，
+// op=4 是拍卖撤单（bi.java:1198，对象类型 au）。
+// 响应里的 action 决定客户端提示文案：1=购买 2=出售 3=上架 4=撤单。
 export function handleCommandResult(params = {}) {
-  return commandResultResponse({ action: 1 });
+  const pid = String(params.pid ?? '0');
+  const m = mapOf(params);
+  const acc = pid ? playerFor(pid, m) : null;
+  // 协议结构测试/无 pid 的探测包：回无副作用的成功动作。
+  if (!acc) return commandResultResponse({ action: 1 });
+  const op = Number.parseInt(params.op ?? '0', 10) || 0;
+  const defId = Number.parseInt(params.mid ?? params.id ?? '0', 10) || 0;
+  const rawCount = Number.parseInt(params.cnt ?? '0', 10) || 0;
+  const count = rawCount > 0 ? rawCount : 1;
+  if (!defId) return commandResultResponse({ action: 0 });
+
+  if (op === 1) {
+    const res = shop.buy(acc, m, { defId, count });
+    if (!res.ok) return commandResultResponse({ action: 0 });
+    persistItems(acc);
+    accounts.updatePlayer(pid, { gold: acc.gold, goldLedger: acc.goldLedger });
+    return commandResultResponse({ action: 1, n3: res.total, item: res.item });
+  }
+  if (op === 2) {
+    const res = shop.sell(acc, m, { defId, count });
+    if (!res.ok) return commandResultResponse({ action: 0 });
+    persistItems(acc);
+    accounts.updatePlayer(pid, { gold: acc.gold, goldLedger: acc.goldLedger });
+    return commandResultResponse({ action: 2, n3: res.total });
+  }
+  if (op === 3) {
+    // 个人摊位：当前没有摊位存储，先把物品挂到拍卖行（价格取 price/pos）。
+    const price = Number.parseInt(params.price ?? params.pos ?? '0', 10) || 0;
+    const res = auction.sell(acc, { defId, count, price: price || undefined });
+    if (!res.ok) return commandResultResponse({ action: 0 });
+    persistItems(acc);
+    return commandResultResponse({ action: 3 });
+  }
+  if (op === 4) {
+    // mid 可能是拍卖行列表序号（客户端 au.a 是数字），先按 id 找，
+    // 找不到再按「我的挂单」序号回落。
+    let res = auction.cancel(acc, defId);
+    if (!res.ok) {
+      const mine = auction.list({ status: 'open' })
+        .filter(a => String(a.sellerPid) === String(acc.id));
+      const target = mine[defId - 1] || mine.find(x => String(x.id) === String(defId));
+      if (target) res = auction.cancel(acc, target.id);
+    }
+    if (!res.ok) return commandResultResponse({ action: 0 });
+    persistItems(acc);
+    return commandResultResponse({ action: 4 });
+  }
+  return commandResultResponse({ action: 0 });
 }
 
 // r=95 拍卖/寄售列表（ai.G(byte[],Vector) @6458）
@@ -1179,13 +1354,56 @@ export function handleAuction(params = {}) {
   const m = mapOf(params);
   // 分发器 case 95 按 by2=1/2/3 打开 ao(87/88/89)；默认 1，避免 ao(0)
   const by2 = Number.parseInt(params.type ?? '1', 10) || 1;
-  return auctionListResponse(m?.auctions || [], by2);
+  const pid = String(params.pid ?? '0');
+  const open = auction.list({ status: 'open' });
+  // 玩家自己的挂单在 by2==2 页显示；其它页显示全服挂单。
+  const visible = by2 === 2 ? open.filter(a => String(a.sellerPid) === pid) : open;
+  const rows = visible.slice(0, 127).map((a, i) => {
+    const def = items.catalogDef(a.defId);
+    return {
+      a: i + 1,                 // 客户端列表序号（真实成交走 HTTP/WS 的 listing id）
+      h: Number(a.price) || 0,  // 单价
+      d: Number(a.count) || 1,  // 数量
+      e: Number(a.defId) || 0,
+      f: Number(a.price) || 0,
+      g: Number(a.sellerPid) || 0,
+      c: def?.name || a.name || '',
+      b: a.sellerName || '',
+    };
+  });
+  if (!rows.length) {
+    return auctionListResponse((m?.auctions || []).map((x, i) => ({ a: i + 1, ...x })), by2);
+  }
+  return auctionListResponse(rows, by2);
 }
 
 // r=96 宝石/合成（ai.H(byte[],Vector) @6495）
 export function handleGem(params = {}) {
   const m = mapOf(params);
+  const pid = String(params.pid ?? '0');
+  const acc = accounts.findPlayer(pid);
+  const doCombine = String(params.op ?? params.type ?? '') === 'combine' || params.combine === '1';
+  if (acc && doCombine) {
+    const type = Number.parseInt(params.hid ?? params.gemType ?? '1', 10) || 1;
+    const level = Number.parseInt(params.level ?? params.value ?? '1', 10) || 1;
+    const r = gems.combine(acc, { type, level });
+    if (r.ok) accounts.updatePlayer(pid, { gems: acc.gems });
+    return gemListResponse({
+      rows: gems.list(acc).map(g => ({ a: Number(g.type) * 100 + Number(g.level), b: gemName(g), d: Number(g.count) || 0 })),
+      single: r.ok ? { a: Number(r.gem.type) * 100 + Number(r.gem.level), b: gemName(r.gem), c: '合成成功' } : null,
+    });
+  }
+  if (acc) {
+    return gemListResponse({
+      rows: gems.list(acc).map(g => ({ a: Number(g.type) * 100 + Number(g.level), b: gemName(g), d: Number(g.count) || 0 })),
+    });
+  }
   return gemListResponse({ rows: m?.gems || [] });
+}
+
+function gemName(g = {}) {
+  const colors = ['', '红', '蓝', '绿', '黄', '紫', '橙', '青', '白'];
+  return `${colors[Number(g.type) || 1] || '宝'}石 Lv${Number(g.level) || 1}`;
 }
 
 // r=97 进入商店（ai.a(byte[]) @2592）
@@ -1240,31 +1458,73 @@ export function handleSkillOp(params = {}) {
   if (!acc) return skillOpResponse('', 0, []);
   const type = Number.parseInt(params.type ?? '0', 10) || 0;
   const skillId = Number.parseInt(params.itemid ?? params.sid ?? params.id ?? '0', 10) || 0;
-  if (!skillId || !skills.skillDef(skillId)) return skillOpResponse('', 0, []);
+  const def = skills.skillDef(skillId);
+  if (!skillId || !def) return skillOpResponse('', 0, []);
 
-  if (!Array.isArray(acc.skills)) acc.skills = [];
-  const owned = acc.skills.find(s => Number(s.id) === skillId);
+  // 统一成数组写法，兼容老内容里的 {1:1}。
+  const learned = skills.learnedOf(acc);
+  let owned = learned.find(s => s.id === skillId);
+  const reqLevel = Math.max(1, Number(def.reqLevel ?? 1) || 1);
   if (type === 1) {
-    if (!owned) acc.skills.push({ id: skillId, name: skills.skillDef(skillId).name, value: 1 });
+    if (owned) return skillOpResponse(def.name, 0, []);
+    if ((Number(acc.level ?? 1) || 1) < reqLevel) {
+      return skillOpResponse(`需要等级 ${reqLevel}`, 0, []);
+    }
+    owned = { id: skillId, name: def.name, value: 1 };
+    learned.push(owned);
   } else if (type === 2) {
-    if (owned) owned.value = Math.min(9, (Number(owned.value) || 1) + 1);
+    if (!owned) return skillOpResponse('尚未学会该技能', 0, []);
+    if (Number(owned.value) >= Number(def.maxLevel ?? 9)) {
+      return skillOpResponse('技能已满级', 0, []);
+    }
+    owned.value = Math.min(Number(def.maxLevel ?? 9), (Number(owned.value) || 1) + 1);
   } else {
     return skillOpResponse('', 0, []);
   }
-  accounts.updatePlayer(pid, { skills: acc.skills });
-  const def = skills.skillDef(skillId);
-  return skillOpResponse(def?.name ?? '', 1, []);
+  acc.skills = learned;
+  accounts.updatePlayer(pid, { skills: learned });
+  return skillOpResponse(def.name, 1, []);
 }
 
 // r=48 排行对列表（ai.i(byte[],Vector) @2433）
 export function handleRank48(params = {}) {
-  return rankPairListResponse(mapOf(params)?.rank48 || []);
+  const m = mapOf(params);
+  const configured = m?.rank48 || [];
+  const pid = String(params.pid ?? '0');
+  const top = arena.rankRows(accounts.state.players || [], 50);
+  if (!top.length) return rankPairListResponse(configured);
+  const rows = top.map(r => ({
+    a: r.rank,
+    b: r.name,
+    c: r.level,
+    d: r.guildId ? (social.listGuilds().find(g => g.id === r.guildId)?.name ?? '') : '',
+  }));
+  const idx = top.findIndex(r => String(r.id) === pid);
+  return rankPairListResponse(rows, Math.max(0, Math.min(255, Math.floor(idx / 10))));
 }
 
 // r=49 竞技场信息（ai.n(byte[],Vector) @3006）
 export function handleArenaInfo(params = {}) {
   const m = mapOf(params);
-  return arenaInfoResponse(m?.arenaItems || [], m?.arenaN3 || 0, m?.arenaAT || 0);
+  const pid = String(params.pid ?? '0');
+  const acc = accounts.findPlayer(pid);
+  const top = arena.rankRows(accounts.state.players || [], 200);
+  const myRank = top.findIndex(r => String(r.id) === pid);
+  const points = Number(acc?.arenaPoints ?? 0) || 0;
+  const items = (m?.arenaItems || []).length ? m.arenaItems : [];
+  return arenaInfoResponse(items, myRank >= 0 ? myRank + 1 : 0, points);
+}
+
+// 竞技场匹配（HTTP/WS 调用）：排队 → 立即尝试配对。
+export function handleArenaQueue(params = {}) {
+  const pid = String(params.pid ?? '0');
+  const acc = accounts.findPlayer(pid);
+  if (!acc) return { ok: false, reason: 'player_missing' };
+  arena.enqueue(pid, Number(acc.level ?? 1) || 1);
+  const match = arena.tryMatch(pid);
+  return match
+    ? { ok: true, matched: true, opponent: match.opponent }
+    : { ok: true, matched: false, queued: arena.queued(pid) };
 }
 
 // r=51 竞技场详情（ai.m(byte[],Vector) @2976）
@@ -1274,7 +1534,10 @@ export function handleArenaDetail(params = {}) {
 
 // r=52 排行列表（ai.l(byte[],Vector) @2951）
 export function handleRank52(params = {}) {
-  return rankListResponse(mapOf(params)?.rank52 || []);
+  const m = mapOf(params);
+  const top = arena.rankRows(accounts.state.players || [], 50);
+  if (!top.length) return rankListResponse(m?.rank52 || []);
+  return rankListResponse(top.map(r => ({ a: r.rank, b: r.name })));
 }
 
 // r=33 战斗结算/结束（ai.h(byte[],StringBuffer) @5411）
@@ -1385,12 +1648,14 @@ export function handleBattleEnd(params = {}) {
   // 只看胜利才 roll；物品直接进 bag，并把「本场获得的物品行」塞进 r=33 的
   // inventory 段（protocol.battleEndResponse 早就有这个参数，原版就是这么下发的）。
   let lootRows = [];
+  let looted = [];
   if (victory && acc) {
     const rolled = rollLoot({
       defs: map?.monsterDefs || [],
       members: group?.members || [],
       group,
     });
+    looted = rolled.items;
     if (rolled.items.length) {
       const me = playerFor(pid, map);
       const rows = items.bagRowsOf(me);
@@ -1519,6 +1784,19 @@ export function handleBattleEnd(params = {}) {
     const maxMp = maxMpOf(acc);
     // 经验曲线用官方资料库的表（level.js），支持一次连升多级
     const lv = applyExp(acc, exp);
+    // 金币统一走账本（ref 用 permit.id，重放不会重复加钱）
+    if (gold > 0) {
+      grantGold(acc, gold, {
+        reason: 'battle_victory',
+        ref: permit?.id ? `battle:${permit.id}` : null,
+      });
+    }
+    // ── 任务进度：击杀 + 拾取 ─────────────────────────────────────
+    const killed = victory ? (group?.members || []).map(m => Number(m.id)).filter(Boolean) : [];
+    const questChanges = [
+      ...(killed.length ? quests.onKill(acc, killed) : []),
+      ...looted.flatMap(it => quests.onItemGain(acc, it.defId, it.count)),
+    ];
     // ★ 残血持久化（12-10）：药品系统上线后，战斗后不再无条件回满。
     //   hp 只作「当前值」写入，上限由 stats.maxHpOf（等级+装备）决定，
     //   所以历史上那个「残血被当成上限」的 bug 不会再复现。
@@ -1534,8 +1812,11 @@ export function handleBattleEnd(params = {}) {
     const patch = {
       hp: Math.max(1, hp),
       mp: Math.max(0, mp),
-      gold: (Number(acc.gold) || 0) + gold,
+      gold: goldOf(acc),
+      goldLedger: acc.goldLedger,
+      quests: acc.quests,
     };
+    if (questChanges.length) patch.questChanges = questChanges;
     patch.level = lv.level;
     patch.exp = lv.exp;
     patch.expMax = lv.expMax;
@@ -1554,12 +1835,19 @@ function settlePvp(acc, pid, result) {
   if (acc) {
     const maxHp = maxHpOf(acc);
     const maxMp = maxMpOf(acc);
-    const level = Number(acc.level ?? 1) || 1;
     const lv = applyExp(acc, result.exp || 0);
+    if (result.gold > 0) {
+      grantGold(acc, result.gold, {
+        reason: 'pvp_victory', ref: result.bid ? `pvp:${result.bid}` : null,
+      });
+    }
+    // 竞技场积分：胜 +10 / 负 +2（保底），排行榜按积分优先。
+    const points = (Number(acc.arenaPoints) || 0) + (result.victory ? 10 : 2);
     const patch = {
       hp: Math.max(1, Math.min(maxHp, Math.floor(result.me?.hp ?? maxHp))),
       mp: Math.max(0, Math.min(maxMp, Math.floor(result.me?.mp ?? maxMp))),
-      gold: (Number(acc.gold) || 0) + (result.gold || 0),
+      gold: goldOf(acc), goldLedger: acc.goldLedger,
+      arenaPoints: points,
     };
     patch.level = lv.level;
     patch.exp = lv.exp;
@@ -1574,6 +1862,7 @@ function settlePvp(acc, pid, result) {
     accounts.updatePlayer(foeId, {
       hp: Math.max(1, Math.min(fMax, Math.floor(result.foe?.hp ?? fMax))),
       mp: Math.max(0, Math.min(fMaxMp, Math.floor(result.foe?.mp ?? fMaxMp))),
+      arenaPoints: (Number(foe.arenaPoints) || 0) + (result.victory ? 2 : 10),
     });
   }
 }
@@ -1663,8 +1952,24 @@ export function handleZoneLogin(params = {}, ctx = {}) {
 }
 
 // r=64 删除角色（ai.F(byte[],Vector) @5723）
-export function handleRemovePlayer(params = {}) {
-  return removePlayerResponse(Number.parseInt(params.id ?? '0', 10) || 0);
+// 请求带 un/key（会话）或 Bearer token；只有角色所属账号能删。
+export function handleRemovePlayer(params = {}, ctx = {}) {
+  const id = Number.parseInt(params.id ?? params.pid ?? '0', 10) || 0;
+  const p = id ? accounts.findPlayer(id) : null;
+  if (!p) return removePlayerResponse(0);
+
+  let ok = false;
+  if (ctx.token) {
+    const rec = sessionTokens.verify(ctx.token);
+    ok = !!rec && String(rec.uid) === String(p.uid);
+  } else {
+    const un = String(params.un ?? '');
+    const acc = un ? accounts.findByName(un) : null;
+    ok = !!acc && String(acc.uid) === String(p.uid) && accounts.verifySession(un, String(params.key ?? ''));
+  }
+  if (!ok) return removePlayerResponse(0);
+  accounts.removePlayer(id);
+  return removePlayerResponse(id);
 }
 
 // r=69 注册验证码/辅助数据（ai.b(byte[],Vector,StringBuffer) @6314）
@@ -1676,10 +1981,40 @@ export function handleCaptcha(params = {}) {
 export function handleSkillInfo(params = {}) {
   const m = mapOf(params);
   const mode = Number.parseInt(params.type ?? '1', 10);
-  if (mode === 0) return skillInfoResponse(0, m?.skillInfoList || []);
-  if (mode === 2) return skillInfoResponse(2, m?.skillInfoPairs || [], m?.skillInfoExtra || {});
-  if (mode === 3) return skillInfoResponse(3, [], m?.skillInfoExtra || {});
-  return skillInfoResponse(1, [], m?.skillInfoExtra || { a: 1, d: '技能' });
+  const acc = accounts.findPlayer(String(params.pid ?? '0'));
+  const learned = acc ? skills.learnedOf(acc) : [];
+  const defs = learned.length ? learned.map(s => ({ def: skills.skillDef(s.id), level: s.level })) : [];
+  const extraDef = m?.skillInfoExtra || { a: 1, d: '技能' };
+
+  if (mode === 0) {
+    const entries = (defs.length ? defs : skills.allSkillDefs().map(d => ({ def: d, level: 0 })))
+      .filter(x => x.def)
+      .map(x => ({
+        a: x.def.id, c: x.def.name,
+        b: `${x.def.kind} / ${x.def.attackType === 2 ? '远程' : '近战'}`,
+        e: x.level, f: x.def.maxLevel, g: x.def.reqLevel ?? 1, h: 0,
+      }));
+    return skillInfoResponse(0, entries.length ? entries : (m?.skillInfoList || []));
+  }
+  if (mode === 2) {
+    const target = defs[0]?.def;
+    const pairs = (m?.skillInfoPairs || []).length ? m.skillInfoPairs
+      : (target ? [
+        { i: 1, j: `威力 ${target.powerValue1}` },
+        { i: 2, j: `消耗 ${target.useMP} MP` },
+      ] : []);
+    return skillInfoResponse(2, pairs, target ? { a: target.id, d: target.name } : extraDef);
+  }
+  if (mode === 3) {
+    const target = defs[0]?.def;
+    return skillInfoResponse(3, [], target
+      ? { a: target.id, d: target.name, k: `威力${target.powerValue1} 蓝耗${target.useMP}` }
+      : extraDef);
+  }
+  const target = defs[0]?.def;
+  return skillInfoResponse(1, [], target
+    ? { a: target.id, d: target.name }
+    : extraDef);
 }
 
 // r=58 会话校验（ai.v(byte[],Vector) @4370）
@@ -1774,8 +2109,54 @@ export function handleVersionCheck() {
 }
 
 // r=68 账号操作（ai.h(byte[],StringBuffer) @5411）
-export function handleAccountOp() {
+//   op=1 改密（opwd → pwd）  op=2 改角色名（cn）
+//   op=3 找回验证码确认       op=4 用验证码重置密码（由 HTTP /api/auth/reset 发码）
+// 错误包与客户端 ai.h 解析器一致：[68][i16 status][i32][UTF msg]。
+export function handleAccountOp(params = {}, ctx = {}) {
+  const op = Number.parseInt(params.op ?? '0', 10) || 0;
+  const pid = String(params.pid ?? '0');
+  const un = String(params.un ?? params.oun ?? '');
+  const tokenRec = ctx.token ? sessionTokens.verify(ctx.token) : null;
+  const acc = un ? accounts.findByName(un) : (tokenRec ? accounts.findAccountByUid(tokenRec.uid) : null);
+
+  if (op === 1) {
+    if (!acc) return accountOpError(-105, '账号不存在');
+    const r = accounts.changePassword(accNameOf(acc), String(params.opwd ?? ''), String(params.pwd ?? ''));
+    if (!r.ok) return accountOpError(r.code ?? -1, r.error || '改密失败');
+    return accountOpResponse();
+  }
+  if (op === 2) {
+    const p = accounts.findPlayer(pid);
+    if (!p) return accountOpError(-104, '角色不存在');
+    if (!acc) return accountOpError(-110, '缺少会话凭据');
+    if (String(acc.uid) !== String(p.uid)) return accountOpError(-113, '无权修改该角色');
+    const r = accounts.renamePlayer(pid, String(params.cn ?? ''));
+    if (!r.ok) return accountOpError(r.code ?? -1, r.error || '改名失败');
+    return accountOpResponse();
+  }
+  if (op === 3) {
+    return accountOpResponse();
+  }
+  if (op === 4) {
+    if (!acc) return accountOpError(-105, '账号不存在');
+    const pwd = String(params.pwd ?? '');
+    if (!pwd || pwd.length < 4) return accountOpError(-106, '新密码至少 4 位');
+    if (!consumeResetCode(un, String(params.acode ?? ''))) {
+      return accountOpError(-110, '验证码错误或已过期');
+    }
+    const r = accounts.resetPassword(un, pwd);
+    if (!r.ok) return accountOpError(r.code ?? -1, r.error || '重置失败');
+    return accountOpResponse();
+  }
   return accountOpResponse();
+}
+
+function accountOpError(code, msg) {
+  return Buffer.concat([u8(68), i16(code), i32(0), utf(String(msg || ''))]);
+}
+
+function accNameOf(acc) {
+  return Object.keys(accounts.state.accounts).find(k => accounts.state.accounts[k] === acc) || '';
 }
 
 // r=90 地图切换（ai.b(byte[],Vector) @1770）
@@ -1820,8 +2201,24 @@ export function handleMarriage(params = {}) {
 
 // r=85 国家成员（ai.A @ ai.java:5040）
 export function handleNation(params) {
-  const m = world.getMap(1);
-  return nationMemberResponse(m?.nationMembers || [], m?.nationId || 0);
+  const m = mapOf(params);
+  const acc = accounts.findPlayer(String(params.pid ?? '0'));
+  const nation = acc ? social.nationOf(acc) : null;
+  if (!nation) return nationMemberResponse(m?.nationMembers || [], m?.nationId || 0);
+  const members = nation.members
+    .map(id => accounts.findPlayer(id))
+    .filter(Boolean)
+    .map(p => ({
+      id: Number(p.id) || 0, name: p.name ?? '',
+      level: Number(p.level ?? 1), klass: Number(p.klass ?? 0), bI: 0, bM: 0,
+    }));
+  return nationMemberResponse(members, numericIdOf(nation.id));
+}
+
+// 字符串 id（g_/n_ 前缀）→ 协议需要的 i32 稳定数字。
+function numericIdOf(id) {
+  const digits = String(id ?? '').match(/\d+/g)?.join('') || '0';
+  return (Number.parseInt(digits, 10) || 0) % 2147483647;
 }
 
 // ── 第五批：角色详情 / 仓库 / 技能 / 装备（12-05 续）──────────────
@@ -1868,13 +2265,34 @@ export function handleWarehouse(params = {}) {
 
 // r=55 技能列表（ai.C(byte[],Vector) @ ai.java:5561）
 export function handleSkillList(params = {}) {
-  return skillListResponse(playerDataFor(params.pid, mapOf(params)).skills);
+  const m = mapOf(params);
+  const acc = accounts.findPlayer(String(params.pid ?? '0'));
+  if (!acc) return skillListResponse(playerDataFor(params.pid, m).skills);
+  const rows = skills.learnedOf(acc).map(s => ({
+    id: s.id,
+    name: skills.skillDef(s.id)?.name ?? '',
+    value: s.level,
+  }));
+  return skillListResponse(rows.length ? rows : playerDataFor(params.pid, m).skills);
 }
 
 // r=80 商店列表（ai.g(byte[],StringBuffer) @ ai.java:4729）
+// 商品来自当前地图的 shopItems；带上玩家持有数量，价格走 shop.priceOf。
 export function handleShop(params = {}) {
+  const m = mapOf(params);
   const u = Number.parseInt(params.u ?? params.type ?? '0', 10) || 0;
-  return shopListResponse(mapOf(params)?.shopItems || [], u & 0xff);
+  const acc = playerFor(String(params.pid ?? '0'), m);
+  if (!acc) return shopListResponse(m?.shopItems || [], u & 0xff);
+  const rows = shop.listShop(m, acc).map(r => ({
+    ...(r.raw || {}),
+    id: r.defId,
+    name: r.name || r.raw?.name || '',
+    desc: r.desc || r.raw?.desc || '',
+    price: r.price,
+    v1: r.price, v2: 0, v3: 0,
+    owned: r.owned,
+  }));
+  return shopListResponse(rows, u & 0xff);
 }
 
 // r=105 商店/农场/建筑（ai.p(byte[],Vector) @ ai.java:3798）
@@ -1889,13 +2307,37 @@ export function handleShopFarm(params = {}) {
 
 // r=83 国家/频道文本（ai.a(byte[],bf) @ ai.java:4918，模式 3）
 export function handleNationText(params = {}) {
-  return nationTextResponse(mapOf(params)?.nationLines || []);
+  const m = mapOf(params);
+  const acc = accounts.findPlayer(String(params.pid ?? '0'));
+  const nation = acc ? social.nationOf(acc) : null;
+  if (!nation) return nationTextResponse(m?.nationLines || []);
+  const leader = accounts.findPlayer(nation.leaderPid);
+  return nationTextResponse([
+    nation.name,
+    leader?.name ? `首领：${leader.name}` : '暂无首领',
+    `成员：${nation.members.length}`,
+    '',
+    '',
+  ]);
 }
 
 // r=84 国家成员/申请（ai.a(byte[],Vector,int[]) @ ai.java:5002）
 export function handleNationInfo(params = {}) {
   const m = mapOf(params);
-  return nationInfoResponse(m?.nationInfo || [], m?.nationInfoTail || {});
+  const acc = accounts.findPlayer(String(params.pid ?? '0'));
+  const nation = acc ? social.nationOf(acc) : null;
+  if (!nation) return nationInfoResponse(m?.nationInfo || [], m?.nationInfoTail || {});
+  const rows = nation.members
+    .map(id => accounts.findPlayer(id))
+    .filter(Boolean)
+    .map(p => ({
+      a: Number(p.id) || 0, b: p.name ?? '',
+      i: Number(p.level ?? 1), e: Number(p.arenaPoints ?? 0), f: 0, g: 0,
+    }));
+  return nationInfoResponse(rows, {
+    n2: rows.length, by2: String(nation.leaderPid) === String(acc.id) ? 1 : 0,
+    B: rows.length, C: 0, z: 0, A: 0,
+  });
 }
 
 // r=87 属性/键值列表（ai.D(byte[],Vector) @ ai.java:5587）
