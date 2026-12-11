@@ -46,7 +46,7 @@ export function handle(params, url, config, ctx = {}) {
   if (entry) {
     // ── 条件校验（Rhynn 的 ClientCondition 对应物）──
     // 脏包在这里就被挡住，不会一路走到 handler 深处炸布局数组
-    const reject = runGuards(entry.guards, params);
+    const reject = runGuards(entry.guards, params, ctx);
     if (reject && guardMode() !== 'warn') {
       return {
         cmd, handled: false, rejected: true,

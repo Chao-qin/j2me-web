@@ -36,10 +36,17 @@ test('loginResponse 失败包无 flag', () => {
   assert.equal(b.length, 3 + 2 + 3); // head+status + utf("bad")
 });
 
-test('handleLogin 空账号+空密码落到本地测试账号', () => {
-  // 浏览器模拟器 RMS 为空时登录表单是空的；自动化联调默认 test1234。
+test('handleLogin 空账号+空密码默认拒绝（测试账号后门需显式开启）', () => {
   const r = readEnvelope(handleLogin({}));
-  assert.ok(r.status >= 0);
+  assert.ok(r.status < 0, '空凭据必须失败');
+  // 自动化联调场景才允许落到 test1234
+  process.env.EMPIRE_ALLOW_TEST_LOGIN = '1';
+  try {
+    const t = readEnvelope(handleLogin({}));
+    assert.ok(t.status >= 0);
+  } finally {
+    delete process.env.EMPIRE_ALLOW_TEST_LOGIN;
+  }
 });
 
 test('handleLogin 有密码但空用户名仍然报错', () => {
@@ -77,9 +84,8 @@ test('handleMap 头部与 flags 正确（必须含 bit 256 才能让 ai.n 返回
   assert.equal(b[0], 13);                   // 响应类型
   assert.equal(b.readInt32BE(1), 0);        // n2 版本
   assert.equal(b.readInt32BE(5), 1);        // n3 mapId
-  // 与 main 的基础段对齐（bit13 ba + 0x10000 + 0x100000 + 524288，
-  // 不再带 0x20000 entities —— 实机进游戏退回选人页）
-  const expectedFlags = 2 | 8 | 16 | 256 | 2048 | 8192 | 0x10000 | 0x100000 | 524288;
+  // 12-11：bit13(ba 怪物) + bit16(怪物组) + bit17(怪物定义) 必须三件套一起下发
+  const expectedFlags = 2 | 8 | 16 | 256 | 2048 | 8192 | 0x10000 | 0x20000 | 0x100000 | 524288;
   assert.equal(b.readInt32BE(29), expectedFlags);
   assert.ok(b.length > 33);                 // 含玩家实体 + NPC
   assert.ok(b.includes(Buffer.from('商人')));
@@ -1618,18 +1624,101 @@ test('handleMap：co(bit11) 与 ba(bit13) 必须同包（否则客户端 bo.a(4)
   assert.equal(f & 8192, 0);
 });
 
-test('ba1 段含怪物 ba，bit8 不再下发怪物', async () => {
+test('bit13 ba 含怪物 ba；bit16 组表 / bit17 定义表按客户端读取顺序完整消费', async () => {
   const { handleMap } = await import('../src/handlers.js');
   const { world } = await import('../src/world.js');
-  const m = world.getMap(1);
-  const resp = handleMap({ r: '13', pid: '19', map: '1', b: '2304' });
-  // bit8 段在 bit1 段之后：解析 bx 数组 count 应为 1（只有玩家）
-  let o = 1 + 8 * 4;
-  // 按 bit 升序跳过 bit1(player)、bit3(npc) 段太麻烦——直接找 bit8 的 count 不可靠，
-  // 改为验证 payload 里不存在 mob 名字以外的旁证：bit8 的玩家实体 id。
-  // 这里只断言 bit13 段存在怪物（通过 mobToBaObject 覆盖）以及 world.mobs 非空。
-  assert.ok((m.mobs || []).length > 0);
-  assert.ok(resp.length > 0);
+  const map = world.getMap(1);
+  const flags = (1 << 13) | (1 << 16) | (1 << 17);
+  const old = process.env.EMPIRE_MAP_MASK_OVERRIDE;
+  process.env.EMPIRE_MAP_MASK_OVERRIDE = String(flags);
+  let resp;
+  try {
+    resp = handleMap({ r: '13', pid: '19', map: '1', b: '0' });
+  } finally {
+    if (old === undefined) delete process.env.EMPIRE_MAP_MASK_OVERRIDE;
+    else process.env.EMPIRE_MAP_MASK_OVERRIDE = old;
+  }
+  assert.equal(resp[0], 13);
+  assert.equal(resp.readInt32BE(29), flags, '只下发 bit13/16/17，便于独立解析');
+  let p = 1 + 8 * 4;
+  const u8 = () => resp[p++];
+  const u16 = () => { const v = resp.readUInt16BE(p); p += 2; return v; };
+  const i16 = () => { const v = resp.readInt16BE(p); p += 2; return v; };
+  const i32 = () => { const v = resp.readInt32BE(p); p += 4; return v; };
+  const utf = () => { const n = u16(); const s = resp.subarray(p, p + n).toString('utf8'); p += n; return s; };
+
+  // ── bit13：ba.a(dis,1) ──
+  const baCount = u16();
+  const bas = [];
+  for (let i = 0; i < baCount; i += 1) {
+    const id = i16();
+    const name = utf();
+    const kind = u8();
+    const x = u8(); const y = u8(); u8();          // C/bo
+    const sprite = i16();
+    const b = u8(); const J = u8(); u8(); const F = u8(); const B = u8();
+    const w = u8(); const x2 = u8(); const y2 = u8();
+    utf();                                         // d
+    const actionCount = u8();
+    for (let k = 0; k < actionCount; k += 1) {
+      i16(); utf(); i16(); i16(); i16(); u8();
+    }
+    const optionCount = u8();
+    const options = [];
+    for (let k = 0; k < optionCount; k += 1) {
+      options.push({ id: i16(), name: utf(), q: i16(), r: u8() });
+    }
+    const extraCount = u8();
+    for (let k = 0; k < extraCount; k += 1) i16(), utf(), i16(), u8();
+    utf(); utf(); utf();                           // e/f/g
+    assert.equal(u8(), 0, '首个物件的 H 条件表为空');
+    bas.push({ id, name, kind, x, y, sprite, b, J, F, B, w, x2, y2, options });
+  }
+  // 当前 map1：1 个 NPC（荒村长者）+ 2 只怪（荒野狼/山贼）
+  assert.equal(baCount, 3, 'NPC 与怪物都要出现在 bit13');
+  assert.deepEqual(bas.map(o => o.kind), [0, 1, 1], '怪物 bj=1');
+  assert.deepEqual(bas.filter(o => o.kind === 1).map(o => o.id), [1001, 1002]);
+  assert.deepEqual(bas.filter(o => o.kind === 1).map(o => o.options[0]?.id), [1, 2], 'p[0]=怪物组 id（按 mob.groupId）');
+  assert.ok(bas.filter(o => o.kind === 1).every(o => o.b === 3), '怪物 b=3：客户端靠近/踩格触发');
+
+  // ── bit16：ai.i(dis) ──
+  const groupCount = u8();
+  assert.equal(groupCount, map.monsterGroups.length, '组数 = 地图怪物组数');
+  const groups = [];
+  for (let i = 0; i < groupCount; i += 1) {
+    const id = i16(); const bC = u8(); const n = u8();
+    const members = [];
+    for (let k = 0; k < n; k += 1) members.push({ id: i16(), flag: u8() });
+    groups.push({ id, bC, members });
+  }
+  assert.equal(groups[0].id, Number(map.monsterGroups[0].id));
+  assert.equal(groups[0].members.length, map.monsterGroups[0].members.length);
+  assert.deepEqual(
+    groups[0].members.map(m => m.id),
+    map.monsterGroups[0].members.map(m => Number(m.id)),
+  );
+
+  // ── bit17：ai.h(dis) 怪物定义 + ai.a(dis,false) 外观表 ──
+  const defCount = u8();
+  assert.equal(defCount, map.monsterDefs.length, '定义数 = 地图怪物定义数');
+  const defs = [];
+  for (let i = 0; i < defCount; i += 1) {
+    const id = i16(); const name = utf();
+    const bz = i32(); const bA = i32();
+    const look = u8(); const bt = u8(); const bv = u8(); const level = u8(); const ax = u8();
+    const hp = i32(); const mp = i16(); const ii = i16(); const j = u8();
+    for (let k = 0; k < 15; k += 1) i16();
+    for (let k = 0; k < 4; k += 1) { i16(); u8(); u8(); }
+    u8(); u8(); i16();
+    defs.push({ id, name, bz, level, hp, mp, ii, j, look, bt, bv, ax, bA });
+  }
+  assert.equal(u8(), 0, '外观表空表');
+  assert.equal(p, resp.length, 'bit13/16/17 三张表完整消费');
+  assert.equal(defs[0].id, Number(map.monsterDefs[0].id));
+  assert.equal(defs[0].name, map.monsterDefs[0].name);
+  assert.equal(defs[0].bz, Number(map.monsterDefs[0].bz));
+  assert.equal(defs[0].level, Number(map.monsterDefs[0].level));
+  assert.equal(defs[0].hp, Number(map.monsterDefs[0].hp));
 });
 
 // ── bit11 co 场景：碰撞位图 Q（co.d(x,y)）──

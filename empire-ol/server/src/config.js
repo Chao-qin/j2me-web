@@ -28,5 +28,7 @@ export function loadConfig(env = process.env) {
     // 未实现命令的响应策略：empty(空 200) / error(500) / echo(回显 body)
     unknownPolicy: env.EMPIRE_UNKNOWN_POLICY || 'empty',
     logLevel: env.EMPIRE_LOG_LEVEL || 'info',
+    // 只有显式信任反代时才读 X-Forwarded-For；否则用 socket 地址做会话绑定。
+    trustProxy: bool(env.EMPIRE_TRUST_PROXY, false),
   };
 }

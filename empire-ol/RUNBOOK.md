@@ -52,6 +52,10 @@ npm run dev
 | `EMPIRE_CAPTURE_REQUESTS` | `true` | 是否记录请求 |
 | `EMPIRE_UNKNOWN_POLICY` | `empty` | 未实现命令响应：`empty`/`error`/`echo` |
 | `EMPIRE_LOG_LEVEL` | `info` | `silent` 关闭日志 |
+| `EMPIRE_AUTH_MODE` | `strict` | pid 会话绑定：`strict`/`warn`/`off` |
+| `EMPIRE_BATTLE_PERMIT` | `strict` | r33 战斗凭证：`strict`/`warn`/`off` |
+| `EMPIRE_TRUST_PROXY` | `0` | 只有可信反代后才开，启用 `X-Forwarded-For` |
+| `EMPIRE_ALLOW_TEST_LOGIN` | `0` | 仅联调：空账号/空密码登录 test1234 |
 
 ### 2. patch JAR
 
@@ -82,7 +86,17 @@ bash tools/microemu.sh build/empire-zh-local.jar
 站点路线（备选）：`http://127.0.0.1:8080/#/library/j2me` → Empire656HandlerUI。
 站点 JAR 须 patch 到 `host.docker.internal:8090`（容器网络），见下方「站点路线」章节。
 
-### 4. 看抓包
+### 3.5 HTTP 层自检（不用开模拟器）
+
+```bash
+# 服务端在跑的前提下
+node tools/verify-http-flow.mjs http://127.0.0.1:8910
+```
+
+覆盖：r60 登录 → r63 建角 → r65 进图 → r13 首包含 bit13/16/17 →
+r12 ce type50 握手 → r33 凭 permit 发奖；另一个角色不握手直接 r33 必须 -112。
+
+## 4. 看抓包
 
 ```bash
 cat /tmp/empire-capture/requests.jsonl

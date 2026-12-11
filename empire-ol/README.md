@@ -60,9 +60,17 @@ empire-ol/
   - `analysis/client-flow.md` 客户端启动与登录时序
   - `analysis/npc-structure.md` NPC 二进制结构
 
-## 下一步（未做）
+## 当前状态（2026-12-11）
 
-详见 `RUNBOOK.md`。关键阻塞：
-- J2ME 模拟器未装，尾随 NUL 填充是否可行未验证
-- 协议响应格式尚未还原，服务端目前 fail-closed
-- 游戏世界数据不在 APK/JAR 里，无法完整还原
+- **已打通**：登录 → 选角 → 进图 → 移动 → 撞怪/状态 27 → 客户端本地战斗 →
+  r=33 结算发奖；NPC/装饰/贴图/多地图/传送门也走通。
+- **PvE 数据链**：r13 bit13（NPC+怪物 ba）+ bit16（怪物组）+ bit17（怪物定义）
+  三件套已按客户端源码恢复，并有逐字节回归测试。
+- **r=33 防刷**：ce type50 进场时签发一次性 battle permit（pid/组/seed/地图绑定，
+  只能用一次）；没有 permit 的结算回 -112。
+- **会话绑定**：pid 绑定 r60/r63/r65 的登录会话（key 或同 IP），
+  `EMPIRE_AUTH_MODE` / `EMPIRE_BATTLE_PERMIT` 可灰度。
+- **仍未完成**：商店购买、任务进度、社交/公会/邮件/宠物/竞技场等真实业务；
+  技能/怪物/掉落数值表未从原服恢复；内容仍是 2 张演示地图。
+
+详见 `PROGRESS.md` 与 `RUNBOOK.md`。

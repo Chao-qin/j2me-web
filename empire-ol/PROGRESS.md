@@ -1,6 +1,74 @@
 # Empire OL 逆向复活进度
 
-## 最新进展（2026-12-10 RNG）：Java Random 精确移植 + 战斗种子契约
+## 最新进展（2026-12-11 P0）：怪物段恢复 + 一次性战斗凭证 + pid 会话绑定
+
+### 1. r13 三件套恢复（bit13 / bit16 / bit17）
+
+上一版为了修「登录退回选人页」，把 bit16/17 的载荷清空、bit13 只发 NPC，
+结果客户端地图里没有任何怪物来源，撞怪也进不了状态 27。本次按客户端源码恢复：
+
+| 段 | 客户端解析器 | 服务端实现 | 内容 |
+|---|---|---|---|
+| bit13 (8192) | `ba.a(dis,1)` @ ba.java:137 | `baSegment` | NPC + 怪物（`mobToBaObject`，bj=1、p[0]=组 id、b=3） |
+| bit16 (65536) | `ai.i(dis)` @ ai.java:3202 | `monsterGroupsSegment` | u8 组数 + 每组 i16 id/u8 bC/u8 成员数 + 成员(i16 定义 id,u8) |
+| bit17 (131072) | `ai.h(dis)` + `ai.a(dis,false)` @ ai.java:3140 | `monsterDefsSegment` | 怪物定义（名称/模型/等级/HP/15 个 short/4 组动作）+ 空外观表 |
+
+`BASE` 现在同时包含 `8192 | 0x10000 | 0x20000`；缺 bit17 时 `bF` 为空 →
+`ai.A(组id)` 返回 null → 状态 27 直接退出（源码级证据：ai.java:6212）。
+
+**测试不再放过这个回归**：`protocol.test.js` 的「bit13 ba 含怪物」现在用
+`EMPIRE_MAP_MASK_OVERRIDE` 只下发三件套，按客户端字段顺序逐字节解析，
+断言 ba 数量/NPC+怪物 id/`p[0]=groupId`、bit16 组表、bit17 定义表都能完整消费。
+
+### 2. 一次性战斗凭证（battle permit）
+
+PvE 战斗在客户端本地完成，服务端只收 r=33；之前任何能发 HTTP 的人都能直接
+`r=33&bs=2` 领经验/金币/掉落。新增 `server/src/battlePermit.js`：
+
+- 客户端进场发 `ce type50`（i=组 id / i=-5）时，服务端签发 permit，
+  绑定 **pid + mapId + groupId + seed（r13 下发的 ai.aF）**；同一场战斗的两次
+  type50 复用同一个 permit id。
+- r=33 必须带同一 permit：group/seed 匹配、未过期、只用一次；否则回
+  `[33][i16 -112][UTF]`，不发任何奖励。
+- **permit.id 同时作为 PvE 结算幂等键**。PvE 的 r=33 没有 `bid`，旧实现用
+  `pid:nosession` 会把 5 分钟内第二场正常战斗当成重发；现在每场握手一个新 id。
+- `EMPIRE_BATTLE_PERMIT=strict|warn|off`，默认 strict。
+- seed 不符时仍写 `lastBattleLog`（`reason='seed'`、`seedMismatch=true`）供排障。
+
+### 3. pid → 登录会话绑定
+
+原始客户端后续请求只带 pid、不带 key，所以 `server/src/sessionBinding.js` 用
+「r60/r54 登录 IP + r63/r65 的 key/IP」把 pid 绑定到会话：
+
+- r=60/r=54 成功后记录 `ip → uid/key`；
+- r=63 校验 key；r=65 优先认 key，否则用同 IP 最近登录补绑；
+- r=12/r=13/r=15/r=22/r=33 等带 pid 的写操作加 `requirePidOwner`：
+  key 匹配或来源 IP 与绑定一致才放行，否则 `-113 会话未绑定`。
+- `EMPIRE_AUTH_MODE=strict|warn|off`，默认 strict；`EMPIRE_TRUST_PROXY=1` 时才信
+  `X-Forwarded-For`，否则用 socket 地址（防伪造头）。
+
+同时去掉了「空账号/空密码自动登录 test1234」的后门，改为显式
+`EMPIRE_ALLOW_TEST_LOGIN=1` 才启用。
+
+### 4. 验证
+
+- 单测 **295（294 通过 + 1 条 PG 集成按需跳过）**。
+- `node tools/verify-http-flow.mjs`：r60→r63→r65→r13→r12(type50)→r33 全通；
+  无 permit 的 r33 返回 -112。
+- **真实客户端（MicroEmulator + build/empire-zh-latest.jar）实机回归**：
+  登录 → 选角/进图 → 走到山贼格 → 状态 27 战斗（回合 1/30→2/30→3/30）→
+  结算回图；服务端账本 exp=22 / gold=11 / 掉落进背包，证明 r12 type50 签发的
+  permit 被 r33 正确消费。
+
+### 边界
+
+- permit 不是强反作弊：客户端仍可伪造一次「进场」再伪造结算；它挡住的是
+  「完全不打架直接刷 r33」以及重放/串场。逐回合校验仍需服务端重放整场战斗。
+- pid 绑定是内部演示级保护：同一 NAT/反代后的玩家共享 IP，彼此无法区分；
+  公开运营需要给客户端打补丁，把会话 key 带进每个请求。
+- 商店购买、任务进度、社交系统仍是占位；内容量仍是 2 张图/5 只怪。
+
+## 上一版进展（2026-12-10 RNG）：Java Random 精确移植 + 战斗种子契约
 
 - `decompiled/cr.java:10,42`：战斗 RNG 是 `java.util.Random`，`cr(long seed, ...)` 里
   `this.m.setSeed(this.a)`；唯一取数封装 `cr.b(n) = abs(nextInt()) % n`（1197 行），

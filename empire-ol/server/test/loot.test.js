@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rollLoot, normalizeDrop, normalizeDrops, MAX_LOOT_PER_BATTLE } from '../src/loot.js';
 import { battles } from '../src/battle.js';
-import { accounts, handleBattleEnd, playerFor, handleBattleStart, handleBattleAction } from '../src/handlers.js';
+import { accounts, handleBattleEnd, playerFor, handleBattleStart, handleBattleAction, issueBattlePermit } from '../src/handlers.js';
 import { world } from '../src/world.js';
 
 const always = () => 0;          // rng 取 0 → 任何 chance>0 都命中
@@ -75,13 +75,14 @@ test('结算幂等：同一条 r=33 重发只发一次奖', () => {
   playerFor(p.player.id, map);
   const before = (accounts.findPlayer(p.player.id).bag || []).length;
 
-  const r1 = handleBattleEnd({ r: '33', pid: p.player.id, bs: '2', bid: '1001', mgid: '1', hp: '50', mp: '10' });
+  const pmt = issueBattlePermit(p.player.id, { mapId: 1, groupId: 1 });
+  const r1 = handleBattleEnd({ r: '33', pid: p.player.id, bs: '2', bid: '1001', mgid: '1', seed: String(pmt.seed), hp: '50', mp: '10' });
   const afterFirst = accounts.findPlayer(p.player.id);
   const bag1 = (afterFirst.bag || []).length;
   const gold1 = afterFirst.gold || 0;
   const exp1 = afterFirst.exp || 0;
 
-  const r2 = handleBattleEnd({ r: '33', pid: p.player.id, bs: '2', bid: '1001', mgid: '1', hp: '50', mp: '10' });
+  const r2 = handleBattleEnd({ r: '33', pid: p.player.id, bs: '2', bid: '1001', mgid: '1', seed: String(pmt.seed), hp: '50', mp: '10' });
   const afterSecond = accounts.findPlayer(p.player.id);
 
   assert.equal(r1[0], 33);
@@ -98,9 +99,11 @@ test('不同 bid 视为新一场（正常连续战斗不受影响）', () => {
   const tag = Date.now() + 1;
   const p = accounts.createPlayer(`loot2-${tag}`, `掉落2${tag}`, {});
   playerFor(p.player.id, world.getMap(1));
-  handleBattleEnd({ r: '33', pid: p.player.id, bs: '2', bid: '2001', mgid: '1' });
+  const pmt1 = issueBattlePermit(p.player.id, { mapId: 1, groupId: 1 });
+  handleBattleEnd({ r: '33', pid: p.player.id, bs: '2', bid: '2001', mgid: '1', seed: String(pmt1.seed) });
   const g1 = accounts.findPlayer(p.player.id).gold || 0;
-  handleBattleEnd({ r: '33', pid: p.player.id, bs: '2', bid: '2002', mgid: '1' });
+  const pmt2 = issueBattlePermit(p.player.id, { mapId: 1, groupId: 1 });
+  handleBattleEnd({ r: '33', pid: p.player.id, bs: '2', bid: '2002', mgid: '1', seed: String(pmt2.seed) });
   const g2 = accounts.findPlayer(p.player.id).gold || 0;
   assert.ok(g2 > g1, '新 bid 应正常发奖');
 });
@@ -118,7 +121,8 @@ test('掉落真的进了 r=33 的 inventory 段', () => {
   try {
     const before = (accounts.findPlayer(p.player.id).bag || []).find(x => Number(x.defId) === 20001);
     const beforeCount = before ? before.count : 0;
-    const resp = handleBattleEnd({ r: '33', pid: p.player.id, bs: '2', bid: '3001', mgid: '777' });
+    const pmt = issueBattlePermit(p.player.id, { mapId: 1, groupId: 777 });
+    const resp = handleBattleEnd({ r: '33', pid: p.player.id, bs: '2', bid: '3001', mgid: '777', seed: String(pmt.seed) });
     const after = (accounts.findPlayer(p.player.id).bag || []).find(x => Number(x.defId) === 20001);
     assert.ok(after, '金创药进背包');
     assert.equal(after.count, beforeCount + 2, '恰好 +2（掉落 min=max=2）');
@@ -139,7 +143,8 @@ test('失败（bs=1）不 roll 掉落', () => {
   const saved = map.monsterDefs;
   map.monsterDefs = [{ id: 7778, name: '测试怪', level: 1, hp: 10, drops: [{ defId: 20001, chance: 10000 }] }];
   try {
-    handleBattleEnd({ r: '33', pid: p.player.id, bs: '1', bid: '3002', mgid: '777' });
+    const pmt = issueBattlePermit(p.player.id, { mapId: 1, groupId: 777 });
+    handleBattleEnd({ r: '33', pid: p.player.id, bs: '1', bid: '3002', mgid: '777', seed: String(pmt.seed) });
     assert.equal((accounts.findPlayer(p.player.id).bag || []).length, bagBefore);
   } finally {
     map.monsterDefs = saved;
@@ -162,7 +167,8 @@ test('r=27 战报回显：上一场掉落的物品会出现在条目里', async 
   map.monsterDefs = [{ id: 7779, name: '测试怪', level: 1, hp: 10, drops: [{ defId: 20002, chance: 10000, min: 1, max: 1 }] }];
   map.monsterGroups = [{ id: 778, members: [{ id: 7779, flag: 0 }] }];
   try {
-    handleBattleEnd({ r: '33', pid: p.player.id, bs: '2', bid: '4001', mgid: '778' });
+    const pmt = issueBattlePermit(p.player.id, { mapId: 1, groupId: 778 });
+    handleBattleEnd({ r: '33', pid: p.player.id, bs: '2', bid: '4001', mgid: '778', seed: String(pmt.seed) });
     const rep = handleBattleReport({ r: '27', pid: p.player.id });
     assert.equal(rep[0], 27);
     // 条目里应包含凝神丹的名字（UTF 编码后能在包里找到）

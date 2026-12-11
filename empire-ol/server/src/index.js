@@ -11,7 +11,7 @@ import { sessions } from './sessions.js';
 import { battles } from './battle.js';
 import * as items from './items.js';
 import * as skills from './skills.js';
-import { setDeps, setGuardMode } from './middleware.js';
+import { setDeps, setGuardMode, setAuthMode } from './middleware.js';
 import { createDb } from './db/pg.js';
 import { PlayerRepository } from './db/repository.js';
 import { startTick } from './tick.js';
@@ -38,6 +38,8 @@ setDeps({ accounts, battles });
 // 灰度开关：EMPIRE_GUARD_MODE=warn 只记日志不拒包；EMPIRE_VALIDATE_MODE=strict
 // 让出包自校验直接替换非法包（默认 log，只诊断不改变线上行为）。
 setGuardMode(process.env.EMPIRE_GUARD_MODE || 'strict');
+// 会话绑定：strict（默认）/ warn（只记日志）/ off
+setAuthMode(process.env.EMPIRE_AUTH_MODE || 'strict');
 setValidationMode(process.env.EMPIRE_VALIDATE_MODE || 'log');
 // 出包非法/抛异常时落一条诊断，便于事后定位是哪个 r 出的坏包
 setValidatorLogger((diag) => {
@@ -135,6 +137,20 @@ register('r68', handleAccountOp);     // 账号操作（ai.h @ ai.java:5411）
 register('r90', handleMapSwitch);     // 地图切换（ai.b @ ai.java:1770）
 register('r50', handleMarriage);      // 婚姻/结婚信息（ai.f/h/g @ ai.java:2354/2407/2376）
 
+/**
+ * 请求来源 IP。只有 EMPIRE_TRUST_PROXY=1 时才信 X-Forwarded-For，
+ * 否则一律用 socket 地址——避免客户端伪造头绕过 pid 会话绑定。
+ */
+export function clientIp(req, config = {}) {
+  if (config.trustProxy) {
+    const xff = req.headers?.['x-forwarded-for'];
+    if (xff) return String(xff).split(',')[0].trim();
+    const real = req.headers?.['x-real-ip'];
+    if (real) return String(real).trim();
+  }
+  return req.socket?.remoteAddress || req.connection?.remoteAddress || '';
+}
+
 export function createServer(config = loadConfig()) {
   const capture = makeCapture(config);
 
@@ -209,7 +225,10 @@ export function createServer(config = loadConfig()) {
 
       const url = new URL(req.url, `http://${config.host}:${config.port}`);
       const params = parseParams(body.length ? body : url.search);
-      const result = handle(params, req.url, config, { host: req.headers.host });
+      const result = handle(params, req.url, config, {
+        host: req.headers.host,
+        ip: clientIp(req, config),
+      });
 
       if (config.logLevel !== 'silent') {
         const d = describeRequest(params);

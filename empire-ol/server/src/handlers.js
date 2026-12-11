@@ -17,6 +17,9 @@ import { battleSeed } from './rng.js';
 import { replayBattle, verifySettlement } from './clientReplay.js';
 import { fighterOf } from './stats.js';
 import * as skills from './skills.js';
+import { battlePermits, battlePermitMode } from './battlePermit.js';
+import { sessionBindings } from './sessionBinding.js';
+import { errorResponse } from './protocol.js';
 
 export const accounts = new AccountStore();
 
@@ -33,6 +36,20 @@ export function seedOfPlayer(acc, pid) {
   const seed = battleSeed();
   accounts.updatePlayer(acc.id ?? pid, { battleSeed: seed });
   return seed;
+}
+
+/**
+ * 手动签发一张 PvE 战斗凭证（测试 / 服务端驱动战斗 / 调试用）。
+ * 正常游戏流程由 noteBattleHandshake() 在 ce type50 时自动签发。
+ */
+export function issueBattlePermit(pid, { mapId = 1, groupId = null, seed = null } = {}) {
+  const acc = accounts.findPlayer(pid);
+  return battlePermits.issue({
+    pid,
+    mapId,
+    groupId,
+    seed: seed == null ? seedOfPlayer(acc, pid) : Number(seed),
+  });
 }
 
 // 客户端登录串里的 &s=<bZ>（r=33 战斗日志 TEA 密钥的一半）。
@@ -57,9 +74,11 @@ export function handleStringTable() {
 export function handleLogin(params, ctx = {}) {
   let un = params.un || '';
   let pwd = params.pwd || '';
-  // 浏览器模拟器的 RMS 为空时，登录表单两个输入框都是空的；为了自动化联调，
-  // 空账号/空密码直接落到本地测试账号 test1234（该账号已存在，行为等价于手动登录）。
-  if (!String(un).trim() && !pwd) { un = 'test1234'; pwd = 'test1234'; }
+  // 空账号/空密码不再自动登录固定账号（公开部署时等于一个已知口令的后门）。
+  // 仅当显式设置 EMPIRE_ALLOW_TEST_LOGIN=1 时保留自动化联调行为。
+  if (!String(un).trim() && !pwd && process.env.EMPIRE_ALLOW_TEST_LOGIN === '1') {
+    un = 'test1234'; pwd = 'test1234';
+  }
   const type = Number(params.r || 60);
 
   // 真校验：首次登录即注册，已存在则必须密码正确
@@ -69,6 +88,8 @@ export function handleLogin(params, ctx = {}) {
   if (acc.ok && params.s != null && String(params.s).length) {
     clientSecrets.set(String(acc.uid ?? un), String(params.s));
   }
+  // pid → 登录会话的绑定证据：同一 IP 的后续 r=62/r=65 请求据此补绑。
+  if (acc.ok) sessionBindings.noteLogin({ uid: acc.uid, key: acc.key, ip: ctx.ip });
   if (!acc.ok) {
     // status<0 时 ai.f() 只读 UTF 错误消息就返回，客户端会弹框
     const code = acc.code ?? -1;
@@ -118,7 +139,7 @@ export function handleLogin(params, ctx = {}) {
 //
 // 状态 11 的 bi.h(1) 会构造 r=13 地图请求并进入游戏。
 // 所以这里必须返回 status=0；返回 >0 会让客户端卡在状态 19 反复重发。
-export function handleMainLogin(params) {
+export function handleMainLogin(params, ctx = {}) {
   const pid = String(params.pid ?? '0');
   const acc = accounts.findPlayer(pid);
   // ★ 新的一次登录 = 新客户端场景：必须清掉「已下发过 bit13」标记，
@@ -127,6 +148,17 @@ export function handleMainLogin(params) {
   baSyncedMap.delete(pid);
   const mapId = Number.parseInt(params.map ?? '1', 10) || 1;
   if (acc) {
+    // pid → 登录会话绑定。r=65 只带 pid：优先认请求里的 key，
+    // 否则用「同 IP 最近一次 r=60 登录」补绑（路由守卫已经做过一次，见 middleware）。
+    const acct = accounts.findAccountByUid(acc.uid);
+    const viaKey = params.key != null && acct && String(params.key) === String(acct.key);
+    const login = sessionBindings.recentLogin(ctx.ip);
+    const viaIp = login && String(login.uid) === String(acc.uid);
+    if (viaKey || viaIp) {
+      sessionBindings.bind({
+        pid, uid: acc.uid, key: acct?.key ?? login?.key ?? '', ip: ctx.ip ?? null,
+      });
+    }
     // 登录时初始化物品模型（首次从新角色模板迁移，并发初始药品）
     playerFor(pid, world.getMap(mapId));
     ensurePlayerData(pid, world.getMap(mapId));
@@ -375,6 +407,35 @@ function applyMovesFor(pid, map, commands = [], t = null) {
   return { ...pos, steps, path };
 }
 
+/**
+ * 进场握手时签发 PvE 战斗凭证。
+ * 客户端 ai.C(groupId) 会把 `ce type50` 放进命令队列；同一场战斗通常先发
+ * i=组id（等 e=2），再发 i=-5（进场确认）。两次都落到同一 pid 上，
+ * BattlePermitStore.issue() 会复用未消费的 permit id。
+ */
+function noteBattleHandshake(pid, mapId, commands = []) {
+  const req = [...commands].reverse().find(c => c.type === 50);
+  if (!req) return null;
+  const owner = String(Number(req.l ?? pid ?? 0) || 0);
+  if (!owner || owner === '0') return req;
+  const i = Number(req.fields?.i ?? 0);
+  if (i > 0) {
+    battlePermits.issue({
+      pid: owner, mapId,
+      groupId: i,
+      seed: seedOfPlayer(accounts.findPlayer(owner), owner),
+    });
+  } else if (i === -5) {
+    // 没有组 id 也先签：组 id 会在 r=33 的 mgid 里补上（verify 时校验）。
+    battlePermits.issue({
+      pid: owner, mapId,
+      groupId: null,
+      seed: seedOfPlayer(accounts.findPlayer(owner), owner),
+    });
+  }
+  return req;
+}
+
 export function handleHeartbeat(params = {}) {
   // ── 调试用：.data/battle-trigger.json 存在时，在心跳里注入一次 head=35 ──
   // ★ 这是**开发调试开关**，不是原版逻辑：原版 PvE 战斗完全在客户端
@@ -432,6 +493,8 @@ export function handleHeartbeat(params = {}) {
     //     i = 组 id (>0) → 回 e=2：客户端执行后返回标志 8 → ai.C(ai.az) → 状态 27
     //     i = -5        → 回 e=0：客户端执行后 w.bn=5（单人 PvE 进场确认）
     //   ce.java:1717 case 50 是唯一执行点；head=15 的 ce.c() 只查 e==8，不执行命令。
+    //   ★ 同时签发一次性 battle permit，r=33 结算必须凭它（见 battlePermit.js）。
+    noteBattleHandshake(pid, map?.id ?? mapId, q.commands);
     const req = [...q.commands].reverse().find(c => c.type === 50);
     if (req) {
       const i = Number(req.fields?.i ?? 0);
@@ -577,10 +640,17 @@ function mapSegmentPayload(type, mapId = 1, pid = 1) {
                : coScene({});
     }
     case 'ba1': {
-      // ★ 12-10 对齐已知可用的 main：bit13 只下发 map.bas，不把 mobs 塞进 ba。
-      //   分支里追加 mobToBaObject 后客户端 ai.n 解析 ba 失败 → 退回登录。
+      // flag 8192（bit13）：ba.a(dis,1) → 地图物件（NPC + 怪物）。
+      // ★ NPC 和怪物都是 ba：怪物用 bj=1 + p[0]=怪物组 id，客户端 bp.a(ba)
+      //   转成战斗节点 31；服务端不参与碰撞/开战（PROTOCOL §9）。
+      //   上一版只发了 NPC，导致客户端地图上没有任何怪物来源；这里恢复。
       const m = world.getMap(mapId);
-      const bas = m?.bas || [];
+      const groups = m?.monsterGroups || [];
+      const defaultGid = groups[0]?.id ?? 1;
+      const bas = [
+        ...(m?.bas || []),
+        ...(m?.mobs || []).map(x => mobToBaObject(x, x.groupId ?? defaultGid)),
+      ];
       return bas.length ? baSegment(bas) : i16(0);
     }
     case 'ba2': return i16(0);                         // bit14 对话表（暂空）
@@ -596,15 +666,19 @@ function mapSegmentPayload(type, mapId = 1, pid = 1) {
       return items.length ? inventorySegment(items) : u8(0);
     }
     case 'stats': {
-      // ★ 12-10 对齐已验证可用的 main 版本：bit16(65536) 走 ai.i(dis)，
-      //   这里必须是**空表 u8(0)**。之前的分支把它改成怪物组表，
-      //   ai.i 按「int 数组」解析 → 错位/负长度 → ai.n 返回负值 → 退回登录。
-      //   怪物组/定义不从这两段下发，沿用 bit13 ba 的本地触发。
-      return u8(0);
+      // bit16 (65536) → ai.i(dis) @ ai.java:3202：
+      // u8 组数；每组 i16 groupId + u8 bC + u8 成员数 + 成员×(i16 怪物定义 id + u8 bE)。
+      // 客户端 ai.A(组id) 用 bD/bE 做战斗入口，缺这段 → 撞怪进不了战斗。
+      const m = world.getMap(mapId);
+      const groups = m?.monsterGroups || [];
+      return groups.length ? monsterGroupsSegment(groups) : u8(0);
     }
     case 'entities': {
-      // 同 stats：对齐 main，bit17 下发空的两张表（原分支下发怪物定义，客户端解析失败）
-      return Buffer.concat([u8(0), u8(0)]);
+      // bit17 (131072) → ai.h(dis) 怪物定义表 + ai.a(dis,false) 外观表。
+      // 两张表都必须存在：缺 defs → bF 为空 → ai.A 返回 null → 状态 27 退出。
+      const m = world.getMap(mapId);
+      const defs = m?.monsterDefs || [];
+      return defs.length ? monsterDefsSegment(defs) : Buffer.concat([u8(0), u8(0)]);
     }
     case 'spx': return u8(0);
     case 'fra': {
@@ -664,6 +738,8 @@ export function handleMap(params = {}) {
     const m = world.getMap(map);
     const mpid = Number.parseInt(params.pid ?? '1', 10) || 1;
     const q = decodeCommandQueue(params.d);
+    // 客户端也可能把进场握手挂在 r13 的 d 上（而不是 r12）；两条路都要签 permit。
+    noteBattleHandshake(mpid, m?.id ?? map, q.commands);
     const moves = moveCommandsOf(q.commands);
     if (m && moves.length > 0) {
       // 只记录权威坐标。碰撞/开战是客户端逻辑（bi.java:4742 落点命中 ba），
@@ -679,18 +755,18 @@ export function handleMap(params = {}) {
   // bit19(524288) → ai.k 装饰帧：必须服务端主动带，客户端递进表不会请求它。
   // ai.z(bn) @ ai.java:6178 的 bA=[256,0x100000,0x6008600,262144,524288]，
   // 循环只检查前 4 项，含 524288 不会触发下一轮请求（不会刷屏）。
-  // ★ bit16(65536) 背包段暂不进 BASE：实测加入后客户端出现"网络无响应"（-98），
-  //   怀疑首次响应塞背包会让 ai.c(dis) 解析异常→ai.n 返回负值。先回滚，等有真实样本再开。
-  // bit16(65536) → am 背包/属性对象：必须下发，否则 ai.g.bN=null，
-  // bv.c(2)/c(3)/c(4)/c(5) 的属性计算全为 0（血量/等级/力量都激活不了）。
-  // ★ bit16(0x10000) 怪物组表 + bit17(0x20000) 怪物定义表必须一起到：
-  //   客户端战斗入口 ai.A(组id) @ ai.java:6212 同时读 bD/bE(组) 和 bF(定义)，
-  //   缺 bit17 → bF 为空 → ai.A 返回 null → 状态 27 直接退出（撞怪没战斗）。
-  // ★ 12-10 对齐 main 的基础段（main 是已知可用版本）：
-  //   2|8|16|256|2048|8192|0x10000|0x100000|524288
-  //   当前分支之前把 8192(bit13 ba) 换成 0x20000(bit17 entities)，
-  //   实机出现「进游戏立刻退回选人页」。先恢复 main 的组合。
-  const BASE = 2 | 8 | 16 | 256 | 2048 | 8192 | 0x10000 | 0x100000 | 524288;
+  // ★ 12-11 修正：bit13 / bit16 / bit17 是**三件套**，缺一不可：
+  //   - bit13 (8192)  → ba[]：NPC + 怪物（怪物 bj=1 + p[0]=怪物组 id）
+  //   - bit16 (65536) → ai.i：怪物组表 bB/bD/bE
+  //   - bit17 (131072) → ai.h：怪物定义表 bF
+  //   客户端 ai.A(组id) @ ai.java:6212 同时读 bD/bE 和 bF；缺 bit17 → bF 为空
+  //   → ai.A 返回 null → 状态 27 直接退出（撞怪没战斗）。
+  //   上一版把 bit17 换成 bit13、又在回滚时把 bit13/16/17 的载荷清空，
+  //   导致「能进图但没有怪」。这里恢复完整组合。
+  //   ★ bit4 (16) 背包仍用地图模板（玩家真实背包由 r20/r40 同步）——
+  //     玩家 bag 直接塞进首次 r13 会让旧客户端解析异常，是之前退回选人页的
+  //     真实原因之一，不要和怪物段一起动。
+  const BASE = 2 | 8 | 16 | 256 | 2048 | 8192 | 0x10000 | 0x20000 | 0x100000 | 524288;
   // ★ 恒定带 bit1(玩家实体,值2)：缺 → v.s=ai.g 为 null → co.a(s).br NPE。
   // 首次判定：map=-1 / b=0 / 该 pid 还没进过这张图（记录在 baSyncedMap）。
   //   ★ 不能把 b=2304 当成“首次”：客户端每 ~18 秒会重发一次 b=2304 地图同步，
@@ -792,7 +868,7 @@ export function handleNoticeText(params = {}) {
 // 响应：[u8 63][i16 status>0][i32 角色id][UTF 角色名][i32 x][i32 y][u8 朝向][u8 ?]
 // 客户端拿到后 K=角色id，返回 19 → 状态 19（主登录，发 r=65）
 // 失败：[u8 63][i16 <0][UTF 错误消息]
-export function handleCreatePlayer(params) {
+export function handleCreatePlayer(params, ctx = {}) {
   const un = String(params.un || '').trim();
   // cn = av.d(av.a(bi.i, true)) @ ai.java:1973 → hex([u16 长度][名字字节])
   // 客户端把输入的名字 hex 编码后发送，这里必须解码（之前直接存 hex 才显示成纯数字）
@@ -820,10 +896,17 @@ export function handleCreatePlayer(params) {
   if (!acc) {
     return Buffer.concat([u8(63), i16(-105), utf('账号不存在')]);
   }
+  // 客户端 r=63 会带 uid/key；带了就必须匹配，防止给别人的账号塞角色。
+  if (params.key != null && String(params.key) !== '' && !accounts.verifySession(un, String(params.key))) {
+    return Buffer.concat([u8(63), i16(-111), utf('会话已失效')]);
+  }
   const r = accounts.createPlayer(acc.uid, cn, attrs);
   if (!r.ok) {
     return Buffer.concat([u8(63), i16(r.code ?? -107), utf(r.error || '创建角色失败')]);
   }
+  sessionBindings.bind({
+    pid: r.player.id, uid: acc.uid, key: acc.key, ip: ctx.ip ?? null,
+  });
   ensurePlayerData(r.player.id, world.getMap(Number(params.map ?? 1) || 1));
   return Buffer.concat([
     u8(63), i16(1),
@@ -1193,16 +1276,87 @@ export function handleRank52(params = {}) {
 // 返回 head=33；by2=1 → 客户端 ai.h 返回 11（回地图）。
 export function handleBattleEnd(params = {}) {
   const pid = String(params.pid ?? '0');
-  const result = battles.end(pid);
   const acc = accounts.findPlayer(pid);
+  // 没有角色就没有任何可结算的东西：回空成功包，避免脏 pid 走到发奖逻辑。
+  if (!acc) {
+    return battleEndResponse({ status: 1, by2: 1, exp: 0, gold: 0, inventory: [] });
+  }
+  // ★ 先 peek 会话类型，不要提前 end：permit 校验失败时不能把一场正在进行的
+  //   服务端战斗顺手结束掉（尤其是 PvP）。
+  const active = battles.get(pid);
+  const activeKind = active?.kind || null;
+  const map = mapOf(params);
 
-  // ── 结算幂等（12-10）─────────────────────────────────────────────
-  // r=33 可能被重发（网络重传 / 客户端重试 / 玩家狂点）。同一条结算只发一次奖，
-  // 否则经验和掉落都能刷。认领失败直接回「空结算包」，一不改血、二不发物品。
-  const bid = params.bid ?? result?.bid ?? null;
+  // 纯 PvP 重发：客户端 PvP 的 r=33 只带 bid（ai.a(cr,int) 的 `i==1` 分支），
+  // 会话已经结束 → active=null。直接回空结算，不重复发奖。
+  if (!active && params.bid != null && params.mgid == null && params.seed == null) {
+    return battleEndResponse({ status: 1, by2: 1, exp: 0, gold: 0, inventory: [] });
+  }
+
+  const isPvp = activeKind === 'pvp';
+  const serverPve = activeKind === 'pve';
+  // 客户端本地 PvE：服务端没有战斗会话（active=null），或虽然开了会话但
+  // 请求里带 mgid/seed（说明是客户端结算而不是服务端回合）。
+  const clientPve = !isPvp && (!serverPve || params.mgid != null || params.seed != null);
+
+  // ── 一次性战斗凭证（12-11 P0）────────────────────────────────────
+  // 必须先验 permit 再 claim，避免攻击者用任意 bid 预先占掉幂等键。
+  let permit = null;
+  if (clientPve) {
+    const mode = battlePermitMode();
+    if (mode !== 'off') {
+      const v = battlePermits.verify(pid, {
+        mapId: map?.id ?? null,
+        groupId: params.mgid ?? null,
+        seed: params.seed ?? null,
+      });
+      if (!v.ok) {
+        // 同一张 permit 的重复 r=33：保持幂等语义，回空结算（不是错误）。
+        if (v.reason === 'consumed') {
+          return battleEndResponse({ status: 1, by2: 1, exp: 0, gold: 0, inventory: [] });
+        }
+        const permitSeed = v.permit?.seed ?? null;
+        lastBattleLog.set(pid, {
+          at: Date.now(), rejected: 'permit', reason: v.reason,
+          seedMismatch: v.reason === 'seed',
+          seed: { expected: permitSeed, reported: Number(params.seed) || 0 },
+          mgid: params.mgid ?? null,
+        });
+        if (mode === 'strict') {
+          return errorResponse(33, -112, `战斗凭证无效(${v.reason})`);
+        }
+        console.warn('[battle] permit check failed (warn):', pid, v.reason);
+      } else {
+        permit = v.permit;
+      }
+    }
+  }
+
+  // ── 结算幂等（12-10 / 12-11）─────────────────────────────────────
+  // 客户端 PvE 的 r=33 **没有 bid**（ai.a(cr,int) 的非 PvP 分支），所以用
+  // permit.id 作为每场战斗的幂等键；否则 pid:nosession 会把 5 分钟内第二场
+  // 正常战斗也当成重发。PvP / 服务端回合仍用 bid。
+  const bid = clientPve && permit ? permit.id : (params.bid ?? active?.bid ?? null);
   if (!battles.claimSettlement(pid, bid)) {
     return battleEndResponse({ status: 1, by2: 1, exp: 0, gold: 0, inventory: [] });
   }
+  if (clientPve && permit) {
+    const consumed = battlePermits.consume(pid, {
+      mapId: map?.id ?? null,
+      groupId: params.mgid ?? permit.groupId ?? null,
+      seed: params.seed ?? null,
+    });
+    if (!consumed.ok) {
+      if (consumed.reason === 'consumed') {
+        return battleEndResponse({ status: 1, by2: 1, exp: 0, gold: 0, inventory: [] });
+      }
+      return errorResponse(33, -112, `战斗凭证无效(${consumed.reason})`);
+    }
+    permit = consumed.permit;
+  }
+  // permit/幂等都通过后才真正结束服务端战斗会话。
+  const result = battles.end(pid);
+  const effectiveGroupId = Number(permit?.groupId ?? params.mgid ?? result?.groupId ?? 0) || 0;
   // ★ PvE 战斗由客户端本地模拟（i() 存指令 → cr.a() 播脚本），服务端会话可能
   //   一轮都没跑。真实结果以 r=33 请求里的 bs 为准（cr.c：1=我方全灭 2=敌方全灭
   //   3=同归于尽 4=30回合 5=继续），经验/金币按怪物组定义计算。
@@ -1210,11 +1364,10 @@ export function handleBattleEnd(params = {}) {
   const victory = bs === 2;
   let exp = result?.exp || 0;
   let gold = result?.gold || 0;
+  const groups = map?.monsterGroups || [];
+  const group = groups.find(g => Number(g.id) === Number(effectiveGroupId))
+    || (effectiveGroupId ? null : groups[0]);
   if (victory && exp + gold === 0) {
-    const map = mapOf(params);
-    const gid = Number.parseInt(params.mgid ?? '0', 10);
-    const group = (map?.monsterGroups || []).find(g => Number(g.id) === gid)
-      || (map?.monsterGroups || [])[0];
     for (const mem of group?.members || []) {
       const def = (map?.monsterDefs || []).find(d => Number(d.id) === Number(mem.id));
       const lv = Number(def?.level ?? 1) || 1;
@@ -1228,10 +1381,6 @@ export function handleBattleEnd(params = {}) {
   // inventory 段（protocol.battleEndResponse 早就有这个参数，原版就是这么下发的）。
   let lootRows = [];
   if (victory && acc) {
-    const map = mapOf(params);
-    const gid = Number.parseInt(params.mgid ?? '0', 10);
-    const group = (map?.monsterGroups || []).find(g => Number(g.id) === gid)
-      || (map?.monsterGroups || [])[0];
     const rolled = rollLoot({
       defs: map?.monsterDefs || [],
       members: group?.members || [],
@@ -1320,10 +1469,8 @@ export function handleBattleEnd(params = {}) {
     // 所以只在显式打开 EMPIRE_VERIFY_BATTLE=1 时对照 ehp，不当作硬判定。
     if (battleLog?.orders?.length && process.env.EMPIRE_VERIFY_BATTLE === '1' && !seedMismatch) {
       try {
-        const map = mapOf(params);
-        const gid = Number.parseInt(params.mgid ?? '0', 10);
-        const group = (map?.monsterGroups || []).find(g => Number(g.id) === gid)
-          || (map?.monsterGroups || [])[0];
+        const group = groups.find(g => Number(g.id) === Number(effectiveGroupId))
+          || (effectiveGroupId ? null : groups[0]);
         const sides = new Map([[15, fighterOf(acc || {})]]);
         for (const [i, mem] of (group?.members || []).entries()) {
           const def = (map?.monsterDefs || []).find(d => Number(d.id) === Number(mem.id)) || {};
@@ -1502,6 +1649,7 @@ export function handleZoneLogin(params = {}, ctx = {}) {
   if (!acc.ok) {
     return zoneLoginResponse({ status: acc.code ?? -1, message: acc.error || '登录失败' });
   }
+  sessionBindings.noteLogin({ uid: acc.uid, key: acc.key, ip: ctx.ip });
   const players = accounts.playersOf(acc.uid);
   return zoneLoginResponse({ players: players.map(p => ({
     id: Number(p.id), name: p.name, race: p.race, gender: p.gender, klass: p.klass,
