@@ -1,6 +1,27 @@
 # 烬野 / Emberwild 逆向复活进度
 
-## 最新进展（2026-12-11 P0）：怪物段恢复 + 一次性战斗凭证 + pid 会话绑定
+## 最新进展（2026-12-11 双栈）：WebSocket 网关 + token 鉴权 + 最小 GM API
+
+保留 J2ME HTTP 客户端，同时在同一个 `http.Server` 上挂 `/ws`：
+
+- `server/src/wsGateway.js`：hello/login/token 认证、`req` 复用 router/handlers、
+  二进制回包 `[u32 id][u32 bodyLen][body]`、chat/presence 频道、心跳/限流/Origin 校验。
+- `server/src/sessionTokens.js`：多设备 token（24h 滑动续期、绑定 pid、撤销），
+  不再只靠 IP 绑定。
+- `server/src/httpApi.js`：`/api/auth/login|logout`、`/api/me`、`/api/presence`、
+  `/api/admin/players`、`/api/admin/broadcast`、`/healthz`、`/readyz`。
+- `server/src/presence.js`：在线连接/pid/频道订阅；`server/src/rateLimit.js`：
+  登录/WS 消息限流。
+- HTTP `/m/h` 也支持 `Authorization: Bearer <token>`（原客户端不带 token 时继续走 IP/key）。
+- 新工具：`tools/verify-ws-flow.mjs`；文档：`WEBSOCKET.md`。
+
+验证：单测 **317（316 通过 + 1 PG 按需跳过）**；`verify-ws-flow` 全通
+（hello → login → r63 → r65 → r13 → 订阅聊天 → 广播）。
+
+边界：token/presence/频道目前是单进程内存；多实例需要 Redis pub/sub + 网关路由。
+聊天未接审核/持久化；GM API 是最小可用，不是完整运营后台。
+
+## 上一版进展（2026-12-11 P0）：怪物段恢复 + 一次性战斗凭证 + pid 会话绑定
 
 ### 1. r13 三件套恢复（bit13 / bit16 / bit17）
 

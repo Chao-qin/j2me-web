@@ -90,3 +90,23 @@ r13 假 pid     head=13   status=-104  （角色不存在）
 r40 缺 pid     head=40   status=-2    （missing pid）
 r15 假 pid     head=15   status=-104
 ```
+
+## 7. 传输层双栈（HTTP + WebSocket）
+
+```
+J2ME client --HTTP--> /m/h ─┐
+Web client  --WS----> /ws  ─┼─> router.handle(params, ctx) ─> handlers
+GM/CS       --HTTP--> /api ─┘
+```
+
+- 原 J2ME 客户端继续走 `GET /m/h?r=NN&...`，响应仍是 `[u8 head][i16 status][payload]`。
+- `/ws` 只负责控制帧（JSON）和游戏回包（binary `[u32 id][u32 bodyLen][body]`），
+  业务仍复用 `router.handle()`，不复制一套 handler。
+- 认证：
+  - J2ME：r60/r63/r65 的 key + 登录 IP（`sessionBinding.js`）；
+  - Web/WS：`sessionTokens.js` 的 Bearer/token，可多设备、可重连、可撤销。
+- 在线/聊天：`presence.js` 的频道订阅；单进程内存，多实例需 Redis pub/sub。
+- `/api/auth/login`、`/api/me`、`/api/admin/*`、`/healthz` 是新增的 JSON API，
+  不参与 J2ME 协议。
+
+详细帧格式和示例见 `WEBSOCKET.md`。

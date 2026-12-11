@@ -11,6 +11,7 @@
 //   - 每个 guard 都是纯函数 `(params, deps) => null | {code, message}`。
 import { CMD } from './rcommands.js';
 import { sessionBindings, authMode as envAuthMode } from './sessionBinding.js';
+import { sessionTokens } from './sessionTokens.js';
 
 /**
  * 守卫模式：
@@ -96,6 +97,17 @@ export function requirePidOwner(params = {}, deps = DEPS, ctx = {}) {
   if (!pid) return { code: -2, message: 'missing pid' };
   const acc = deps.accounts?.findPlayer?.(pid);
   if (!acc) return { code: -104, message: '角色不存在' };
+
+  // 新 Web/WS 客户端：Bearer token 优先，且必须与 pid 的账号一致。
+  if (ctx.token) {
+    const rec = sessionTokens.verify(ctx.token);
+    if (!rec || String(rec.uid) !== String(acc.uid)) {
+      return { code: -113, message: 'token 无效或不属于该角色' };
+    }
+    sessionTokens.bindPid(ctx.token, pid);
+    return null;
+  }
+
   const r = sessionBindings.check(pid, {
     uid: acc.uid,
     ip: ctx.ip ?? null,
@@ -116,6 +128,13 @@ export function requireAccountKey(params = {}, deps = DEPS, ctx = {}) {
   if (AUTH_MODE === 'off') return null;
   const un = String(params.un ?? '');
   const key = String(params.key ?? '');
+  if (ctx.token) {
+    const rec = sessionTokens.verify(ctx.token);
+    const acc = un ? deps.accounts?.findByName?.(un) : null;
+    if (rec && acc && String(rec.uid) === String(acc.uid)) return null;
+    if (rec && !acc) return { code: -105, message: '账号不存在' };
+    return { code: -113, message: 'token 无效或账号不匹配' };
+  }
   if (un && key) {
     return deps.accounts?.verifySession?.(un, key)
       ? null

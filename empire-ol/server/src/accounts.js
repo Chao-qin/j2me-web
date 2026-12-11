@@ -152,7 +152,10 @@ export class AccountStore {
       existing.key = crypto.randomBytes(16).toString('hex');
       this.#markAccount(name);
       this.#save();
-      return { ok: true, uid: existing.uid, key: existing.key, created: false };
+      return {
+        ok: true, uid: existing.uid, key: existing.key,
+        role: this.roleOf(name), created: false,
+      };
     }
 
     // 首次登录即注册
@@ -161,15 +164,32 @@ export class AccountStore {
     const key = crypto.randomBytes(16).toString('hex');
     this.state.accounts[name] = {
       uid, salt, pwdHash: AccountStore.#hash(pwd, salt), key,
+      role: this.roleOf(name),
       createdAt: now, lastLoginAt: now,
     };
     this.#markAccount(name);
     this.#save();
-    return { ok: true, uid, key, created: true };
+    return {
+      ok: true, uid, key, role: this.roleOf(name), created: true,
+    };
   }
 
   findByName(un) {
     return this.state.accounts[String(un || '').trim()] || null;
+  }
+
+  /**
+   * 账号角色：player / admin / cs（客服）。
+   * 环境变量 EMPIRE_ADMIN_USERS=admin1,admin2 可作为临时超管白名单；
+   * 数据库里的 account.role 优先。
+   */
+  roleOf(un) {
+    const name = String(un || '').trim();
+    const acc = this.state.accounts[name];
+    if (acc?.role) return String(acc.role);
+    const admins = String(process.env.EMPIRE_ADMIN_USERS || '')
+      .split(',').map(s => s.trim()).filter(Boolean);
+    return admins.includes(name) ? 'admin' : 'player';
   }
 
   /** 按 uid 找账号（r=65 只带 pid，需要回查当前 session key 做绑定）。 */
