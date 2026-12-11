@@ -71,7 +71,7 @@ test('异常输入：非 hex / 长度不对 / 空，都判无效而不是抛异�
 });
 
 test('端到端：r=33 带 TEA 打包的 p → 服务端解出动作序列', async () => {
-  const { accounts, playerFor, handleBattleEnd, battleLogOf } = await import('../src/handlers.js');
+  const { accounts, playerFor, handleBattleEnd, battleLogOf, issueBattlePermit } = await import('../src/handlers.js');
   const { world } = await import('../src/world.js');
   const tag = Date.now();
   const p = accounts.createPlayer(`tea-${tag}`, `茶${tag}`, {});
@@ -79,6 +79,9 @@ test('端到端：r=33 带 TEA 打包的 p → 服务端解出动作序列', asy
 
   const seed = 4242;
   const bZ = '7';
+  // permit 的 seed 必须与 r33 回传的 seed 一致
+  accounts.updatePlayer(p.player.id, { battleSeed: seed });
+  issueBattlePermit(p.player.id, { mapId: 1, groupId: 1 });
   const logBytes = Buffer.concat([
     Buffer.from([51, 15, 0, 0]),
     Buffer.from([55, 15, 0, 1]),

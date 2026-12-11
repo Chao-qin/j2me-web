@@ -172,6 +172,12 @@ export class AccountStore {
     return this.state.accounts[String(un || '').trim()] || null;
   }
 
+  /** 按 uid 找账号（r=65 只带 pid，需要回查当前 session key 做绑定）。 */
+  findAccountByUid(uid) {
+    const key = String(uid ?? '');
+    return Object.values(this.state.accounts).find(a => String(a?.uid) === key) || null;
+  }
+
   // 会话校验（r=64 用：lan,pid,key,un,pwd）
   verifySession(un, key) {
     const a = this.state.accounts[String(un || '').trim()];

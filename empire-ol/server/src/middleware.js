@@ -10,6 +10,7 @@
 //     因为客户端 bi.b 按 head 分发，空包/错头会被当成协议错直接退回登录；
 //   - 每个 guard 都是纯函数 `(params, deps) => null | {code, message}`。
 import { CMD } from './rcommands.js';
+import { sessionBindings, authMode as envAuthMode } from './sessionBinding.js';
 
 /**
  * 守卫模式：
@@ -24,6 +25,14 @@ export function setGuardMode(mode) {
   return MODE;
 }
 export function guardMode() { return MODE; }
+
+/** 会话绑定模式：strict（默认）/ warn（只记日志）/ off */
+let AUTH_MODE = envAuthMode();
+export function setAuthMode(mode) {
+  AUTH_MODE = mode === 'warn' || mode === 'off' ? mode : 'strict';
+  return AUTH_MODE;
+}
+export function authMode() { return AUTH_MODE; }
 
 /** 依赖注入（index.js 启动时喂进来，避免循环 import） */
 let DEPS = { accounts: null, battles: null };
@@ -73,23 +82,72 @@ export function requireSession(params = {}) {
   return null;
 }
 
+/**
+ * pid 必须属于当前登录会话。
+ *
+ * 原始客户端后续请求只带 pid、不带 key，所以这里用两种证据：
+ *   1. 请求显式带 key 且与账号当前 key 一致；
+ *   2. 请求来源 IP 与该 pid 的登录 IP 一致（r=65 时补绑）。
+ * 见 sessionBinding.js 顶部的限制说明。
+ */
+export function requirePidOwner(params = {}, deps = DEPS, ctx = {}) {
+  if (AUTH_MODE === 'off') return null;
+  const pid = num(params.pid, 0);
+  if (!pid) return { code: -2, message: 'missing pid' };
+  const acc = deps.accounts?.findPlayer?.(pid);
+  if (!acc) return { code: -104, message: '角色不存在' };
+  const r = sessionBindings.check(pid, {
+    uid: acc.uid,
+    ip: ctx.ip ?? null,
+    key: params.key ?? null,
+  });
+  if (r.ok) return null;
+  if (AUTH_MODE === 'warn') {
+    DEPS.logger?.warn?.('[auth] unbound pid', pid, r.reason);
+    return null;
+  }
+  return { code: -113, message: '会话未绑定，请重新登录' };
+}
+
+/**
+ * 创建角色（r=63）的凭据：客户端会带 un + key；缺 key 时退回「该 IP 最近一次登录」。
+ */
+export function requireAccountKey(params = {}, deps = DEPS, ctx = {}) {
+  if (AUTH_MODE === 'off') return null;
+  const un = String(params.un ?? '');
+  const key = String(params.key ?? '');
+  if (un && key) {
+    return deps.accounts?.verifySession?.(un, key)
+      ? null
+      : { code: -111, message: '会话已失效' };
+  }
+  if (!un) return { code: -110, message: '缺少会话凭据' };
+  const acc = deps.accounts?.findByName?.(un);
+  const login = ctx.ip ? sessionBindings.recentLogin(ctx.ip, acc?.uid ?? null) : null;
+  if (login && (!acc || String(login.uid) === String(acc.uid))) return null;
+  if (AUTH_MODE === 'warn') return null;
+  return { code: -110, message: '缺少会话凭据' };
+}
+
 /** 命令 → 需要的守卫（路由层查表） */
 export const GUARDS = {
-  [CMD.HEARTBEAT]: [requirePlayer],
-  [CMD.MAP]: [requirePlayer],
-  [CMD.MOVE]: [requirePlayer, requireAlive],
-  [CMD.BROADCAST]: [requirePlayer],
-  [CMD.EQUIPMENT]: [requirePlayer],
-  [CMD.PROFILE]: [requirePlayer],
-  [CMD.SKILL_LIST]: [requirePlayer],
-  [CMD.ATTRIBUTES]: [requirePlayer],
-  [CMD.ITEM_OP]: [requirePlayer],
-  [CMD.ITEM_USE]: [requirePlayer],
-  [CMD.WAREHOUSE]: [requirePlayer],
-  [CMD.BATTLE_START]: [requirePlayer],
-  [CMD.BATTLE_END]: [requirePlayer],
-  [CMD.BATTLE_ACTION]: [requirePlayer],
-  [CMD.BATTLE_AUTO]: [requirePlayer],
+  [CMD.HEARTBEAT]: [requirePlayer, requirePidOwner],
+  [CMD.MAP]: [requirePlayer, requirePidOwner],
+  [CMD.MOVE]: [requirePlayer, requirePidOwner, requireAlive],
+  [CMD.BROADCAST]: [requirePlayer, requirePidOwner],
+  [CMD.EQUIPMENT]: [requirePlayer, requirePidOwner],
+  [CMD.PROFILE]: [requirePlayer, requirePidOwner],
+  [CMD.SKILL_LIST]: [requirePlayer, requirePidOwner],
+  [CMD.ATTRIBUTES]: [requirePlayer, requirePidOwner],
+  [CMD.ITEM_OP]: [requirePlayer, requirePidOwner],
+  [CMD.ITEM_USE]: [requirePlayer, requirePidOwner],
+  [CMD.WAREHOUSE]: [requirePlayer, requirePidOwner],
+  [CMD.BATTLE_START]: [requirePlayer, requirePidOwner],
+  [CMD.BATTLE_END]: [requirePlayer, requirePidOwner],
+  [CMD.BATTLE_ACTION]: [requirePlayer, requirePidOwner],
+  [CMD.BATTLE_AUTO]: [requirePlayer, requirePidOwner],
+  [CMD.MAIN_LOGIN]: [requirePlayer, requirePidOwner],
+  [CMD.CREATE_PLAYER]: [requireAccountKey],
   [CMD.SESSION_CHECK]: [requireSession],
 };
 
@@ -97,9 +155,9 @@ export const GUARDS = {
  * 跑一组守卫。
  * @returns {null | {code:number, message:string, guard:string}}
  */
-export function runGuards(list = [], params = {}) {
+export function runGuards(list = [], params = {}, ctx = {}) {
   for (const guard of list || []) {
-    const err = guard(params, DEPS);
+    const err = guard(params, DEPS, ctx);
     if (err) return { ...err, guard: guard.name };
   }
   return null;

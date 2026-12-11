@@ -2,14 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CMD, DOMAIN, nameOf, domainOf, allCommands } from '../src/rcommands.js';
 import {
-  setDeps, requirePlayer, requireAlive, requireInBattle, requireSession, runGuards,
+  setDeps, requirePlayer, requireAlive, requireInBattle, requireSession, requirePidOwner,
+  setAuthMode, runGuards,
 } from '../src/middleware.js';
+import { sessionBindings } from '../src/sessionBinding.js';
 import { assertEnvelope, assertSegmentOrder, minimalOk, withValidation } from '../src/validate.js';
 import { register, handle, setFallback } from '../src/router.js';
 import { handleHeartbeat, accounts, playerFor } from '../src/handlers.js';
 
 const fakeAccounts = {
-  players: new Map([['7', { id: '7', name: '甲', hp: 100 }], ['8', { id: '8', name: '乙', hp: 0 }]]),
+  players: new Map([
+    ['7', { id: '7', uid: 'u7', name: '甲', hp: 100 }],
+    ['8', { id: '8', uid: 'u8', name: '乙', hp: 0 }],
+  ]),
   findPlayer(pid) { return this.players.get(String(pid)) || null; },
   verifySession(un, key) { return un === 'u' && key === 'k'; },
 };
@@ -55,6 +60,33 @@ test('守卫链：返回第一个失败项并带 guard 名', () => {
   const err = runGuards([requirePlayer, requireAlive], { pid: '8' });
   assert.equal(err.code, -108);
   assert.equal(err.guard, 'requireAlive');
+});
+
+test('守卫：requirePidOwner 需要 pid 与登录会话绑定', () => {
+  setAuthMode('strict');
+  sessionBindings.clear('7');
+  assert.equal(requirePidOwner({ pid: '7' }, undefined, { ip: '203.0.113.5' }).code, -113, '未绑定拒绝');
+  sessionBindings.bind({ pid: '7', uid: 'u7', key: 'k', ip: '203.0.113.5' });
+  assert.equal(requirePidOwner({ pid: '7' }, undefined, { ip: '203.0.113.5' }), null, '同 IP 放行');
+  assert.equal(requirePidOwner({ pid: '7' }, undefined, { ip: '203.0.113.6' }).code, -113, '异 IP 拒绝');
+  assert.equal(requirePidOwner({ pid: '7', key: 'k' }, undefined, { ip: '203.0.113.6' }), null, '正确 key 放行');
+  assert.equal(requirePidOwner({ pid: '7', key: 'bad' }, undefined, { ip: '203.0.113.5' }).code, -113, '错误 key 拒绝');
+  sessionBindings.clear('7');
+});
+
+test('路由层：requirePidOwner 拒绝时回 -113，ctx.ip 能传到守卫', () => {
+  let called = 0;
+  sessionBindings.clear('7');
+  register('r997', () => { called += 1; return minimalOk(997); }, { guards: [requirePlayer, requirePidOwner] });
+  const res = handle({ r: '997', pid: '7' }, '/m/h?r=997', { unknownPolicy: 'empty' }, { ip: '198.51.100.7' });
+  assert.equal(res.rejected, true);
+  assert.equal(res.body.readInt16BE(1), -113);
+  assert.equal(called, 0);
+  sessionBindings.bind({ pid: '7', uid: 'u7', key: 'k', ip: '198.51.100.7' });
+  const ok = handle({ r: '997', pid: '7' }, '/m/h?r=997', { unknownPolicy: 'empty' }, { ip: '198.51.100.7' });
+  assert.equal(ok.handled, true);
+  assert.equal(called, 1);
+  sessionBindings.clear('7');
 });
 
 test('路由层：脏包被拦，回「真实 r + 负 status + UTF 消息」，handler 不执行', () => {

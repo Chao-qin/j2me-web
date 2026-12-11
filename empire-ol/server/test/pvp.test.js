@@ -6,7 +6,7 @@ import { derivedStatsOf, maxHpOf } from '../src/stats.js';
 import * as items from '../src/items.js';
 import {
   accounts, handleBattleStart, handleBattleAction, handleBattleEnd,
-  handleItemOp, handleItemUse, playerFor,
+  handleItemOp, handleItemUse, playerFor, issueBattlePermit,
 } from '../src/handlers.js';
 
 items.setCatalog([
@@ -161,7 +161,8 @@ test('r=33 残血持久化：上报 30 血不会被写成上限', () => {
   const tag = String(Date.now());
   const p = accounts.createPlayer(`hp-${tag}`, `残血${tag}`, {});
   playerFor(p.player.id, { inventory: [], equipment: [] });
-  handleBattleEnd({ r: '33', pid: p.player.id, bs: '1', hp: '30', mp: '10' });
+  const pmt = issueBattlePermit(p.player.id, { mapId: 1, groupId: 1 });
+  handleBattleEnd({ r: '33', pid: p.player.id, bs: '1', mgid: '1', seed: String(pmt.seed), hp: '30', mp: '10' });
   const after = accounts.findPlayer(p.player.id);
   assert.equal(after.hp, 30);
   assert.equal(after.mp, 10);

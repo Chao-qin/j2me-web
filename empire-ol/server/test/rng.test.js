@@ -97,7 +97,7 @@ test('range(min,max) 落区间内（客户端 cr.a(n,n2) 语义）', () => {
 });
 
 test('战斗种子：r13 稳定下发，结算后轮换（ai.aF 契约）', async () => {
-  const { accounts, playerFor, handleBattleEnd, battleLogOf } = await import('../src/handlers.js');
+  const { accounts, playerFor, handleBattleEnd, battleLogOf, issueBattlePermit } = await import('../src/handlers.js');
   const { world } = await import('../src/world.js');
   const { playerEntity } = await import('../src/protocol.js');
 
@@ -115,6 +115,7 @@ test('战斗种子：r13 稳定下发，结算后轮换（ai.aF 契约）', asyn
   assert.equal(Number(accounts.findPlayer(p.player.id).battleSeed), seed1, '多次 r13 下发同一值');
 
   // 结算：回传正确 seed → 不应标记 mismatch；之后轮换
+  issueBattlePermit(p.player.id, { mapId: 1, groupId: 1 });
   handleBattleEnd({ r: '33', pid: p.player.id, bs: '2', bid: 'seed-1', mgid: '1', seed: String(seed1) });
   const log1 = battleLogOf(p.player.id);
   const seed2 = Number(accounts.findPlayer(p.player.id).battleSeed);
@@ -123,7 +124,7 @@ test('战斗种子：r13 稳定下发，结算后轮换（ai.aF 契约）', asyn
 });
 
 test('战斗种子：回传错误 seed → 标记 mismatch（只记不罚）', async () => {
-  const { accounts, playerFor, handleBattleEnd, battleLogOf } = await import('../src/handlers.js');
+  const { accounts, playerFor, handleBattleEnd, battleLogOf, issueBattlePermit } = await import('../src/handlers.js');
   const { world } = await import('../src/world.js');
   const { sealBytes } = await import('../src/tea.js');
 
@@ -137,6 +138,7 @@ test('战斗种子：回传错误 seed → 标记 mismatch（只记不罚）', a
 
   const logBytes = Buffer.from([51, 15, 0, 0]);
   const sealed = sealBytes(logBytes, `0${bogus}0`).toString('hex');
+  issueBattlePermit(p.player.id, { mapId: 1, groupId: 1 });
   handleBattleEnd({
     r: '33', pid: p.player.id, bs: '2', bid: 'seed-2', mgid: '1',
     p: sealed, seed: String(bogus), s: '0',
