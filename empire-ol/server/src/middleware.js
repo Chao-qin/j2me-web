@@ -184,6 +184,7 @@ export const GUARDS = {
   [CMD.MAIL]: [requirePlayer, requirePidOwner],
   [CMD.PET]: [requirePlayer, requirePidOwner],
   [CMD.MERCENARY]: [requirePlayer, requirePidOwner],
+  [CMD.MARRIAGE]: [requirePlayer, requirePidOwner],
   [CMD.ARENA_OPPONENTS]: [requirePlayer, requirePidOwner],
   [CMD.ARENA_INFO]: [requirePlayer, requirePidOwner],
   [CMD.RANK_48]: [requirePlayer, requirePidOwner],
