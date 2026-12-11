@@ -30,5 +30,16 @@ export function loadConfig(env = process.env) {
     logLevel: env.EMPIRE_LOG_LEVEL || 'info',
     // 只有显式信任反代时才读 X-Forwarded-For；否则用 socket 地址做会话绑定。
     trustProxy: bool(env.EMPIRE_TRUST_PROXY, false),
+
+    // ── WebSocket / JSON API（新 Web 客户端、GM、客服）──────────────
+    wsPath: env.EMPIRE_WS_PATH || '/ws',
+    // WS Origin 白名单，逗号分隔；* 表示不校验（仅本地/内网建议）
+    wsOrigin: env.EMPIRE_WS_ORIGIN || '*',
+    wsMaxMessageBytes: int(env.EMPIRE_WS_MAX_MESSAGE_BYTES, 256 * 1024),
+    wsRatePerSec: int(env.EMPIRE_WS_RATE_PER_SEC, 30),
+    authRatePerMin: int(env.EMPIRE_AUTH_RATE_PER_MIN, 10),
+    tokenTtlMs: int(env.EMPIRE_TOKEN_TTL_MS, 24 * 60 * 60 * 1000),
+    // HTTP JSON API 的 CORS；生产应配具体域名
+    corsOrigin: env.EMPIRE_CORS_ORIGIN || '*',
   };
 }

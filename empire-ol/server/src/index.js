@@ -7,6 +7,9 @@ import { makeCapture } from './capture.js';
 import { parseParams, describeRequest } from './codec.js';
 import { handle, register, setFallback, setValidatorLogger } from './router.js';
 import { getPatchedJar } from './jar-service.js';
+import { attachWebSocket } from './wsGateway.js';
+import { handleHttpApi, sessionTokenOf, corsHeaders } from './httpApi.js';
+import { clientIp } from './net.js';
 import { world } from './world.js';
 import { sessions } from './sessions.js';
 import { battles } from './battle.js';
@@ -138,24 +141,12 @@ register('r68', handleAccountOp);     // 账号操作（ai.h @ ai.java:5411）
 register('r90', handleMapSwitch);     // 地图切换（ai.b @ ai.java:1770）
 register('r50', handleMarriage);      // 婚姻/结婚信息（ai.f/h/g @ ai.java:2354/2407/2376）
 
-/**
- * 请求来源 IP。只有 EMPIRE_TRUST_PROXY=1 时才信 X-Forwarded-For，
- * 否则一律用 socket 地址——避免客户端伪造头绕过 pid 会话绑定。
- */
-export function clientIp(req, config = {}) {
-  if (config.trustProxy) {
-    const xff = req.headers?.['x-forwarded-for'];
-    if (xff) return String(xff).split(',')[0].trim();
-    const real = req.headers?.['x-real-ip'];
-    if (real) return String(real).trim();
-  }
-  return req.socket?.remoteAddress || req.connection?.remoteAddress || '';
-}
+export { clientIp } from './net.js';
 
 export function createServer(config = loadConfig()) {
   const capture = makeCapture(config);
 
-  return http.createServer((req, res) => {
+  const server = http.createServer((req, res) => {
     // ── JAR 下载端点：站点用 ?jar=http://<host>:<port>/empire.jar 直接加载 ──
     // 证据：站点 config/urlparams.js 读 query.get("jar")，main-all.js:14077 对
     // 非 `local:` 前缀的 jar 直接 load(url) 走 XHR。
@@ -168,6 +159,10 @@ export function createServer(config = loadConfig()) {
     // 为什么不能带 query 区分：站点 load() 里 `encodeURI(jar).replace(/[#?]/g, encodeURIComponent)`
     // 会把 `?` 编码成 %3F，带参数的 URL 会被破坏。
     const pathname = (req.url || '').split('?')[0];
+
+    // ── 新 Web 客户端 / GM / 客服 JSON API（与 /m/h 并存）──
+    if (handleHttpApi(req, res, pathname, config, { accounts })) return;
+
     const jarRoutes = {
       '/empire.jar': null,                              // 按请求 Host 决定
       '/empire-docker.jar': `host.docker.internal:${config.port}`,
@@ -229,6 +224,9 @@ export function createServer(config = loadConfig()) {
       const result = handle(params, req.url, config, {
         host: req.headers.host,
         ip: clientIp(req, config),
+        // 新 Web 客户端可用 Bearer / X-Session-Token 走 token 鉴权；
+        // 原版 J2ME 客户端不带 token，继续走 IP/key 绑定。
+        token: sessionTokenOf(req) || null,
       });
 
       if (config.logLevel !== 'silent') {
@@ -250,6 +248,7 @@ export function createServer(config = loadConfig()) {
       //
       // 所以所有 /m/h 响应都必须回 audio/midi，不能只给 r=59。
       const headers = {
+        ...corsHeaders(req, config),
         'Content-Type': 'audio/midi',
         'Content-Length': result.body.length,
         'Connection': 'close',
@@ -258,6 +257,10 @@ export function createServer(config = loadConfig()) {
       res.end(result.body);
     });
   });
+
+  // WebSocket 网关复用同一个 http.Server（/ws），HTTP 客户端不受影响。
+  attachWebSocket(server, config);
+  return server;
 }
 
 // 注册一个健康检查（不参与客户端协议）

@@ -76,6 +76,9 @@ empire-ol/
   只能用一次）；没有 permit 的结算回 -112。
 - **会话绑定**：pid 绑定 r60/r63/r65 的登录会话（key 或同 IP），
   `EMPIRE_AUTH_MODE` / `EMPIRE_BATTLE_PERMIT` 可灰度。
+- **WebSocket 双栈**：HTTP `/m/h` 保持兼容；新增 `/ws` 网关、token 登录、
+  `/api/auth/login`、`/api/me`、`/healthz`、`/api/admin/*` 最小管理 API、
+  chat/presence 频道。详见 `WEBSOCKET.md`。
 - **仍未完成**：商店购买、任务进度、社交/公会/邮件/宠物/竞技场等真实业务；
   技能/怪物/掉落数值表未从原服恢复；内容仍是 2 张演示地图。
 

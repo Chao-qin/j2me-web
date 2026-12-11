@@ -56,6 +56,14 @@ npm run dev
 | `EMPIRE_BATTLE_PERMIT` | `strict` | r33 战斗凭证：`strict`/`warn`/`off` |
 | `EMPIRE_TRUST_PROXY` | `0` | 只有可信反代后才开，启用 `X-Forwarded-For` |
 | `EMPIRE_ALLOW_TEST_LOGIN` | `0` | 仅联调：空账号/空密码登录 test1234 |
+| `EMPIRE_WS_PATH` | `/ws` | WebSocket 路径（与 HTTP 共用端口） |
+| `EMPIRE_WS_ORIGIN` | `*` | WS Origin 白名单，生产配具体域名 |
+| `EMPIRE_WS_MAX_MESSAGE_BYTES` | `262144` | WS 单条消息上限 |
+| `EMPIRE_WS_RATE_PER_SEC` | `30` | WS 每连接每秒消息数 |
+| `EMPIRE_AUTH_RATE_PER_MIN` | `10` | 登录接口每 IP 每分钟上限 |
+| `EMPIRE_TOKEN_TTL_MS` | `86400000` | 会话 token 有效期（24h，滑动续期） |
+| `EMPIRE_CORS_ORIGIN` | `*` | HTTP JSON API 的 CORS |
+| `EMPIRE_ADMIN_USERS` | 空 | 临时管理员白名单（逗号分隔） |
 
 ### 2. patch JAR
 
@@ -95,6 +103,14 @@ node tools/verify-http-flow.mjs http://127.0.0.1:8910
 
 覆盖：r60 登录 → r63 建角 → r65 进图 → r13 首包含 bit13/16/17 →
 r12 ce type50 握手 → r33 凭 permit 发奖；另一个角色不握手直接 r33 必须 -112。
+
+```bash
+# WebSocket 网关自检（与 HTTP 共用端口）
+node tools/verify-ws-flow.mjs ws://127.0.0.1:8910/ws
+```
+
+覆盖：hello → login → welcome(token) → r63 → r65 → r13 → 订阅 chat:global → 聊天广播。
+协议细节见 `WEBSOCKET.md`。
 
 ## 4. 看抓包
 
