@@ -145,6 +145,8 @@ export interface MonsterDef {
   j?: number;
   /** 15 个战斗属性；[0]=伤害下限 k，[1]=伤害上限 l，要求 k <= l */
   shorts: number[];
+  /** 掉落（万分比 chance） */
+  drops?: Array<{ defId: number; chance: number; min?: number; max?: number; [key: string]: unknown }>;
   acts?: unknown[];
   ay?: number;
   az?: number;

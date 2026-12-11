@@ -242,8 +242,31 @@ export class BattleStore {
   round(pid, opt = {}) {
     const s = this.get(pid);
     if (!s) return null;
+    // 技能冷却按回合递减（客户端 PvE 自己算；服务端 PvP/测试回合用这里）。
+    if (s.cooldowns) {
+      for (const [id, n] of Object.entries(s.cooldowns)) {
+        const next = Number(n) - 1;
+        if (next <= 0) delete s.cooldowns[id];
+        else s.cooldowns[id] = next;
+      }
+    }
     if (s.kind === 'pvp') return this.#roundPvp(s, opt);
     return this.#roundPve(s, opt);
+  }
+
+  #skillReady(s, skillId) {
+    const id = Number(skillId) || 0;
+    if (!id) return false;
+    if (Number(s.cooldowns?.[id] || 0) > 0) return false;
+    return true;
+  }
+
+  #markCooldown(s, skillId) {
+    const def = skillDef(skillId);
+    const cd = Math.max(0, Number(def?.cooldown ?? 0) || 0);
+    if (!cd) return;
+    if (!s.cooldowns) s.cooldowns = {};
+    s.cooldowns[Number(skillId)] = cd;
   }
 
   /**
@@ -334,7 +357,7 @@ export class BattleStore {
 
   /** 玩家一次出手（技能/普攻/治疗），结果写进 records。 */
   #playerTurn(s, target, skillId, rng, records) {
-    const useSkill = Number(skillId) > 0 && !isSilenced(s.player);
+    const useSkill = Number(skillId) > 0 && !isSilenced(s.player) && this.#skillReady(s, skillId);
     const outcome = useSkill
       ? resolveSkill(asFighter(s.player), asFighter(target), { id: skillId, level: 1 }, rng)
       : null;
@@ -345,12 +368,14 @@ export class BattleStore {
     }
     if (outcome.kind === 'heal') {
       s.player.mp -= outcome.mpCost;
+      this.#markCooldown(s, skillId);
       s.player.hp = Math.min(s.player.maxHp, s.player.hp + outcome.value);
       records.push(ceActionHeader({ actor: s.player.slot, target: s.player.slot, g: 3, hits: 1 }));
       records.push(ceHit({ actor: s.player.slot, target: s.player.slot, action: 22, delta: outcome.value }));
       return;
     }
     s.player.mp -= outcome.mpCost;
+    this.#markCooldown(s, skillId);
     // 命中失败也要走动画，只是伤害 0（原版 ab.a 的 miss 分支）
     const dmg = outcome.missed ? 0 : outcome.value;
     target.hp = Math.max(0, target.hp - dmg);
@@ -408,7 +433,7 @@ export class BattleStore {
       // 混乱：打自己（原版随机目标且避开自己，1v1 时等价于自伤）
       const target = isChaotic(actor) ? actor : foe;
       const act = isMe ? skillId : this.#bestSkillOf(actor);
-      records.push(...this.#actorAction(actor, target, act, rng));
+      records.push(...this.#actorAction(s, actor, target, act, rng));
     }
 
     // 回合末：buff 结算 + 状态结算
@@ -475,9 +500,9 @@ export class BattleStore {
   }
 
   /** 一次完整出手（技能或普攻），返回脚本记录。 */
-  #actorAction(actor, target, skillId, rng) {
+  #actorAction(s, actor, target, skillId, rng) {
     // 封魔：技能不可用，退回普攻（GameBattle a.java:1263）
-    const useSkill = Number(skillId) > 0 && !isSilenced(actor);
+    const useSkill = Number(skillId) > 0 && !isSilenced(actor) && this.#skillReady(s, skillId);
     if (!useSkill) return this.#attackRecords(actor, target, { rng });
 
     const outcome = resolveSkill(asFighter(actor), asFighter(target), { id: skillId, level: 1 }, rng);
@@ -485,6 +510,7 @@ export class BattleStore {
 
     if (outcome.kind === 'heal') {
       actor.mp -= outcome.mpCost;
+      this.#markCooldown(s, skillId);
       actor.hp = Math.min(actor.maxHp, actor.hp + outcome.value);
       return [
         ceActionHeader({ actor: actor.slot, target: actor.slot, g: 3, hits: 1 }),
@@ -493,6 +519,7 @@ export class BattleStore {
     }
 
     actor.mp -= outcome.mpCost;
+    this.#markCooldown(s, skillId);
     const dmg = outcome.missed ? 0 : outcome.value;
     target.hp = Math.max(0, target.hp - dmg);
     this.#applySkillStatuses(actor, target, skillId);

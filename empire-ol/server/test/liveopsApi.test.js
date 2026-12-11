@@ -238,10 +238,14 @@ test('账号管理 API：改名 / 改密 / 删角', async () => {
   });
   assert.equal(changed.status, 200);
   assert.equal((await login(a.un, 'pw')).status, 401);
-  assert.equal((await login(a.un, 'pw22')).status, 200);
+  const relogin = await login(a.un, 'pw22');
+  assert.equal(relogin.status, 200);
+  // 改密会撤销旧 token，必须用新 token 继续操作
+  const oldTokenDenied = await api('/api/me', { token: l.token });
+  assert.equal(oldTokenDenied.status, 401);
 
   const deleted = await api('/api/account/delete', {
-    token: l.token, method: 'POST', body: { pid: a.pid },
+    token: relogin.body.token, method: 'POST', body: { pid: a.pid },
   });
   assert.equal(deleted.status, 200);
   assert.equal(accounts.findPlayer(a.pid), null);
@@ -335,6 +339,120 @@ test('公会 API：创建 / 加入 / 列表', async () => {
   assert.equal(joined.body.ok, true);
   const all = await api('/api/guilds');
   assert.ok(all.body.guilds.some(g => g.id === gid && g.members.includes(b.pid)));
+});
+
+test('邮件一键领取 / 好友申请 / 公会审批 / 技能栏', async () => {
+  const a = newAccountPlayer('api-social-a', 0);
+  const b = newAccountPlayer('api-social-b', 0);
+  const { body: al } = await login(a.un);
+  const { body: bl } = await login(b.un);
+
+  // 邮件一键领取
+  const admin = newAccountPlayer('api-social-admin');
+  accounts.state.accounts[admin.un].role = 'admin';
+  const { body: adl } = await login(admin.un);
+  for (const title of ['m1', 'm2']) {
+    await api('/api/admin/mail', {
+      token: adl.token, method: 'POST',
+      body: { pid: a.pid, title, body: 'x', gold: 10 },
+    });
+  }
+  const all = await api('/api/mail/claim-all', { token: al.token, method: 'POST', body: { pid: a.pid } });
+  assert.equal(all.body.result.count, 2);
+  assert.equal(all.body.result.gold, 20);
+
+  // 好友申请 → 接受
+  const req = await api('/api/friends/request', {
+    token: al.token, method: 'POST', body: { pid: a.pid, targetPid: b.pid },
+  });
+  assert.equal(req.body.ok, true);
+  const accepted = await api('/api/friends/accept', {
+    token: bl.token, method: 'POST', body: { pid: b.pid, fromPid: a.pid },
+  });
+  assert.equal(accepted.body.ok, true);
+
+  // 公会审批
+  const created = await api('/api/guilds/create', {
+    token: al.token, method: 'POST', body: { pid: a.pid, name: `审批${Date.now()}` },
+  });
+  const gid = created.body.guild.id;
+  await api('/api/guilds/mode', {
+    token: al.token, method: 'POST', body: { pid: a.pid, mode: 'approval' },
+  });
+  const applied = await api('/api/guilds/apply', {
+    token: bl.token, method: 'POST', body: { pid: b.pid, guildId: gid },
+  });
+  assert.equal(applied.body.pending, true);
+  const approved = await api('/api/guilds/approve', {
+    token: al.token, method: 'POST', body: { pid: a.pid, guildId: gid, targetPid: b.pid },
+  });
+  assert.equal(approved.status, 200);
+
+  // 技能栏
+  const skills = await api(`/api/skills?pid=${a.pid}`, { token: al.token });
+  assert.ok(Array.isArray(skills.body.defs));
+  assert.ok(skills.body.defs.length >= 10);
+});
+
+test('高额补发需要第二人复核', async () => {
+  const admin1 = newAccountPlayer('api-appr-1');
+  accounts.state.accounts[admin1.un].role = 'admin';
+  const admin2 = newAccountPlayer('api-appr-2');
+  accounts.state.accounts[admin2.un].role = 'admin';
+  const { body: a1 } = await login(admin1.un);
+  const { body: a2 } = await login(admin2.un);
+  const target = newAccountPlayer('api-appr-target', 0);
+
+  process.env.EMPIRE_GM_APPROVAL_THRESHOLD = '1000';
+  try {
+    const req = await api('/api/admin/grant', {
+      token: a1.token, method: 'POST',
+      body: { pid: target.pid, gold: 5000, reason: '大额' },
+    });
+    assert.equal(req.body.pending, true);
+    assert.ok(req.body.approvalId);
+
+    const selfApprove = await api('/api/admin/approvals/approve', {
+      token: a1.token, method: 'POST', body: { id: req.body.approvalId },
+    });
+    assert.equal(selfApprove.status, 400);
+
+    const approve = await api('/api/admin/approvals/approve', {
+      token: a2.token, method: 'POST', body: { id: req.body.approvalId },
+    });
+    assert.equal(approve.status, 200);
+    assert.equal(accounts.findPlayer(target.pid).gold, 5000);
+  } finally {
+    delete process.env.EMPIRE_GM_APPROVAL_THRESHOLD;
+  }
+});
+
+test('GM 控制台静态页可访问', async () => {
+  const res = await fetch(`${base}/gm`);
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.ok(html.includes('GM 控制台'));
+  assert.ok(html.includes('/api/admin/grant'));
+});
+
+test('聊天历史与禁言 API', async () => {
+  const p = newAccountPlayer('api-chat');
+  const { body: l } = await login(p.un);
+  const hist = await api('/api/chat/history?channel=chat:global', { token: l.token });
+  assert.equal(hist.status, 200);
+  assert.ok(Array.isArray(hist.body.messages));
+
+  const admin = newAccountPlayer('api-chat-admin');
+  accounts.state.accounts[admin.un].role = 'admin';
+  const { body: al } = await login(admin.un);
+  const mute = await api('/api/admin/mute', {
+    token: al.token, method: 'POST', body: { pid: p.pid, seconds: 60 },
+  });
+  assert.equal(mute.body.muted, true);
+  const unmute = await api('/api/admin/mute', {
+    token: al.token, method: 'POST', body: { pid: p.pid, unmute: true },
+  });
+  assert.equal(unmute.body.muted, false);
 });
 
 test('未知 /api 路径返回 404，不落 /m/h', async () => {

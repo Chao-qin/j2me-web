@@ -8,6 +8,8 @@
 import * as items from './items.js';
 import { grantGold, findLedgerByRef, goldOf } from './economy.js';
 
+const DEFAULT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
 let seq = 0;
 function nextId() {
   seq = (seq + 1) % 1_000_000;
@@ -19,12 +21,30 @@ function box(player) {
   return player.mail;
 }
 
+function ttlOf() {
+  const n = Number(process.env.EMPIRE_MAIL_TTL_MS);
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_TTL_MS;
+}
+
+export function isExpired(m, now = Date.now()) {
+  return m?.expiresAt != null && Number(m.expiresAt) > 0 && now > Number(m.expiresAt);
+}
+
+/** 清掉过期邮件；返回清掉的条数。 */
+export function purgeExpired(player, now = Date.now()) {
+  const list = box(player);
+  const before = list.length;
+  player.mail = list.filter(m => !isExpired(m, now));
+  return before - player.mail.length;
+}
+
 export function send(player, {
   fromPid = null, fromName = '', title = '', body = '',
-  attachments = [], gold = 0, at = Date.now(),
+  attachments = [], gold = 0, at = Date.now(), expiresInMs = null,
 } = {}) {
   if (!player) return null;
   const list = box(player);
+  const ttl = Number(expiresInMs) > 0 ? Number(expiresInMs) : ttlOf();
   const mail = {
     id: nextId(),
     fromPid: fromPid == null ? null : String(fromPid),
@@ -32,6 +52,7 @@ export function send(player, {
     title: String(title || '').slice(0, 80),
     body: String(body || '').slice(0, 2000),
     at,
+    expiresAt: ttl > 0 ? at + ttl : null,
     readAt: null,
     claimedAt: null,
     items: (Array.isArray(attachments) ? attachments : [])
@@ -44,13 +65,15 @@ export function send(player, {
   return mail;
 }
 
-export function list(player) {
+export function list(player, now = Date.now()) {
+  purgeExpired(player, now);
   return box(player).map(m => ({
     id: m.id,
     from: m.fromName,
     title: m.title,
     body: m.body,
     at: m.at,
+    expiresAt: m.expiresAt ?? null,
     read: !!m.readAt,
     claimed: !!m.claimedAt,
     hasAttachments: (m.items?.length || 0) > 0 || (Number(m.gold) || 0) > 0,
@@ -62,6 +85,7 @@ export function list(player) {
 export function read(player, id) {
   const m = box(player).find(x => String(x.id) === String(id));
   if (!m) return null;
+  if (isExpired(m)) return null;
   if (!m.readAt) m.readAt = Date.now();
   return m;
 }
@@ -70,6 +94,7 @@ export function read(player, id) {
 export function claim(player, id) {
   const m = box(player).find(x => String(x.id) === String(id));
   if (!m) return { ok: false, reason: 'not_found' };
+  if (isExpired(m)) return { ok: false, reason: 'expired' };
   if (m.claimedAt) return { ok: true, alreadyClaimed: true, gold: 0, items: [] };
 
   const grantedItems = [];
@@ -88,6 +113,23 @@ export function claim(player, id) {
   m.items = [];
   m.gold = 0;
   return { ok: true, gold, items: grantedItems, balance: goldOf(player) };
+}
+
+/** 一键领取所有未过期、未领取的附件。 */
+export function claimAll(player) {
+  const rows = [];
+  let gold = 0;
+  let count = 0;
+  for (const m of [...box(player)]) {
+    if (m.claimedAt || isExpired(m)) continue;
+    if (!(m.items?.length || Number(m.gold) > 0)) continue;
+    const r = claim(player, m.id);
+    if (!r.ok) continue;
+    count += 1;
+    gold += Number(r.gold) || 0;
+    rows.push(...(r.items || []));
+  }
+  return { ok: true, count, gold, items: rows, balance: goldOf(player) };
 }
 
 export function remove(player, id) {
@@ -117,5 +159,6 @@ export function toProtocolRow(m = {}) {
 }
 
 export function protocolRows(player) {
+  purgeExpired(player);
   return box(player).map(toProtocolRow);
 }

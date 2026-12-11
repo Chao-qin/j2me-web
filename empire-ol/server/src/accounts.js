@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { sessionTokens } from './sessionTokens.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DIR = path.join(HERE, '..', '.data');
@@ -233,6 +234,7 @@ export class AccountStore {
     a.salt = crypto.randomBytes(8).toString('hex');
     a.pwdHash = AccountStore.#hash(newPwd, a.salt);
     a.key = crypto.randomBytes(16).toString('hex');
+    sessionTokens.revokeUid(a.uid);
     this.#markAccount(name);
     this.#save();
     return { ok: true, uid: a.uid, key: a.key };
@@ -250,6 +252,7 @@ export class AccountStore {
     a.salt = crypto.randomBytes(8).toString('hex');
     a.pwdHash = AccountStore.#hash(newPwd, a.salt);
     a.key = crypto.randomBytes(16).toString('hex');
+    sessionTokens.revokeUid(a.uid);
     this.#markAccount(name);
     this.#save();
     return { ok: true, uid: a.uid, key: a.key };

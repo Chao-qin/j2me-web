@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { branding } from './branding.js';
+import { validateContent } from './contentPack.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DIR = path.join(HERE, '..', '.data');
@@ -196,6 +197,10 @@ function defaultMap() {
       { id: 2, name: '烈火斩', value: 1 },
       { id: 3, name: '疾风步', value: 1 },
     ],
+    // ── 任务/活动（V2 内容优先；V1 留空，交互时退回内置任务）──
+    quests: [],
+    activities: [],
+    startingQuests: [],
     // ── 仓库 r=42（bu，槽位 i>=50；客户端按槽位分区）──
     warehouse: [
       { id: 516, slot: 50, name: '蓝宝石', desc: '仓库中的宝石', type: 0, s: 1, p: 1, B: 1, E: 7, G: 1, n: 1 },
@@ -391,6 +396,8 @@ function shopItemsFor(mapId, catalogs) {
     return [{
       ...t, slot: Number(t.slot ?? 20 + i), n: Number(ref.count ?? 1),
       v1: Number(ref.price ?? 0), v2: 1, v3: 0,
+      stock: ref.stock, restockSec: ref.restockSec, shopId: shop.id,
+      sellRate: shop.sellRate, currency: shop.currency, currencyItemId: shop.currencyItemId,
     }];
   });
 }
@@ -418,7 +425,11 @@ function denormalizeV2(content) {
         inventory: pd.inventory || [],
         equipment: pd.equipment || [],
         warehouse: pd.warehouse || [],
-        skills: pd.skills || [],
+        // 完整技能定义优先；老内容只有 playerDefaults.skills（id/name/value）。
+        skills: (cat.skills && cat.skills.length) ? cat.skills : (pd.skills || []),
+        quests: cat.quests || [],
+        activities: cat.activities || [],
+        startingQuests: pd.quests || [],
         profile: pd.profile || {},
         shopItems: shopItemsFor(m.id, cat),
         portals: pl.portals || [],
@@ -437,6 +448,7 @@ function denormalizeV2(content) {
             id: d.id, name: d.name, kind: 0, type: d.type ?? 0, x: o.x, y: o.y,
             b: 0, J: true, F: true, sprite: d.sprite,
             d: d.dialogue?.d ?? '', e: d.dialogue?.e ?? '', f: d.dialogue?.f ?? '', g: d.dialogue?.g ?? '',
+            shopId: d.shopId, questIds: d.questIds || [], activityIds: d.activityIds || [],
           });
         } else {
           const d = byId(cat.objects, o.refId);
@@ -482,7 +494,11 @@ function denormalizeV2(content) {
 export class WorldStore {
   constructor(dataDir = process.env.EMPIRE_DATA_DIR || DEFAULT_DIR) {
     this.dir = dataDir;
-    this.file = path.join(dataDir, 'world.json');
+    // EMPIRE_CONTENT_FILE 可直接指向一份 V2 内容包（content/world.v2.json），
+    // 不覆盖 .data/world.json；V2 的 save() 是 no-op，不会把内容写回去。
+    this.file = process.env.EMPIRE_CONTENT_FILE
+      ? path.resolve(process.env.EMPIRE_CONTENT_FILE)
+      : path.join(dataDir, 'world.json');
     // 创作台通过 APK 资源导入的装饰条目（PROP_CATALOG 的扩展，缺省为空）。
     this.customPropsFile = path.join(dataDir, 'props.json');
     this.customProps = this.#loadCustomProps();
@@ -510,6 +526,16 @@ export class WorldStore {
       if (isWorldV2(s)) {
         this.isV2 = true;
         this.content = s;
+        // 启动即校验内容引用；错误只告警不阻塞（内容人员可以边填边跑）。
+        const check = validateContent(s);
+        if (check.errors.length) {
+          console.warn(`[content] ${check.errors.length} 个引用错误（npm run content:check 查看详情）`);
+          for (const e of check.errors.slice(0, 10)) console.warn('  -', e);
+        }
+        if (check.warnings.length) {
+          console.warn(`[content] ${check.warnings.length} 个提示`);
+          for (const w of check.warnings.slice(0, 5)) console.warn('  -', w);
+        }
         return denormalizeV2(s);
       }
       if (!s.maps || !s.maps.length) return defaultState();
@@ -550,6 +576,47 @@ export class WorldStore {
   // 全部地图（r=90 世界地图列表用）
   allMaps() {
     return this.state.maps;
+  }
+
+  /** V2 内容目录（技能/任务/活动/商店等）；V1 返回 null。 */
+  catalogs() {
+    return this.isV2 ? (this.content?.catalogs || null) : null;
+  }
+
+  questDefs() {
+    return this.catalogs()?.quests || null;
+  }
+
+  activityDefs() {
+    return this.catalogs()?.activities || null;
+  }
+
+  skillDefs() {
+    return this.catalogs()?.skills || null;
+  }
+
+  startingQuestIds() {
+    return this.content?.playerDefaults?.quests || [];
+  }
+
+  /** 内容摘要（日志/健康检查/创作台用） */
+  contentStats() {
+    const cat = this.catalogs();
+    return {
+      version: this.isV2 ? 2 : 1,
+      maps: this.state.maps.length,
+      monsters: cat?.monsters?.length ?? null,
+      monsterGroups: cat?.monsterGroups?.length ?? null,
+      items: cat?.items?.length ?? null,
+      equipment: cat?.equipment?.length ?? null,
+      skills: cat?.skills?.length ?? null,
+      quests: cat?.quests?.length ?? null,
+      activities: cat?.activities?.length ?? null,
+      shops: cat?.shops?.length ?? null,
+      npcs: cat?.npcs?.length ?? null,
+      objects: cat?.objects?.length ?? null,
+      portals: cat?.portals?.length ?? null,
+    };
   }
 
   // 战斗推送触发器：.data/battle-trigger.json 存在即消费一次。

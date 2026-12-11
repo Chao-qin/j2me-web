@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>烬野 · GM 控制台</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f1216; --panel:#171c22; --line:#2a323c; --text:#e6e9ee; --muted:#8b96a5; --accent:#d9a441; --danger:#e05d5d; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:16px 20px; border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:center; }
+  header h1 { font-size:16px; margin:0; color:var(--accent); }
+  #who { color:var(--muted); margin-left:auto; font-size:12px; }
+  main { display:grid; grid-template-columns: 320px 1fr; gap:16px; padding:16px 20px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px; }
+  h2 { font-size:13px; margin:0 0 10px; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; }
+  label { display:block; font-size:12px; color:var(--muted); margin:8px 0 4px; }
+  input, textarea, select, button { width:100%; padding:8px 10px; border-radius:6px; border:1px solid var(--line); background:#0c1014; color:var(--text); font:inherit; }
+  textarea { min-height:64px; resize:vertical; }
+  button { cursor:pointer; background:#202832; border-color:#33404d; margin-top:8px; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); color:#1a1205; border-color:var(--accent); font-weight:600; }
+  button.danger { border-color:var(--danger); color:var(--danger); }
+  pre { white-space:pre-wrap; word-break:break-word; max-height:280px; overflow:auto; background:#0c1014; border:1px solid var(--line); border-radius:6px; padding:10px; font-size:12px; }
+  .row { display:flex; gap:8px; } .row > * { flex:1; }
+  .muted { color:var(--muted); font-size:12px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th,td { text-align:left; padding:6px; border-bottom:1px solid var(--line); }
+  tr:hover td { background:#1d242c; cursor:pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1>烬野 · GM 控制台</h1>
+  <span class="muted">只调用 /api/admin/*，所有操作写审计</span>
+  <span id="who">未登录</span>
+</header>
+<main>
+  <div style="display:flex;flex-direction:column;gap:16px">
+    <section>
+      <h2>登录</h2>
+      <label>账号</label><input id="un" autocomplete="username">
+      <label>密码</label><input id="pwd" type="password" autocomplete="current-password">
+      <button class="primary" onclick="login()">登录</button>
+      <p class="muted" id="loginMsg"></p>
+    </section>
+
+    <section>
+      <h2>玩家</h2>
+      <div class="row"><input id="q" placeholder="id / 名字"><button onclick="search()">搜索</button></div>
+      <div id="players" class="muted">登录后搜索</div>
+    </section>
+
+    <section>
+      <h2>GM 操作</h2>
+      <label>目标 pid</label><input id="pid">
+      <div class="grid2">
+        <div><label>金币</label><input id="gold" value="0"></div>
+        <div><label>物品 defId</label><input id="itemId" placeholder="20001"></div>
+      </div>
+      <div class="grid2">
+        <div><label>物品数量</label><input id="itemCount" value="1"></div>
+        <div><label>原因</label><input id="reason" value="gm_grant"></div>
+      </div>
+      <button onclick="grant()">发放</button>
+      <button onclick="snapshot()">快照</button>
+      <div class="row"><input id="banReason" placeholder="封禁原因"><button class="danger" onclick="ban(true)">封禁</button><button onclick="ban(false)">解封</button></div>
+      <hr style="border-color:var(--line);margin:14px 0">
+      <label>邮件标题</label><input id="mailTitle" value="补偿">
+      <label>邮件正文</label><textarea id="mailBody">给您补发一份道具。</textarea>
+      <button onclick="sendMail()">发邮件（带上面金币/物品）</button>
+    </section>
+  </div>
+
+  <div style="display:flex;flex-direction:column;gap:16px">
+    <section>
+      <h2>玩家详情</h2>
+      <pre id="detail">选择左侧玩家或输入 pid 后点“发放/快照”会显示结果。</pre>
+    </section>
+    <section>
+      <h2>工单</h2>
+      <div class="row"><select id="ticketStatus"><option value="open">open</option><option value="replied">replied</option><option value="closed">closed</option><option value="">全部</option></select><button onclick="loadTickets()">刷新</button></div>
+      <pre id="tickets">登录后刷新</pre>
+      <div class="row"><input id="ticketId" placeholder="工单 id"><input id="ticketText" placeholder="回复内容"><button onclick="replyTicket()">回复</button><button onclick="closeTicket()">关闭</button></div>
+    </section>
+    <section>
+      <h2>审计</h2>
+      <button onclick="loadAudit()">刷新最近 100 条</button>
+      <pre id="audit"></pre>
+    </section>
+  </div>
+</main>
+<script>
+let token = localStorage.getItem('gm_token') || '';
+const $ = id => document.getElementById(id);
+const setMsg = (el, v) => { $(el).textContent = typeof v === 'string' ? v : JSON.stringify(v, null, 2); };
+const auth = () => token ? { Authorization: 'Bearer ' + token } : {};
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    ...opts,
+    headers: { 'Content-Type': 'application/json', ...auth(), ...(opts.headers || {}) },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || body.ok === false) throw new Error(body.error || ('HTTP ' + res.status));
+  return body;
+}
+async function login() {
+  try {
+    const body = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ un: $('un').value, pwd: $('pwd').value }) });
+    if (!['admin','cs'].includes(body.role)) throw new Error('该账号不是 admin/cs');
+    token = body.token; localStorage.setItem('gm_token', token);
+    $('who').textContent = `${body.un} · ${body.role}`;
+    $('loginMsg').textContent = '登录成功';
+  } catch (e) { $('loginMsg').textContent = e.message; }
+}
+async function search() {
+  try {
+    const r = await api('/api/admin/players?q=' + encodeURIComponent($('q').value || '') + '&pageSize=50');
+    const rows = r.rows || [];
+    $('players').innerHTML = rows.length ? '<table><tr><th>pid</th><th>名字</th><th>等级</th><th>金币</th><th>在线</th></tr>' + rows.map(p =>
+      `<tr onclick="pick(${p.id})"><td>${p.id}</td><td>${p.name}</td><td>${p.level}</td><td>${p.gold}</td><td>${p.online ? '●' : ''}</td></tr>`).join('') + '</table>' : '无结果';
+  } catch (e) { $('players').textContent = e.message; }
+}
+async function pick(pid) {
+  $('pid').value = pid;
+  try { setMsg('detail', await api('/api/admin/player?pid=' + pid)); } catch (e) { setMsg('detail', e.message); }
+}
+function itemList() {
+  const id = Number($('itemId').value || 0);
+  return id ? [{ defId: id, count: Number($('itemCount').value || 1) }] : [];
+}
+async function grant() {
+  try {
+    const r = await api('/api/admin/grant', { method: 'POST', body: JSON.stringify({
+      pid: $('pid').value, gold: Number($('gold').value || 0), items: itemList(), reason: $('reason').value,
+    }) });
+    setMsg('detail', r);
+  } catch (e) { setMsg('detail', e.message); }
+}
+async function snapshot() {
+  try { setMsg('detail', await api('/api/admin/snapshot', { method: 'POST', body: JSON.stringify({ pid: $('pid').value }) })); }
+  catch (e) { setMsg('detail', e.message); }
+}
+async function ban(banned) {
+  try {
+    setMsg('detail', await api('/api/admin/ban', { method: 'POST', body: JSON.stringify({
+      pid: $('pid').value, banned, reason: $('banReason').value,
+    }) }));
+  } catch (e) { setMsg('detail', e.message); }
+}
+async function sendMail() {
+  try {
+    setMsg('detail', await api('/api/admin/mail', { method: 'POST', body: JSON.stringify({
+      pid: $('pid').value, title: $('mailTitle').value, body: $('mailBody').value,
+      gold: Number($('gold').value || 0), items: itemList(),
+    }) }));
+  } catch (e) { setMsg('detail', e.message); }
+}
+async function loadTickets() {
+  try {
+    const status = $('ticketStatus').value;
+    const r = await api('/api/admin/tickets' + (status ? '?status=' + status : ''));
+    setMsg('tickets', r.tickets);
+  } catch (e) { setMsg('tickets', e.message); }
+}
+async function replyTicket() {
+  try { setMsg('tickets', await api('/api/admin/tickets/reply', { method: 'POST', body: JSON.stringify({ id: $('ticketId').value, text: $('ticketText').value }) })); loadTickets(); }
+  catch (e) { setMsg('tickets', e.message); }
+}
+async function closeTicket() {
+  try { setMsg('tickets', await api('/api/admin/tickets/close', { method: 'POST', body: JSON.stringify({ id: $('ticketId').value }) })); loadTickets(); }
+  catch (e) { setMsg('tickets', e.message); }
+}
+async function loadAudit() {
+  try { setMsg('audit', await api('/api/admin/audit?limit=100')); } catch (e) { setMsg('audit', e.message); }
+}
+if (token) { $('who').textContent = '已保存 token（重新登录可刷新）'; }
+</script>
+</body>
+</html>

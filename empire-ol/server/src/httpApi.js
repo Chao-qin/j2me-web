@@ -5,6 +5,7 @@
 import { sessionTokens } from './sessionTokens.js';
 import { presence } from './presence.js';
 import { handleLiveOpsApi } from './liveopsApi.js';
+import { world } from './world.js';
 import { RateLimiter } from './rateLimit.js';
 import { clientIp } from './net.js';
 
@@ -132,6 +133,7 @@ export function handleHttpApi(req, res, pathname, config = {}, deps = {}) {
       players: accounts?.stats?.().players ?? null,
       tokens: sessionTokens.stats(),
       presence: presence.stats(),
+      content: world.contentStats(),
     });
     return true;
   }

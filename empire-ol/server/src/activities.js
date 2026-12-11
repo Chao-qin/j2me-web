@@ -1,0 +1,296 @@
+// 活动系统 + 客户端动作分发。
+//
+// 客户端 r=91 → `ai.a(byte[],Vector)` 构造 `cq` 窗口（标题 Activity / Date / Title，
+// 证据：game-strings.json 823/840/841，bi.java:8142）。窗口条目来自服务端，
+// 点击「Event Details」会回 r91&aid&op，点击「Enter event map」会把
+// `ce type 15`（e=4, f=id>=10000, j=id）塞进 r12 的 d 队列（bi.java:16657）。
+//
+// 因此活动/任务的接取/领奖走的是心跳命令队列，而不是 /api。
+// 这里统一定义活动数据、奖励结算和 ce 动作分发。
+import * as items from './items.js';
+import { applyExp } from './level.js';
+import { grantGold, goldOf } from './economy.js';
+import * as quests from './quests.js';
+import * as mailbox from './mail.js';
+import * as auction from './auction.js';
+import * as social from './social.js';
+import * as skills from './skills.js';
+
+/** 我们扩展的 ce type4 动作码（原客户端 type15 走 id 自然动作，不依赖这些码）。 */
+export const ACTION = {
+  QUEST_ACCEPT: 1,
+  QUEST_CLAIM: 2,
+  MAIL_READ: 3,
+  MAIL_CLAIM: 4,
+  AUCTION_BUY: 5,
+  AUCTION_CANCEL: 6,
+  GUILD_JOIN: 7,
+  NATION_JOIN: 8,
+  ACTIVITY_CLAIM: 9,
+};
+
+// 内置活动：内容表为空时活动窗口也有可点的东西。
+const BUILTIN = [
+  {
+    id: 2001, name: '荒野试炼', title: '荒野试炼', date: '常驻',
+    desc: '在荒村外击败 5 只怪物，领取冒险补给。',
+    details: '活动期间击败任意 5 只怪物即可领取：金币 100、金创药 x2。',
+    minLevel: 1, repeatable: true,
+    action: { command: 4, arg: 2001 },
+    reward: { exp: 120, gold: 100, items: [{ defId: 20001, count: 2 }] },
+  },
+  {
+    id: 2002, name: '每日补给', title: '每日补给', date: '每日',
+    desc: '每天上线即可领取一份补给。',
+    details: '每日补给：金币 50。',
+    minLevel: 1, repeatable: true,
+    action: { command: 4, arg: 2002 },
+    reward: { gold: 50, items: [{ defId: 20002, count: 1 }] },
+  },
+];
+
+let DEFS = new Map(BUILTIN.map(a => [a.id, { ...a }]));
+
+export function setActivityDefs(list = []) {
+  DEFS = new Map(BUILTIN.map(a => [a.id, { ...a }]));
+  for (const raw of Array.isArray(list) ? list : []) {
+    const id = Number(raw?.id ?? 0);
+    if (!id) continue;
+    DEFS.set(id, { ...DEFS.get(id), ...raw, id });
+  }
+  return DEFS.size;
+}
+
+export function activityDef(id) {
+  return DEFS.get(Number(id)) || null;
+}
+
+export function allActivityDefs() {
+  return [...DEFS.values()];
+}
+
+function box(player = {}) {
+  if (!player.activities || typeof player.activities !== 'object') player.activities = {};
+  return player.activities;
+}
+
+export function stateOf(player, id) {
+  return box(player)[String(id)] || null;
+}
+
+export function isOpen(def, now = Date.now()) {
+  if (!def) return false;
+  if (def.startsAt != null && now < Number(def.startsAt)) return false;
+  if (def.endsAt != null && now > Number(def.endsAt)) return false;
+  return true;
+}
+
+export function eligible(player, def) {
+  const level = Number(player?.level ?? 1) || 1;
+  if (def.minLevel != null && level < Number(def.minLevel)) return false;
+  if (def.maxLevel != null && level > Number(def.maxLevel)) return false;
+  return isOpen(def);
+}
+
+export function listForPlayer(player = {}, now = Date.now()) {
+  return allActivityDefs().map(def => {
+    const st = stateOf(player, def.id) || { state: 'available' };
+    return {
+      ...def,
+      state: st.state,
+      claimedAt: st.claimedAt ?? null,
+      startedAt: st.startedAt ?? null,
+      open: isOpen(def, now),
+      eligible: eligible(player, def),
+    };
+  });
+}
+
+/** 领取活动奖励（幂等 ref=activity:<id>）。 */
+export function claim(player, id) {
+  const def = activityDef(id);
+  if (!def) return { ok: false, reason: 'unknown_activity' };
+  if (!eligible(player, def)) return { ok: false, reason: 'not_eligible' };
+  const st = box(player)[String(def.id)] || (box(player)[String(def.id)] = { state: 'available' });
+  if (st.state === 'claimed' && !def.repeatable) return { ok: false, reason: 'already_claimed' };
+
+  const reward = def.reward || {};
+  const lv = applyExp(player, Number(reward.exp) || 0);
+  player.level = lv.level; player.exp = lv.exp; player.expMax = lv.expMax;
+  if (Number(reward.gold) > 0) {
+    grantGold(player, Number(reward.gold), { reason: 'activity_reward', ref: `activity:${def.id}` });
+  }
+  for (const it of reward.items || []) items.addItem(player, it.defId, it.count);
+  for (const skillId of reward.skills || []) {
+    if (!skills.knowsSkill(player, skillId)) {
+      if (!Array.isArray(player.skills)) player.skills = [];
+      player.skills.push({ id: Number(skillId), value: 1 });
+    }
+  }
+  items.syncPlayerRows(player);
+  st.state = 'claimed';
+  st.claimedAt = Date.now();
+  return {
+    ok: true, reward, level: lv.level, exp: lv.exp, gold: goldOf(player),
+  };
+}
+
+/** 进入活动（记录 startedAt；真正的玩法由地图/战斗承载）。 */
+export function enter(player, id) {
+  const def = activityDef(id);
+  if (!def) return { ok: false, reason: 'unknown_activity' };
+  if (!eligible(player, def)) return { ok: false, reason: 'not_eligible' };
+  const st = box(player)[String(def.id)] || (box(player)[String(def.id)] = { state: 'available' });
+  st.state = 'started';
+  st.startedAt = Date.now();
+  return { ok: true, activity: { ...def, state: st.state, startedAt: st.startedAt } };
+}
+
+/**
+ * 按 id 执行「自然动作」：
+ *   - 任务是 available → 接取，done → 领奖；
+ *   - 活动是可领 → 领奖，否则进入活动。
+ */
+export function actById(player, id) {
+  const n = Number(id) || 0;
+  const q = quests.questDef(n);
+  if (q) {
+    const st = quests.stateOf(player, n);
+    if (!st || st.state === 'available') return { kind: 'quest', ...quests.accept(player, n) };
+    if (st.state === 'done') return { kind: 'quest', ...quests.claim(player, n) };
+    return { kind: 'quest', ok: false, reason: 'in_progress', state: st.state };
+  }
+  const a = activityDef(n);
+  if (a) {
+    const st = stateOf(player, n);
+    if (st?.state === 'claimed' && !a.repeatable) return { kind: 'activity', ok: false, reason: 'already_claimed' };
+    // 有奖励且当前可参加/可重复领取 → 直接领；否则进入活动。
+    const claimable = a.reward && (!st || st.state === 'available'
+      || (a.repeatable && st.state === 'claimed'));
+    if (st?.state === 'done' || claimable) return { kind: 'activity', ...claim(player, n) };
+    return { kind: 'activity', ...enter(player, n) };
+  }
+  return { ok: false, reason: 'unknown_target', id: n };
+}
+
+/** 拍卖行列表序号 → listing（客户端 au.a 是数字）。 */
+function listingByIndex(index, sellerPid = null) {
+  const open = auction.list({ status: 'open' })
+    .filter(a => sellerPid == null || String(a.sellerPid) === String(sellerPid));
+  const n = Number(index) || 0;
+  return open[n - 1] || open.find(a => String(a.id) === String(index)) || null;
+}
+
+/**
+ * 处理心跳命令队列里的动作命令。
+ * @param {object} player
+ * @param {any[]} commands decodeCommandQueue().commands
+ * @returns {Array<{type:number, result:object}>}
+ */
+export function dispatchCommands(player, commands = [], deps = {}) {
+  if (!player) return [];
+  const results = [];
+  for (const cmd of commands || []) {
+    const type = Number(cmd?.type);
+    const f = cmd?.fields || {};
+    let result = null;
+
+    if (type === 15) {
+      // 客户端 cq 活动窗口：e=4，j=选中的活动/任务 id。
+      if (Number(f.e) === 4) result = actById(player, f.j);
+    } else if (type === 4) {
+      // 通用动作（服务端扩展）；e=动作码，m=主参数，f=次参数。
+      const code = Number(f.e);
+      const arg = Number(f.m ?? f.j ?? 0) || 0;
+      switch (code) {
+        case ACTION.QUEST_ACCEPT: result = quests.accept(player, arg); break;
+        case ACTION.QUEST_CLAIM: result = quests.claim(player, arg); break;
+        case ACTION.MAIL_READ: result = mailbox.read(player, arg) ? { ok: true } : { ok: false, reason: 'not_found' }; break;
+        case ACTION.MAIL_CLAIM: result = mailbox.claim(player, mailbox.list(player)[arg - 1]?.id ?? arg); break;
+        case ACTION.AUCTION_BUY: {
+          const listing = listingByIndex(arg);
+          const seller = listing && deps.resolvePlayer ? deps.resolvePlayer(listing.sellerPid) : null;
+          result = listing && seller
+            ? auction.buy(player, seller, listing.id)
+            : { ok: false, reason: 'not_found' };
+          if (result?.ok && seller && deps.persist) deps.persist(seller);
+          break;
+        }
+        case ACTION.AUCTION_CANCEL: {
+          const listing = listingByIndex(arg, player.id);
+          result = listing ? auction.cancel(player, listing.id) : { ok: false, reason: 'not_found' };
+          break;
+        }
+        case ACTION.GUILD_JOIN: {
+          const g = social.listGuilds()[arg - 1];
+          result = g ? social.joinGuild(player, g.id) : { ok: false, reason: 'not_found' };
+          break;
+        }
+        case ACTION.NATION_JOIN: {
+          const n = social.listNations()[arg - 1];
+          result = n ? social.joinNation(player, n.id) : { ok: false, reason: 'not_found' };
+          break;
+        }
+        case ACTION.ACTIVITY_CLAIM: result = claim(player, arg); break;
+        default: result = { ok: false, reason: 'unknown_action', code };
+      }
+    }
+
+    if (result) results.push({ type, ...result });
+  }
+  return results;
+}
+
+/** r=91 模式 0 的条目（ah：a/c/b/e/f/g/h）。 */
+export function r91Rows(player = {}, now = Date.now()) {
+  const rows = [];
+  for (const q of quests.listQuests(player)) {
+    const state = q.state === 'claimed' ? 3 : q.state === 'done' ? 2 : q.state === 'active' ? 1 : 0;
+    rows.push({
+      a: Number(q.id) & 0x7fff,
+      c: q.name ?? '',
+      b: q.state === 'done' ? '可领取' : q.state === 'active' ? `进行中 ${q.progress}/${q.count}` : '可接取',
+      e: Number(q.count) || 0,
+      f: state,
+      g: 0,
+      h: Number(q.minLevel ?? 1),
+      d: q.desc ?? '',
+      k: q.desc ?? '',
+    });
+  }
+  for (const a of listForPlayer(player, now)) {
+    if (!a.open) continue;
+    rows.push({
+      a: Number(a.id) & 0x7fff,
+      c: a.title || a.name || '',
+      b: a.date || (a.state === 'claimed' ? '已完成' : a.state === 'started' ? '进行中' : '可参加'),
+      e: Number(a.id) || 0,
+      f: a.state === 'claimed' ? 3 : a.state === 'started' ? 1 : 0,
+      g: 0,
+      h: Number(a.minLevel ?? 1),
+      d: a.details || a.desc || '',
+      k: a.details || a.desc || '',
+    });
+  }
+  return rows;
+}
+
+export function detailOf(id) {
+  const q = quests.questDef(id);
+  if (q) {
+    return {
+      a: Number(q.id) & 0x7fff,
+      d: q.desc || q.name || '',
+      k: q.reward ? `经验${q.reward.exp ?? 0} 金币${q.reward.gold ?? 0}` : '',
+      entries: (q.targetDefIds || []).map((defId, i) => ({ i: i + 1, j: String(defId) })),
+    };
+  }
+  const a = activityDef(id);
+  if (!a) return null;
+  return {
+    a: Number(a.id) & 0x7fff,
+    d: a.desc || a.name || '',
+    k: a.details || '',
+    entries: [],
+  };
+}

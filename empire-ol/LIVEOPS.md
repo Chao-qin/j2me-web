@@ -129,6 +129,77 @@ PvP 结算（`r35` 开局 + `r30/36` 回合 + `r33` 结束）服务端权威：�
 封禁会在登录（`-115`）和 `requirePlayer` 守卫处生效；已有 token 也会被后续
 游戏请求拒绝。管理操作写 `liveops.state.audit`，便于追责与回滚。
 
+## 客户端动作（r91 / 心跳命令队列）
+
+- `r=91` 是**活动窗口**（`cq`：Date/Title），不是技能；技能是 `r55/r79/r92`。
+- 活动/任务条目来自 `catalogs.quests` + `catalogs.activities`。
+- 客户端点击「Enter event map」会把 `ce type15`（`e=4, j=条目 id`）放进
+  `r=12` 的 `d` 队列；服务端在 `handleHeartbeat` 里执行：
+  任务可接则接、可领则领；活动可领则领，否则进入活动。
+- 另外支持 `ce type4` 扩展动作（`e`=动作码，`m`=主参数）：
+  1 接任务 / 2 领任务 / 3 读邮件 / 4 领邮件 / 5 拍卖购买 / 6 撤单 /
+  7 入公会 / 8 入国家 / 9 领活动。
+- 动作执行后立即落库；客户端下次拉 r91/r107/r47/r95 就能看到新状态。
+  HTTP 客户端没有推送，只能靠面板轮询刷新。
+
+## 内容包（V2）
+
+```bash
+cd server
+npm run content:check                 # 校验 .data/world.json
+npm run content:check -- content/world.v2.json
+npm run content:export                # 导出当前内容到 content/world.v2.json
+EMPIRE_CONTENT_FILE=content/world.v2.json npm run dev
+```
+
+完整字段见 `CONTENT.md` 开头的 V2 示例；校验覆盖怪物组/任务/掉落/商店/
+NPC/地图摆放的所有 id 引用。
+
+## 会话 / 设备
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/auth/sessions` | 当前账号的 token 列表（脱敏） |
+| POST | `/api/auth/sessions/revoke-all` | 撤销该账号全部 token |
+
+改密/重置密码会自动撤销该账号所有 token。
+
+## 聊天
+
+- WS `chat` 帧经过长度/控制字符/敏感词过滤（`EMPIRE_CHAT_BLOCK_WORDS`）。
+- 禁言：`POST /api/admin/mute {pid,seconds}`，`{pid,unmute:true}` 解除；
+  WS `system:gm` 只有 admin/cs 可订阅，工单创建会广播到这里。
+- 历史：`GET /api/chat/history?channel=chat:global&limit=50`。
+
+## 社交审批
+
+- 好友：`/api/friends/request|accept|decline`（旧的 `/add` 仍保留）。
+- 公会：`joinMode=approval` + `/api/guilds/apply|approve|rank|mode`；
+  `memberRanks` 支持 leader/officer/member。
+- 国家：`/api/nations/apply|approve|tax`；支持 `taxRate` 0..0.5。
+
+## PvP 赛季 / 防互刷
+
+- 匹配按等级 + 积分接近度；排队 10 秒后放宽等级、20 秒后放宽积分。
+- 同一对玩家 24h 内：前 2 场积分倍率 1，3-4 场 0.5，之后 0。
+- 赛季：`GET /api/arena` 返回 `season`；
+  `POST /api/admin/season/start {name,durationDays,resetPoints}`；
+  `GET /api/admin/season/history`。
+
+## GM 控制台 / 复核
+
+- 浏览器打开 `http://127.0.0.1:18790/gm`，用 admin/cs 账号登录。
+- 高额补发（`EMPIRE_GM_APPROVAL_THRESHOLD` 金币以上）会生成审批单：
+  `GET /api/admin/approvals`、`POST /api/admin/approvals/approve {id}`；
+  同一个人不能自我复核（除非显式 `allowSelfApprove`）。
+
+## 邮件 / 技能 / 经济
+
+- 邮件默认 30 天过期（`EMPIRE_MAIL_TTL_MS`）；`POST /api/mail/claim-all` 一键领取。
+- 技能：`GET /api/skills?pid=`、`POST /api/skills/learn`、`POST /api/skills/slot`；
+  战斗回合会校验蓝耗与冷却。
+- 经济：`GET /api/economy/summary?pid=` 返回账本收支、每日额度、风控标记。
+
 ## 数据与扩展
 
 - `liveops.json`：公会/国家/拍卖/工单/找回码/快照/审计。

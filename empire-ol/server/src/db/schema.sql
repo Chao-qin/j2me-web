@@ -67,3 +67,11 @@ CREATE TABLE IF NOT EXISTS world_maps (
     data        JSONB NOT NULL,
     updated_at  BIGINT NOT NULL
 );
+
+-- 运营数据（公会/国家/拍卖/工单/快照/审计/禁言/赛季）。
+-- 单行 JSONB 是过渡方案；拆表后按集合分别建索引。
+CREATE TABLE IF NOT EXISTS liveops_state (
+    id          SMALLINT PRIMARY KEY DEFAULT 1,
+    data        JSONB NOT NULL,
+    updated_at  BIGINT NOT NULL
+);
