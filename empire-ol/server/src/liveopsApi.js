@@ -200,9 +200,15 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
   if (method === 'GET' && pathname === '/api/tickets') {
     const rec = session();
     if (!rec) return fail(401, '未登录或 token 已失效');
-    const mine = rec.role !== 'admin' && rec.role !== 'cs';
-    const pid = mine ? (rec.pid ?? q.get('pid')) : q.get('pid');
-    return ok({ tickets: gm.listTickets({ pid: pid || null, status: q.get('status') || null }).map(ticketRow) });
+    const isStaff = rec.role === 'admin' || rec.role === 'cs';
+    if (!isStaff) {
+      // 普通玩家只能看到自己 uid 下所有角色的工单。
+      const minePids = new Set(accounts.playersOf(rec.uid).map(p => String(p.id)));
+      const rows = gm.listTickets({ status: q.get('status') || null })
+        .filter(t => minePids.has(String(t.pid)));
+      return ok({ tickets: rows.map(ticketRow) });
+    }
+    return ok({ tickets: gm.listTickets({ pid: q.get('pid') || null, status: q.get('status') || null }).map(ticketRow) });
   }
 
   // ── 账号找回 ─────────────────────────────────────────────────────
@@ -588,7 +594,10 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
       const t = gm.listTickets().find(x => String(x.id) === String(body.id));
       if (!t) return fail(404, '工单不存在');
       const mine = rec.role !== 'admin' && rec.role !== 'cs';
-      if (mine && String(t.pid) !== String(rec.pid ?? '')) return fail(403, '无权回复该工单');
+      if (mine) {
+        const minePids = new Set(accounts.playersOf(rec.uid).map(p => String(p.id)));
+        if (!minePids.has(String(t.pid))) return fail(403, '无权回复该工单');
+      }
       const res = gm.replyTicket(body.id, { text: body.text, by: mine ? 'player' : 'gm' });
       return res.ok ? ok({ ticket: res.ticket }) : fail(400, res.reason || '回复失败');
     });
