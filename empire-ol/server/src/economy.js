@@ -5,7 +5,26 @@
 //   - goldLedger 是服务端审计/幂等用的明细，随角色 JSONB 持久化。
 // 企业级应换成独立双录账本表（account_id / delta / balance / reason / ref）。
 let seq = 0;
-const MAX_LEDGER = 500;
+let MAX_LEDGER = Number(process.env.EMPIRE_LEDGER_MAX) > 0 ? Number(process.env.EMPIRE_LEDGER_MAX) : 2000;
+
+function dayKey(at = Date.now()) {
+  const d = new Date(at);
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+/** 每日收支统计（用于限额/风控展示）。 */
+export function dailyOf(player = {}, at = Date.now()) {
+  const day = dayKey(at);
+  if (!player.economyDaily || player.economyDaily.day !== day) {
+    player.economyDaily = { day, earned: 0, spent: 0 };
+  }
+  return player.economyDaily;
+}
+
+export function dailyLimit() {
+  const n = Number(process.env.EMPIRE_DAILY_GOLD_GAIN);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+}
 
 function nextId() {
   seq = (seq + 1) % 1_000_000;
@@ -51,7 +70,41 @@ export function recordGold(player, delta, { reason = '', ref = null, meta = null
   const ledger = ledgerOf(player);
   ledger.push(entry);
   if (ledger.length > MAX_LEDGER) ledger.splice(0, ledger.length - MAX_LEDGER);
+
+  // 每日收支 + 大额/超限风控标记（不阻断，先留痕）。
+  const daily = dailyOf(player, at);
+  if (amount > 0) daily.earned += amount; else daily.spent += -amount;
+  const cap = dailyLimit();
+  if (amount > 0 && cap && daily.earned > cap) {
+    if (!Array.isArray(player.goldRisk)) player.goldRisk = [];
+    player.goldRisk.push({
+      at, delta: amount, reason, ref: ref == null ? null : String(ref),
+      dailyEarned: daily.earned, cap,
+    });
+    if (player.goldRisk.length > 50) player.goldRisk.splice(0, player.goldRisk.length - 50);
+  }
+  if (Math.abs(amount) >= 50000) {
+    if (!Array.isArray(player.goldRisk)) player.goldRisk = [];
+    player.goldRisk.push({ at, delta: amount, reason, ref: ref == null ? null : String(ref), big: true });
+    if (player.goldRisk.length > 50) player.goldRisk.splice(0, player.goldRisk.length - 50);
+  }
   return entry;
+}
+
+/** 对账/风控摘要。 */
+export function economySummary(player = {}) {
+  const ledger = ledgerOf(player);
+  const income = ledger.filter(e => Number(e.delta) > 0).reduce((n, e) => n + Number(e.delta), 0);
+  const expense = ledger.filter(e => Number(e.delta) < 0).reduce((n, e) => n - Number(e.delta), 0);
+  return {
+    gold: goldOf(player),
+    ledgerSize: ledger.length,
+    ledgerLimit: MAX_LEDGER,
+    income, expense,
+    daily: dailyOf(player),
+    dailyLimit: dailyLimit(),
+    risk: (player.goldRisk || []).slice(-20),
+  };
 }
 
 export function grantGold(player, amount, opts = {}) {

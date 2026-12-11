@@ -20,6 +20,47 @@ const npcDef = z.object({
   kind: z.number().int().optional(), type: z.number().int().optional(),
   modelId: z.number().int().optional(),
   dialogue: z.object({}).passthrough().optional(), shopId: z.number().int().optional(),
+  questIds: z.array(z.number().int().positive()).optional(),
+  activityIds: z.array(z.number().int().positive()).optional(),
+}).passthrough();
+const dropEntry = z.object({
+  defId: z.number().int().positive(), chance: z.number().int().min(0).max(10000),
+  min: z.number().int().positive().optional(), max: z.number().int().positive().optional(),
+}).passthrough();
+const questReward = z.object({
+  exp: z.number().int().min(0).optional(), gold: z.number().int().min(0).optional(),
+  items: z.array(z.object({
+    defId: z.number().int().positive(), count: z.number().int().positive(),
+  }).passthrough()).optional(),
+  skills: z.array(z.number().int().positive()).optional(),
+}).passthrough();
+const questDef = z.object({
+  id: z.number().int().positive(), name: z.string(), desc: z.string().optional(),
+  type: z.enum(['kill', 'collect', 'talk', 'visit']).optional(),
+  targetDefIds: z.array(z.number().int().positive()).optional(),
+  count: z.number().int().positive().optional(),
+  mapId: z.number().int().positive().optional(),
+  npcId: z.number().int().positive().optional(),
+  giverNpcId: z.number().int().positive().optional(),
+  turnInNpcId: z.number().int().positive().optional(),
+  reward: questReward.optional(),
+  prerequisites: z.array(z.number().int().positive()).optional(),
+  minLevel: z.number().int().min(1).optional(), maxLevel: z.number().int().min(1).optional(),
+  repeatable: z.boolean().optional(), autoAccept: z.boolean().optional(),
+  chainNextId: z.number().int().positive().optional(),
+}).passthrough();
+const activityDef = z.object({
+  id: z.number().int().positive(), name: z.string(), desc: z.string().optional(),
+  date: z.string().optional(), title: z.string().optional(), details: z.string().optional(),
+  mapId: z.number().int().positive().optional(),
+  minLevel: z.number().int().min(1).optional(), maxLevel: z.number().int().min(1).optional(),
+  startsAt: z.number().int().optional(), endsAt: z.number().int().optional(),
+  repeatable: z.boolean().optional(),
+  action: z.object({
+    command: z.number().int().min(0).max(255).optional(),
+    arg: z.number().int().optional(), arg2: z.number().int().optional(),
+  }).passthrough().optional(),
+  reward: questReward.optional(),
 }).passthrough();
 const objectDef = z.object({
   id: z.number().int().positive(), name: z.string(), kind: z.number().int(),
@@ -30,6 +71,7 @@ const monster = z.object({
   id: z.number().int().positive(), name: z.string(), bz: z.number().int().nonnegative(),
   level: z.number().int().min(1).max(255), hp: z.number().int().positive(),
   mp: z.number().int().optional(), shorts: z.array(z.number().int()),
+  drops: z.array(dropEntry).optional(),
 }).passthrough();
 const group = z.object({
   id: z.number().int().positive(),
@@ -37,10 +79,34 @@ const group = z.object({
 }).passthrough();
 const itemDef = z.object({ id: z.number().int().positive(), name: z.string() }).passthrough();
 const equipDef = z.object({ id: z.number().int().positive(), name: z.string() }).passthrough();
-const skillDef = z.object({ id: z.number().int().positive(), name: z.string(), value: z.number().int() }).passthrough();
+const skillDef = z.object({
+  id: z.number().int().positive(), name: z.string(), value: z.number().int().optional(),
+  kind: z.enum(['attack', 'heal', 'buff']).optional(),
+  attackType: z.number().int().min(1).max(3).optional(),
+  useMP: z.number().int().min(0).optional(), round: z.number().int().min(1).optional(),
+  maxLevel: z.number().int().min(1).max(99).optional(),
+  hits: z.number().int().min(1).max(20).optional(),
+  power1: z.number().int().min(0).optional(), powerValue1: z.number().int().optional(),
+  power2: z.number().int().min(0).optional(), powerValue2: z.number().int().optional(),
+  crit: z.number().int().min(0).max(100).optional(),
+  reqLevel: z.number().int().min(1).max(255).optional(),
+  reqJob: z.number().int().min(0).max(255).optional(),
+  reqRace: z.number().int().min(0).max(255).optional(),
+  reqSex: z.number().int().min(0).max(255).optional(),
+  icon: z.number().int().optional(), slotIndex: z.number().int().optional(),
+  desc: z.string().optional(),
+}).passthrough();
 const shop = z.object({
   id: z.number().int().positive(), name: z.string(), mapId: z.number().int().optional(),
-  items: z.array(z.object({ itemId: z.number().int().positive(), price: z.number().int() }).passthrough()),
+  npcId: z.number().int().optional(),
+  currency: z.enum(['gold', 'gem', 'item']).optional(),
+  currencyItemId: z.number().int().optional(),
+  sellRate: z.number().min(0).max(1).optional(),
+  items: z.array(z.object({
+    itemId: z.number().int().positive(), price: z.number().int().min(0),
+    count: z.number().int().positive().optional(),
+    stock: z.number().int().min(0).optional(), restockSec: z.number().int().min(0).optional(),
+  }).passthrough()),
 }).passthrough();
 const portalDef = z.object({
   id: z.number().int().positive(), name: z.string(), gatePropId: z.number().int().positive(),
@@ -91,6 +157,7 @@ export const worldV2Schema = z.object({
     npcs: z.array(npcDef), objects: z.array(objectDef), monsters: z.array(monster),
     monsterGroups: z.array(group), items: z.array(itemDef), equipment: z.array(equipDef),
     skills: z.array(skillDef), shops: z.array(shop), portals: z.array(portalDef),
+    quests: z.array(questDef).default([]), activities: z.array(activityDef).default([]),
   }).passthrough(),
   maps: z.array(mapSchema).min(1),
   playerDefaults: z.object({
@@ -99,6 +166,7 @@ export const worldV2Schema = z.object({
     equipment: z.array(equipDef).default([]),
     warehouse: z.array(itemDef.extend({ slot: z.number().int().min(0).max(255), n: z.number().int().optional() })).default([]),
     skills: z.array(skillDef).default([]),
+    quests: z.array(z.number().int().positive()).default([]),
   }).passthrough(),
 }).passthrough();
 
@@ -127,6 +195,8 @@ export function validateWorldV2(input: unknown): ValidationResult {
   uniqueIds(cat.monsterGroups, 'catalogs.monsterGroups', err);
   uniqueIds(cat.portals, 'catalogs.portals', err);
   uniqueIds(cat.shops, 'catalogs.shops', err);
+  uniqueIds(cat.quests, 'catalogs.quests', err);
+  uniqueIds(cat.activities, 'catalogs.activities', err);
 
   const npcIds = new Set<number>(cat.npcs.map((n: { id: number }) => int(n.id)));
   const objectIds = new Set<number>(cat.objects.map((o: { id: number }) => int(o.id)));
@@ -135,6 +205,10 @@ export function validateWorldV2(input: unknown): ValidationResult {
   const propIds = new Set<number>(cat.props.map((p: { id: number }) => int(p.id)));
   const portalIds = new Set<number>(cat.portals.map((p: { id: number }) => int(p.id)));
   const itemIds = new Set<number>(cat.items.map((i: { id: number }) => int(i.id)));
+  const equipIds = new Set<number>(cat.equipment.map((e: { id: number }) => int(e.id)));
+  const skillIds = new Set<number>(cat.skills.map((s: { id: number }) => int(s.id)));
+  const questIds = new Set<number>(cat.quests.map((q: { id: number }) => int(q.id)));
+  const activityIds = new Set<number>(cat.activities.map((a: { id: number }) => int(a.id)));
   const mapIds = new Set(world.maps.map(m => int(m.id)));
 
   for (const [di, d] of cat.monsters.entries()) {
@@ -167,6 +241,121 @@ export function validateWorldV2(input: unknown): ValidationResult {
     }
     if (shop.mapId != null && !mapIds.has(int(shop.mapId))) {
       warn(`catalogs.shops[${si}].mapId`, `商店关联的地图 ${shop.mapId} 不存在`);
+    }
+    if (shop.npcId != null && !npcIds.has(int(shop.npcId))) {
+      err(`catalogs.shops[${si}].npcId`, `商店关联的 NPC ${shop.npcId} 不存在`);
+    }
+    if (shop.currency === 'item' && !itemIds.has(int(shop.currencyItemId))) {
+      err(`catalogs.shops[${si}].currencyItemId`, `货币物品 ${shop.currencyItemId} 不存在`);
+    }
+    const stockTotal = (shop.items ?? []).reduce((n: number, it: { stock?: number }) => n + (int(it.stock ?? 0) > 0 ? 1 : 0), 0);
+    if (stockTotal > 0 && (shop.items ?? []).some((it: { restockSec?: number }) => int(it.restockSec ?? 0) <= 0)) {
+      warn(`catalogs.shops[${si}].items`, '配置了 stock 但 restockSec <= 0，库存不会自动补货');
+    }
+  }
+
+  // ── 技能数值 ──
+  for (const [si, s] of cat.skills.entries()) {
+    const sp = `catalogs.skills[${si}]`;
+    if (int(s.useMP ?? 0) < 0) err(`${sp}.useMP`, '蓝耗不能为负');
+    if (int(s.maxLevel ?? 9) < 1) err(`${sp}.maxLevel`, '等级上限必须 >= 1');
+    if (int(s.reqLevel ?? 1) > 255) err(`${sp}.reqLevel`, '需求等级超出客户端 u8 上限 255');
+    if (s.power1 === undefined && int(s.value ?? 0) > 0) {
+      warn(`${sp}.power1`, '只有 value 的老技能定义：战斗公式会退化为内置默认伤害');
+    }
+  }
+
+  // ── 掉落 ──
+  for (const [mi, m] of cat.monsters.entries()) {
+    for (const [di, d] of (m.drops ?? []).entries()) {
+      const dp = `catalogs.monsters[${mi}].drops[${di}]`;
+      if (!itemIds.has(int(d.defId)) && !equipIds.has(int(d.defId))) {
+        err(`${dp}.defId`, `掉落物品 ${d.defId} 不在物品/装备目录中`);
+      }
+      if (int(d.min ?? 1) > int(d.max ?? d.min ?? 1)) err(`${dp}`, 'min > max');
+      if (int(d.chance) > 10000) err(`${dp}.chance`, 'chance 是万分比，不能超过 10000');
+    }
+  }
+
+  // ── 任务 ──
+  for (const [qi, q] of cat.quests.entries()) {
+    const qp = `catalogs.quests[${qi}]`;
+    const type = q.type ?? 'kill';
+    if (type === 'kill') {
+      for (const [ti, id] of (q.targetDefIds ?? []).entries()) {
+        if (!defIds.has(int(id))) err(`${qp}.targetDefIds[${ti}]`, `怪物定义 ${id} 不存在`);
+      }
+      if (!(q.targetDefIds ?? []).length) warn(`${qp}.targetDefIds`, '击杀任务没有目标怪物');
+    }
+    if (type === 'collect') {
+      for (const [ti, id] of (q.targetDefIds ?? []).entries()) {
+        if (!itemIds.has(int(id)) && !equipIds.has(int(id))) err(`${qp}.targetDefIds[${ti}]`, `收集物品 ${id} 不存在`);
+      }
+    }
+    if (int(q.count ?? 0) <= 0) warn(`${qp}.count`, '任务计数应 > 0');
+    for (const [ri, it] of (q.reward?.items ?? []).entries()) {
+      if (!itemIds.has(int(it.defId)) && !equipIds.has(int(it.defId))) {
+        err(`${qp}.reward.items[${ri}].defId`, `奖励物品 ${it.defId} 不存在`);
+      }
+    }
+    for (const [ri, id] of (q.reward?.skills ?? []).entries()) {
+      if (!skillIds.has(int(id))) err(`${qp}.reward.skills[${ri}]`, `奖励技能 ${id} 不存在`);
+    }
+    for (const [pi, id] of (q.prerequisites ?? []).entries()) {
+      if (!questIds.has(int(id))) err(`${qp}.prerequisites[${pi}]`, `前置任务 ${id} 不存在`);
+      if (int(id) === int(q.id)) err(`${qp}.prerequisites[${pi}]`, '任务不能依赖自身');
+    }
+    if (q.chainNextId != null && !questIds.has(int(q.chainNextId))) {
+      err(`${qp}.chainNextId`, `后续任务 ${q.chainNextId} 不存在`);
+    }
+    if (q.giverNpcId != null && !npcIds.has(int(q.giverNpcId))) {
+      warn(`${qp}.giverNpcId`, `发布 NPC ${q.giverNpcId} 不存在`);
+    }
+    if (q.mapId != null && !mapIds.has(int(q.mapId))) warn(`${qp}.mapId`, `任务地图 ${q.mapId} 不存在`);
+  }
+  // 任务链环检测
+  const questById = new Map(cat.quests.map((q: { id: number }) => [int(q.id), q]));
+  for (const [qi, q] of cat.quests.entries()) {
+    let cur = q as { id: number; chainNextId?: number };
+    const seen = new Set<number>([int(q.id)]);
+    for (let step = 0; step < 64 && cur?.chainNextId != null; step++) {
+      const next = int(cur.chainNextId);
+      if (seen.has(next)) { err(`catalogs.quests[${qi}].chainNextId`, '任务链存在环'); break; }
+      seen.add(next);
+      cur = questById.get(next) as { id: number; chainNextId?: number };
+    }
+  }
+
+  // ── 活动 ──
+  for (const [ai, a] of cat.activities.entries()) {
+    const ap = `catalogs.activities[${ai}]`;
+    if (a.mapId != null && !mapIds.has(int(a.mapId))) warn(`${ap}.mapId`, `活动地图 ${a.mapId} 不存在`);
+    if (a.startsAt != null && a.endsAt != null && int(a.startsAt) >= int(a.endsAt)) {
+      err(`${ap}`, 'startsAt 必须早于 endsAt');
+    }
+    if (a.action?.command != null && (int(a.action.command) < 0 || int(a.action.command) > 255)) {
+      err(`${ap}.action.command`, '命令码必须是 0..255');
+    }
+    for (const [ri, it] of (a.reward?.items ?? []).entries()) {
+      if (!itemIds.has(int(it.defId)) && !equipIds.has(int(it.defId))) {
+        err(`${ap}.reward.items[${ri}].defId`, `奖励物品 ${it.defId} 不存在`);
+      }
+    }
+    for (const [ri, id] of (a.reward?.skills ?? []).entries()) {
+      if (!skillIds.has(int(id))) err(`${ap}.reward.skills[${ri}]`, `奖励技能 ${id} 不存在`);
+    }
+  }
+
+  // ── NPC 关联 ──
+  for (const [ni, n] of cat.npcs.entries()) {
+    for (const [qi, id] of (n.questIds ?? []).entries()) {
+      if (!questIds.has(int(id))) err(`catalogs.npcs[${ni}].questIds[${qi}]`, `任务 ${id} 不存在`);
+    }
+    for (const [ai, id] of (n.activityIds ?? []).entries()) {
+      if (!activityIds.has(int(id))) err(`catalogs.npcs[${ni}].activityIds[${ai}]`, `活动 ${id} 不存在`);
+    }
+    if (n.shopId != null && !cat.shops.some(s => int(s.id) === int(n.shopId))) {
+      err(`catalogs.npcs[${ni}].shopId`, `商店 ${n.shopId} 不存在`);
     }
   }
 

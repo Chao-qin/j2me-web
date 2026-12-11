@@ -1,6 +1,7 @@
 // 烬野 / Emberwild 本地兼容服务端（逆向期）
 // 监听 127.0.0.1:18790，接收被 patch 过的 J2ME 客户端请求。
 import http from 'node:http';
+import fs from 'node:fs';
 import { branding } from './branding.js';
 import { loadConfig } from './config.js';
 import { makeCapture } from './capture.js';
@@ -15,9 +16,12 @@ import { sessions } from './sessions.js';
 import { battles } from './battle.js';
 import * as items from './items.js';
 import * as skills from './skills.js';
+import * as quests from './quests.js';
+import * as activities from './activities.js';
 import { setDeps, setGuardMode, setAuthMode } from './middleware.js';
 import { createDb } from './db/pg.js';
 import { PlayerRepository } from './db/repository.js';
+import { liveops } from './liveopsStore.js';
 import { startTick } from './tick.js';
 import { positions } from './positions.js';
 import { setValidationMode } from './validate.js';
@@ -53,17 +57,26 @@ setValidatorLogger((diag) => {
 // ── 内容 → 物品/技能目录 ─────────────────────────────────────────────
 // 物品数值、技能配方归内容管（创作台可改），运行时由 items/skills 声明式注入，
 // 避免这两个模块反向依赖 world.js。
-function bootstrapContent() {
+export function bootstrapContent() {
   const maps = world.allMaps() || [];
+  const cat = world.catalogs();
   const defs = [];
-  if (Array.isArray(world.content?.catalogs?.items)) defs.push(...world.content.catalogs.items);
+  if (Array.isArray(cat?.items)) defs.push(...cat.items);
+  if (Array.isArray(cat?.equipment)) defs.push(...cat.equipment);
   for (const m of maps) {
     for (const list of [m.inventory, m.equipment, m.shopItems, m.warehouse]) {
       if (Array.isArray(list)) defs.push(...list);
     }
   }
   items.setCatalog(defs);
-  skills.setSkillDefs(maps.flatMap(m => (Array.isArray(m.skills) ? m.skills : [])));
+  // 完整技能定义优先（GameSkill 字段），老 V1 内容退回地图上的 {id,name,value}。
+  const skillDefs = (cat?.skills && cat.skills.length)
+    ? cat.skills
+    : maps.flatMap(m => (Array.isArray(m.skills) ? m.skills : []));
+  skills.setSkillDefs(skillDefs);
+  if (Array.isArray(cat?.quests)) quests.setQuestDefs(cat.quests);
+  if (Array.isArray(cat?.activities)) activities.setActivityDefs(cat.activities);
+  return world.contentStats();
 }
 bootstrapContent();
 
@@ -143,6 +156,12 @@ register('r50', handleMarriage);      // 婚姻/结婚信息（ai.f/h/g @ ai.jav
 
 export { clientIp } from './net.js';
 
+// GM 控制台静态页（单文件，无构建）。只暴露 /gm 与 /gm/。
+const GM_HTML = (() => {
+  try { return fs.readFileSync(new URL('../public/gm.html', import.meta.url)); }
+  catch { return Buffer.from('<h1>gm.html missing</h1>', 'utf8'); }
+})();
+
 export function createServer(config = loadConfig()) {
   const capture = makeCapture(config);
 
@@ -159,6 +178,17 @@ export function createServer(config = loadConfig()) {
     // 为什么不能带 query 区分：站点 load() 里 `encodeURI(jar).replace(/[#?]/g, encodeURIComponent)`
     // 会把 `?` 编码成 %3F，带参数的 URL 会被破坏。
     const pathname = (req.url || '').split('?')[0];
+
+    // ── GM 控制台（静态单页；数据全走 /api/admin/*）──
+    if (pathname === '/gm' || pathname === '/gm/' || pathname === '/gm/index.html') {
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Length': GM_HTML.length,
+        'Cache-Control': 'no-store',
+      });
+      res.end(GM_HTML);
+      return;
+    }
 
     // ── 新 Web 客户端 / GM / 客服 JSON API（与 /m/h 并存）──
     if (handleHttpApi(req, res, pathname, config, { accounts })) return;
@@ -283,6 +313,7 @@ if (isMain) {
   if (db?.ok) {
     const repo = new PlayerRepository(db);
     await accounts.attachDatabase(repo);
+    await liveops.attachRepo(repo);
     console.log('[db] persisted players:', accounts.stats().players);
 
     // 世界地图：PG 有数据就以 PG 为准（创作台写入），否则把本地 world.json 播种进去。
@@ -296,7 +327,7 @@ if (isMain) {
       console.log(`[db] world maps seeded: ${n}`);
     }
     const graceful = async () => {
-      try { await accounts.flushNow(); await db.close(); } catch { /* ignore */ }
+      try { await accounts.flushNow(); await liveops.flushNow(); await db.close(); } catch { /* ignore */ }
       process.exit(0);
     };
     process.on('SIGINT', graceful);

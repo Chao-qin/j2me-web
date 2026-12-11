@@ -7,6 +7,7 @@ import { liveops } from './liveopsStore.js';
 import * as items from './items.js';
 import * as mail from './mail.js';
 import { grantGold, goldOf } from './economy.js';
+import { presence } from './presence.js';
 
 function nextSnapId() {
   return `snap_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -101,6 +102,12 @@ export function createTicket(pid, { title, body } = {}, actor = null) {
   if (liveops.state.tickets.length > 1000) liveops.state.tickets.splice(1000);
   liveops.audit({ actor: actor || String(pid), action: 'ticket_create', pid, detail: { ticketId: t.id } });
   liveops.save();
+  // 客服 WS 订阅 system:gm 即可实时收到新工单（J2ME 端没有推送，靠后台轮询）。
+  try {
+    presence.broadcast('system:gm', {
+      type: 'ticket_created', id: t.id, title: t.title, pid: t.pid, at: t.createdAt,
+    });
+  } catch { /* ignore */ }
   return { ok: true, ticket: t };
 }
 
@@ -119,6 +126,7 @@ export function replyTicket(ticketId, { text, by = 'gm' } = {}) {
   t.replies.push({ at: Date.now(), by: String(by), text: msg });
   t.status = by === 'player' ? 'open' : 'replied';
   t.updatedAt = Date.now();
+  liveops.audit({ actor: String(by), action: 'ticket_reply', pid: t.pid, detail: { ticketId } });
   liveops.save();
   return { ok: true, ticket: t };
 }
@@ -129,6 +137,7 @@ export function closeTicket(ticketId, by = 'gm') {
   t.status = 'closed';
   t.updatedAt = Date.now();
   t.replies.push({ at: Date.now(), by: String(by), text: '工单已关闭' });
+  liveops.audit({ actor: String(by), action: 'ticket_close', pid: t.pid, detail: { ticketId } });
   liveops.save();
   return { ok: true, ticket: t };
 }

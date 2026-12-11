@@ -1,12 +1,104 @@
 # 内容填充手册（world.json 字段速查）
 
-> 目标：不写代码，只改 `server/.data/world.json` 就能加地图 / NPC / 怪物 / 物品 / 技能 / 任务展示。
+> 目标：不写代码，只改内容 JSON 就能加地图 / NPC / 怪物 / 物品 / 技能 / 任务 / 活动 / 商店 / 掉落。
 > 所有字段都来自客户端反编译证据；格式细节见 `PROTOCOL.md` / `analysis/bu-schema.md`。
 >
 > **改完必须重启服务端**（world 在启动时加载）：
 > `cd empire-ol && bash tools/server.sh stop && bash tools/server.sh start`
 
 ---
+
+## V2 内容包（推荐；所有新内容都按这个填）
+
+V2 = 全局定义（catalogs）+ 地图摆放（placements），地图只引用 id，不再复制实体。
+一份完整的起点在 `server/content/world.v2.json`（由当前内容导出，含 2 图 / 5 怪 /
+3 技能 / 4 任务 / 2 活动 / 2 商店）。填内容只改这个文件或创作台导出的同结构 JSON。
+
+```jsonc
+{
+  "version": 2,
+  "catalogs": {
+    "tiles":     [{ "id": 399, "cols": 7, "rows": 2 }],
+    "props":     [{ "id": 9004, "files": ["real_gate_1.png", "..."], "w": 104, "h": 80 }],
+    "npcs":      [{ "id": 8002, "name": "荒村长者", "sprite": 212,
+                    "dialogue": { "g": "开场白", "f": "正文" },
+                    "shopId": 1001, "questIds": [1001], "activityIds": [2001] }],
+    "objects":   [{ "id": 8100, "name": "宝箱", "kind": 2, "b": 3, "sprite": 401 }],
+    "monsters":  [{ "id": 5101, "name": "山贼", "bz": 212, "level": 4, "hp": 60,
+                    "shorts": [3,7,0,12,0,3,3,3,0,7,0,0,0,0,0],
+                    "drops": [{ "defId": 10090, "chance": 800, "min": 1, "max": 1 }] }],
+    "monsterGroups": [{ "id": 2, "members": [{ "id": 5101, "flag": 0 }] }],
+    "items":     [{ "id": 20001, "name": "金创药", "type": 27, "heal": 60, "price": 20 }],
+    "equipment": [{ "id": 10090, "name": "短剑", "type": 12, "slot": 0, "reqLevel": 1 }],
+    "skills":    [{ "id": 2, "name": "烈火斩", "kind": "attack", "attackType": 1,
+                    "useMP": 12, "round": 1, "maxLevel": 9,
+                    "power1": 60, "powerValue1": 26, "power2": 61, "powerValue2": 8,
+                    "reqLevel": 1, "icon": 0, "slotIndex": 1 }],
+    "shops":     [{ "id": 1001, "name": "荒村商店", "mapId": 1, "npcId": 8002,
+                    "currency": "gold", "sellRate": 0.5,
+                    "items": [{ "itemId": 20001, "price": 20, "count": 1,
+                                "stock": 100, "restockSec": 3600 }] }],
+    "quests":    [{ "id": 1001, "name": "初次狩猎", "type": "kill",
+                    "targetDefIds": [5001, 5002], "count": 3,
+                    "reward": { "exp": 100, "gold": 50,
+                                "items": [{ "defId": 20001, "count": 2 }],
+                                "skills": [1] },
+                    "prerequisites": [], "minLevel": 1,
+                    "giverNpcId": 8002, "autoAccept": false,
+                    "repeatable": false, "chainNextId": 1002 }],
+    "activities":[{ "id": 2001, "name": "荒野试炼", "title": "荒野试炼", "date": "常驻",
+                    "minLevel": 1, "repeatable": true,
+                    "action": { "command": 4, "arg": 2001 },
+                    "reward": { "exp": 120, "gold": 100,
+                                "items": [{ "defId": 20001, "count": 2 }] } }],
+    "portals":   [{ "id": 1, "name": "领土之门", "gatePropId": 9004, "animation": "pulse" }]
+  },
+  "maps": [{
+    "id": 1, "name": "荒村", "width": 16, "height": 12,
+    "tiles": [...], "grid": [[...]],
+    "entry": { "x": 48, "y": 48, "dir": 0 },
+    "world": { "x": 70, "y": 120, "levelMin": 1, "levelMax": 10 },
+    "placements": {
+      "npcs":   [{ "npcId": 8002, "x": 168, "y": 144 }],
+      "objects":[{ "kind": "npc", "refId": 8002, "x": 7, "y": 6 }],
+      "mobs":   [{ "instanceId": 1001, "groupId": 1, "x": 5, "y": 4, "range": 1 }],
+      "props":  [{ "propId": 9004, "gx": 14, "gy": 2, "frame": 1, "anim": true }],
+      "portals":[{ "portalId": 1, "x": 14, "y": 2,
+                   "targetMapId": 2, "targetX": 48, "targetY": 48 }]
+    }
+  }],
+  "playerDefaults": {
+    "inventory": [{ "id": 20001, "slot": 0, "n": 5 }],
+    "equipment": [], "warehouse": [],
+    "skills": [{ "id": 1, "name": "基础剑术", "value": 1 }],
+    "quests": [1001]
+  }
+}
+```
+
+### 校验 / 导出
+
+```bash
+cd server
+npm run content:check            # 校验 .data/world.json（引用/数值/重复 id）
+npm run content:check -- content/world.v2.json
+npm run content:export           # 把当前运行时内容导出成 content/world.v2.json
+```
+
+校验覆盖：怪物组→怪物、任务→怪物/物品/技能、掉落→物品、商店→物品/NPC、
+NPC→任务/活动/商店、地图摆放→目录、玩家初始物品槽位。
+
+### 用内容包启动
+
+```bash
+# 推荐：把内容包放到数据目录，服务端启动时读取
+cp server/content/world.v2.json server/.data/world.json
+# 或者（后续版本）EMPIRE_CONTENT_FILE=content/world.v2.json
+```
+
+---
+
+## V1 内容（兼容旧 world.json；新内容请用 V2）
 
 ## 0. 文件在哪
 
@@ -251,13 +343,18 @@ NPC 用 `kind: 0`：
 
 ---
 
-## 6. 任务 / 副本（客户端没有独立系统）
+## 6. 任务 / 活动 / 副本
 
-- 客户端没有 `Task/Quest` 类；"任务"由 **NPC 对话 + 列表命令** 驱动（见 `analysis/quest-architecture.md`）。
-- `tasks[]` / `listItems[]` 只是任务/邮件列表的展示数据。
-- 想做出任务玩法：用 NPC 的对话文本 + 服务端 handler 控制状态；副本用"一张地图 + 自己的怪物组 + NPC"组合。
-- 任务状态字段在 NPC 实体 `az.af/ag`，对话动作参数 `ar/as/at/au`；bit14 的 NPC 选项表（`ba.c`）目前还没填，
-  所以"接任务/交任务"这类对话分支暂时不会出现。
+- **任务列表**：`r=107`（`bm`：id / 状态 / 标题 / 描述 / 进度% / 奖励文本）。
+- **活动窗口**：`r=91`（`cq`：Date / Title 两列）。条目来自服务端，点击后客户端把
+  `ce type15`（`e=4, f=id>=10000, j=条目 id`）塞进心跳命令队列；
+  服务端在 `handleHeartbeat` 里按 id 执行：
+  - 任务是 `available` → 接取；`done` → 领奖；
+  - 活动可领 → 领奖，否则进入活动。
+- **数据**：`catalogs.quests[]` / `catalogs.activities[]`（V2），字段见本文开头。
+  奖励支持经验/金币/物品/技能；任务支持前置、等级、自动接取、任务链、NPC 发布/交付。
+- **副本**：用“一张地图 + 自己的怪物组 + NPC + 活动入口”组合；活动可指向 `mapId`。
+- 旧 `tasks[]` / `listItems[]` 只是展示数据，优先级低于 V2 的 quests/activities。
 
 ---
 

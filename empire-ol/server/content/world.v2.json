@@ -1,0 +1,1581 @@
+{
+  "version": 2,
+  "catalogs": {
+    "tiles": [
+      {
+        "id": 399,
+        "cols": 7,
+        "rows": 2
+      },
+      {
+        "id": 447,
+        "cols": 6,
+        "rows": 12,
+        "walk": false
+      },
+      {
+        "id": 491,
+        "cols": 4,
+        "rows": 2
+      },
+      {
+        "id": 500,
+        "cols": 4,
+        "rows": 2
+      },
+      {
+        "id": 510,
+        "cols": 4,
+        "rows": 2
+      }
+    ],
+    "props": [
+      {
+        "id": 9001,
+        "w": 88,
+        "h": 72,
+        "kind": "building",
+        "desc": "建筑群(风车+矿车) [spr 11163]",
+        "files": [
+          "real_building.png"
+        ]
+      },
+      {
+        "id": 9002,
+        "w": 48,
+        "h": 64,
+        "kind": "chest",
+        "desc": "资源宝箱 [spr 11164]",
+        "files": [
+          "real_chest.png"
+        ]
+      },
+      {
+        "id": 9003,
+        "w": 40,
+        "h": 46,
+        "kind": "castle",
+        "desc": "城堡图标 [icon_castle]",
+        "files": [
+          "real_castle.png"
+        ]
+      },
+      {
+        "id": 9004,
+        "w": 104,
+        "h": 80,
+        "kind": "gate",
+        "desc": "金色传送门 [spr 11176，4 帧脉冲]",
+        "files": [
+          "real_gate_1.png",
+          "real_gate_2.png",
+          "real_gate_3.png",
+          "real_gate_4.png"
+        ]
+      },
+      {
+        "id": 9005,
+        "w": 90,
+        "h": 95,
+        "kind": "monster",
+        "desc": "巨龙 [spr 18755]",
+        "files": [
+          "real_monster.png"
+        ]
+      },
+      {
+        "id": 9006,
+        "w": 14,
+        "h": 16,
+        "kind": "gem",
+        "desc": "宝石(4色) [spr 513-516]",
+        "files": [
+          "real_gem_red.png",
+          "real_gem_green.png",
+          "real_gem_blue.png",
+          "real_gem_purple.png"
+        ]
+      },
+      {
+        "id": 9007,
+        "w": 24,
+        "h": 24,
+        "kind": "npc",
+        "desc": "NPC 头像 [spr 6000]",
+        "files": [
+          "real_npc.png"
+        ]
+      },
+      {
+        "id": 9008,
+        "w": 48,
+        "h": 48,
+        "kind": "apk",
+        "desc": "APK 导入 · abc_btn_check_to_on_mtrl_000.png",
+        "files": [
+          "apk_base-20261207043532_0003-abc_btn_check_to_on_mtrl_000.png"
+        ]
+      }
+    ],
+    "npcs": [
+      {
+        "id": 8001,
+        "name": "商人",
+        "sprite": 1,
+        "kind": 0,
+        "type": 1,
+        "modelId": 1,
+        "dialogue": {
+          "d": "商人",
+          "e": "对话",
+          "f": "",
+          "g": ""
+        }
+      },
+      {
+        "id": 8002,
+        "name": "荒村长者",
+        "sprite": 212,
+        "kind": 0,
+        "type": 1,
+        "dialogue": {
+          "d": "荒村长者",
+          "e": "与荒村长者对话",
+          "f": "最近荒野狼成群出没，出村时要小心。",
+          "g": "年轻的旅人，欢迎来到荒村。"
+        },
+        "questIds": [],
+        "activityIds": []
+      },
+      {
+        "id": 8102,
+        "name": "守林人",
+        "sprite": 2,
+        "kind": 0,
+        "type": 1,
+        "modelId": 2,
+        "dialogue": {
+          "d": "守林人",
+          "e": "对话",
+          "f": "",
+          "g": ""
+        }
+      }
+    ],
+    "objects": [],
+    "monsters": [
+      {
+        "id": 5001,
+        "name": "荒野狼",
+        "bz": 401,
+        "hp": 30,
+        "level": 2,
+        "bt": 0,
+        "bv": 3,
+        "ax": 0,
+        "shorts": [
+          2,
+          5,
+          0,
+          10,
+          0,
+          2,
+          2,
+          2,
+          0,
+          5,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": 5002,
+        "name": "荒野狼",
+        "bz": 401,
+        "hp": 24,
+        "level": 2,
+        "bt": 0,
+        "bv": 3,
+        "ax": 0,
+        "shorts": [
+          2,
+          4,
+          0,
+          10,
+          0,
+          2,
+          2,
+          2,
+          0,
+          4,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": 5101,
+        "name": "山贼",
+        "bz": 212,
+        "hp": 60,
+        "level": 4,
+        "bt": 0,
+        "bv": 3,
+        "ax": 0,
+        "shorts": [
+          3,
+          7,
+          0,
+          12,
+          0,
+          3,
+          3,
+          3,
+          0,
+          7,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": 5201,
+        "name": "野猪",
+        "bz": 701,
+        "hp": 60,
+        "level": 4,
+        "bt": 0,
+        "bv": 3,
+        "ax": 0,
+        "shorts": [
+          3,
+          6,
+          0,
+          12,
+          0,
+          3,
+          3,
+          3,
+          0,
+          6,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": 5202,
+        "name": "野猪",
+        "bz": 701,
+        "hp": 50,
+        "level": 4,
+        "bt": 0,
+        "bv": 3,
+        "ax": 0,
+        "shorts": [
+          3,
+          5,
+          0,
+          12,
+          0,
+          3,
+          3,
+          3,
+          0,
+          5,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "monsterGroups": [
+      {
+        "id": 1,
+        "bC": 0,
+        "members": [
+          {
+            "id": 5001,
+            "flag": 0
+          },
+          {
+            "id": 5002,
+            "flag": 1
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "bC": 0,
+        "members": [
+          {
+            "id": 5101,
+            "flag": 0
+          }
+        ]
+      },
+      {
+        "id": 3,
+        "bC": 0,
+        "members": [
+          {
+            "id": 5201,
+            "flag": 0
+          },
+          {
+            "id": 5202,
+            "flag": 1
+          }
+        ]
+      }
+    ],
+    "items": [
+      {
+        "id": 513,
+        "name": "红宝石",
+        "desc": "闪着红光的宝石，可镶嵌在武器上提升属性",
+        "type": 0,
+        "s": 1,
+        "p": 1,
+        "B": 1,
+        "count": 1,
+        "attr1Id": 80,
+        "attr1Val": 5,
+        "durability": 100,
+        "durabilityMax": 100
+      },
+      {
+        "id": 514,
+        "name": "绿宝石",
+        "desc": "闪着绿光的宝石",
+        "type": 0,
+        "s": 1,
+        "p": 1,
+        "B": 1,
+        "count": 3,
+        "attr1Id": 81,
+        "attr1Val": 4
+      },
+      {
+        "id": 10090,
+        "name": "短剑",
+        "desc": "新手短剑",
+        "type": 12,
+        "s": 1,
+        "p": 1,
+        "B": 1,
+        "count": 1,
+        "attr1Id": 80,
+        "attr1Val": 8,
+        "attr2Id": 81,
+        "attr2Val": 2,
+        "durability": 45,
+        "durabilityMax": 60,
+        "reqLevel": 1,
+        "L": 0,
+        "M": 10,
+        "N": 12,
+        "O": 1
+      },
+      {
+        "id": 516,
+        "name": "蓝宝石",
+        "desc": "仓库中的宝石",
+        "type": 0,
+        "s": 1,
+        "p": 1,
+        "B": 1,
+        "E": 7,
+        "G": 1,
+        "n": 1
+      },
+      {
+        "id": 517,
+        "name": "紫宝石",
+        "desc": "仓库中的宝石",
+        "type": 0,
+        "s": 1,
+        "p": 1,
+        "B": 1,
+        "E": 8,
+        "G": 1,
+        "n": 1
+      },
+      {
+        "id": 20001,
+        "name": "金创药",
+        "desc": "恢复 60 点生命",
+        "type": 27,
+        "level": 1,
+        "heal": 60,
+        "price": 20
+      },
+      {
+        "id": 20002,
+        "name": "凝神丹",
+        "desc": "恢复 40 点法力",
+        "type": 27,
+        "level": 1,
+        "healMp": 40,
+        "price": 25
+      },
+      {
+        "id": 20003,
+        "name": "大还丹",
+        "desc": "恢复 200 点生命",
+        "type": 27,
+        "level": 5,
+        "heal": 200,
+        "price": 120
+      }
+    ],
+    "equipment": [
+      {
+        "id": 10090,
+        "name": "短剑",
+        "title": "新手武器",
+        "level": 1,
+        "gx": 8,
+        "gy": 6,
+        "face": 0,
+        "bM": 0
+      },
+      {
+        "id": 20010,
+        "name": "布衣",
+        "title": "新手护甲",
+        "level": 1,
+        "gx": 8,
+        "gy": 6,
+        "face": 0,
+        "bM": 0
+      }
+    ],
+    "skills": [
+      {
+        "id": 1,
+        "name": "基础剑术",
+        "kind": "attack",
+        "attackType": 1,
+        "useMP": 0,
+        "round": 1,
+        "maxLevel": 9,
+        "power1": 60,
+        "powerValue1": 12,
+        "power2": 0,
+        "powerValue2": 0,
+        "hits": 1,
+        "crit": 0
+      },
+      {
+        "id": 2,
+        "name": "烈火斩",
+        "kind": "attack",
+        "attackType": 1,
+        "useMP": 12,
+        "round": 1,
+        "maxLevel": 9,
+        "power1": 60,
+        "powerValue1": 26,
+        "power2": 61,
+        "powerValue2": 8,
+        "hits": 1,
+        "crit": 0
+      },
+      {
+        "id": 3,
+        "name": "疾风步",
+        "kind": "attack",
+        "attackType": 2,
+        "useMP": 8,
+        "round": 1,
+        "maxLevel": 9,
+        "power1": 60,
+        "powerValue1": 18,
+        "power2": 61,
+        "powerValue2": 12,
+        "hits": 1,
+        "crit": 0
+      }
+    ],
+    "shops": [
+      {
+        "id": 1001,
+        "name": "荒村 商店",
+        "mapId": 1,
+        "currency": "gold",
+        "sellRate": 0.5,
+        "items": [
+          {
+            "itemId": 513,
+            "price": 100,
+            "count": 1
+          },
+          {
+            "itemId": 10090,
+            "price": 200,
+            "count": 1
+          }
+        ]
+      },
+      {
+        "id": 1002,
+        "name": "荒村外域 商店",
+        "mapId": 2,
+        "currency": "gold",
+        "sellRate": 0.5,
+        "items": [
+          {
+            "itemId": 513,
+            "price": 100,
+            "count": 1
+          },
+          {
+            "itemId": 10090,
+            "price": 200,
+            "count": 1
+          }
+        ]
+      }
+    ],
+    "portals": [
+      {
+        "id": 1,
+        "name": "传送门 1",
+        "gatePropId": 9004,
+        "animation": "pulse"
+      }
+    ],
+    "quests": [
+      {
+        "id": 1001,
+        "name": "初次狩猎",
+        "type": "kill",
+        "count": 3,
+        "desc": "击败 3 只荒野狼/山贼",
+        "targetDefIds": [
+          5001,
+          5002,
+          5101
+        ],
+        "reward": {
+          "exp": 100,
+          "gold": 50,
+          "items": [
+            {
+              "defId": 20001,
+              "count": 2
+            }
+          ]
+        }
+      },
+      {
+        "id": 1002,
+        "name": "山贼清剿",
+        "type": "kill",
+        "count": 2,
+        "desc": "击败 2 只山贼",
+        "targetDefIds": [
+          5101
+        ],
+        "reward": {
+          "exp": 150,
+          "gold": 80,
+          "items": [
+            {
+              "defId": 10090,
+              "count": 1
+            }
+          ]
+        }
+      },
+      {
+        "id": 1003,
+        "name": "备药",
+        "type": "collect",
+        "count": 5,
+        "desc": "收集 5 瓶金创药",
+        "targetDefIds": [
+          20001
+        ],
+        "reward": {
+          "exp": 80,
+          "gold": 120,
+          "items": []
+        }
+      },
+      {
+        "id": 1004,
+        "name": "野猪威胁",
+        "type": "kill",
+        "count": 2,
+        "desc": "击败 2 只野猪",
+        "targetDefIds": [
+          5201,
+          5202
+        ],
+        "reward": {
+          "exp": 200,
+          "gold": 100,
+          "items": [
+            {
+              "defId": 20002,
+              "count": 2
+            }
+          ]
+        }
+      }
+    ],
+    "activities": [
+      {
+        "id": 2001,
+        "name": "荒野试炼",
+        "title": "荒野试炼",
+        "date": "常驻",
+        "desc": "在荒村外击败 5 只怪物，领取冒险补给。",
+        "details": "活动期间击败任意 5 只怪物即可领取：金币 100、金创药 x2。",
+        "minLevel": 1,
+        "repeatable": true,
+        "action": {
+          "command": 4,
+          "arg": 2001
+        },
+        "reward": {
+          "exp": 120,
+          "gold": 100,
+          "items": [
+            {
+              "defId": 20001,
+              "count": 2
+            }
+          ]
+        }
+      },
+      {
+        "id": 2002,
+        "name": "每日补给",
+        "title": "每日补给",
+        "date": "每日",
+        "desc": "每天上线即可领取一份补给。",
+        "details": "每日补给：金币 50。",
+        "minLevel": 1,
+        "repeatable": true,
+        "action": {
+          "command": 4,
+          "arg": 2002
+        },
+        "reward": {
+          "gold": 50,
+          "items": [
+            {
+              "defId": 20002,
+              "count": 1
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "maps": [
+    {
+      "id": 1,
+      "name": "荒村",
+      "width": 16,
+      "height": 12,
+      "layers": 1,
+      "tiles": [
+        {
+          "id": 399,
+          "cols": 7,
+          "rows": 2
+        },
+        {
+          "id": 447,
+          "cols": 6,
+          "rows": 12,
+          "walk": false
+        },
+        {
+          "id": 491,
+          "cols": 4,
+          "rows": 2
+        },
+        {
+          "id": 500,
+          "cols": 4,
+          "rows": 2
+        },
+        {
+          "id": 510,
+          "cols": 4,
+          "rows": 2
+        }
+      ],
+      "grid": [
+        [
+          0,
+          7,
+          0,
+          7,
+          0,
+          7,
+          0,
+          7,
+          86,
+          7,
+          0,
+          7,
+          0,
+          94,
+          20,
+          23
+        ],
+        [
+          3,
+          10,
+          3,
+          10,
+          3,
+          10,
+          3,
+          10,
+          87,
+          10,
+          3,
+          10,
+          3,
+          98,
+          25,
+          16
+        ],
+        [
+          6,
+          13,
+          6,
+          13,
+          6,
+          13,
+          6,
+          13,
+          88,
+          13,
+          6,
+          13,
+          6,
+          94,
+          95,
+          96
+        ],
+        [
+          9,
+          2,
+          9,
+          2,
+          9,
+          2,
+          9,
+          2,
+          89,
+          2,
+          9,
+          2,
+          9,
+          2,
+          9,
+          2
+        ],
+        [
+          12,
+          5,
+          12,
+          5,
+          12,
+          5,
+          12,
+          5,
+          90,
+          5,
+          12,
+          5,
+          12,
+          5,
+          12,
+          5
+        ],
+        [
+          1,
+          8,
+          1,
+          8,
+          1,
+          8,
+          1,
+          8,
+          91,
+          8,
+          1,
+          8,
+          1,
+          8,
+          1,
+          8
+        ],
+        [
+          92,
+          93,
+          86,
+          87,
+          88,
+          89,
+          90,
+          91,
+          92,
+          93,
+          86,
+          87,
+          88,
+          89,
+          90,
+          91
+        ],
+        [
+          7,
+          0,
+          7,
+          0,
+          7,
+          0,
+          7,
+          0,
+          93,
+          0,
+          7,
+          0,
+          7,
+          0,
+          7,
+          0
+        ],
+        [
+          10,
+          3,
+          10,
+          3,
+          10,
+          3,
+          10,
+          3,
+          86,
+          3,
+          10,
+          3,
+          10,
+          3,
+          10,
+          3
+        ],
+        [
+          13,
+          6,
+          13,
+          6,
+          13,
+          6,
+          13,
+          6,
+          87,
+          6,
+          13,
+          6,
+          13,
+          6,
+          13,
+          6
+        ],
+        [
+          2,
+          9,
+          2,
+          9,
+          2,
+          9,
+          2,
+          9,
+          88,
+          9,
+          2,
+          9,
+          2,
+          9,
+          2,
+          9
+        ],
+        [
+          5,
+          12,
+          5,
+          12,
+          5,
+          12,
+          5,
+          12,
+          89,
+          12,
+          5,
+          12,
+          5,
+          12,
+          5,
+          12
+        ]
+      ],
+      "entry": {
+        "x": 48,
+        "y": 48,
+        "dir": 0
+      },
+      "spawn": {
+        "x": 144,
+        "y": 48,
+        "dir": 0
+      },
+      "world": {
+        "x": 70,
+        "y": 120,
+        "levelMin": 1,
+        "levelMax": 10
+      },
+      "placements": {
+        "npcs": [
+          {
+            "npcId": 8001,
+            "x": 120,
+            "y": 100
+          }
+        ],
+        "objects": [
+          {
+            "kind": "npc",
+            "refId": 8002,
+            "x": 7,
+            "y": 6
+          }
+        ],
+        "mobs": [
+          {
+            "instanceId": 1001,
+            "groupId": 1,
+            "x": 8,
+            "y": 2,
+            "range": 1,
+            "model": 401,
+            "w": 1,
+            "level": 3
+          },
+          {
+            "instanceId": 1002,
+            "groupId": 2,
+            "x": 12,
+            "y": 3,
+            "range": 0,
+            "model": 212,
+            "w": 0,
+            "level": 4
+          }
+        ],
+        "props": [
+          {
+            "propId": 9001,
+            "gx": 2,
+            "gy": 2,
+            "frame": 1,
+            "anim": false
+          },
+          {
+            "propId": 9002,
+            "gx": 5,
+            "gy": 3,
+            "frame": 1,
+            "anim": false
+          },
+          {
+            "propId": 9003,
+            "gx": 13,
+            "gy": 1,
+            "frame": 1,
+            "anim": false
+          },
+          {
+            "propId": 9004,
+            "gx": 14,
+            "gy": 2,
+            "frame": 1,
+            "anim": true
+          },
+          {
+            "propId": 9005,
+            "gx": 2,
+            "gy": 10,
+            "frame": 1,
+            "anim": false
+          },
+          {
+            "propId": 9006,
+            "gx": 7,
+            "gy": 9,
+            "frame": 1,
+            "anim": false
+          },
+          {
+            "propId": 9006,
+            "gx": 8,
+            "gy": 9,
+            "frame": 2,
+            "anim": false
+          },
+          {
+            "propId": 9007,
+            "gx": 9,
+            "gy": 8,
+            "frame": 1,
+            "anim": false
+          }
+        ],
+        "portals": [
+          {
+            "portalId": 1,
+            "x": 14,
+            "y": 2,
+            "targetMapId": 2,
+            "targetX": 48,
+            "targetY": 48
+          }
+        ]
+      },
+      "resources": [
+        {
+          "id": 500,
+          "file": "real_ground_sand.png"
+        },
+        {
+          "id": 501,
+          "file": "real_ground_pale.png"
+        },
+        {
+          "id": 510,
+          "file": "real_ground_brown.png"
+        },
+        {
+          "id": 511,
+          "file": "real_ground_grass.png"
+        }
+      ],
+      "legacy": {}
+    },
+    {
+      "id": 2,
+      "name": "荒村外域",
+      "width": 16,
+      "height": 12,
+      "layers": 1,
+      "tiles": [
+        {
+          "id": 399,
+          "cols": 7,
+          "rows": 2
+        },
+        {
+          "id": 447,
+          "cols": 6,
+          "rows": 12,
+          "walk": false
+        },
+        {
+          "id": 491,
+          "cols": 4,
+          "rows": 2
+        },
+        {
+          "id": 500,
+          "cols": 4,
+          "rows": 2
+        },
+        {
+          "id": 510,
+          "cols": 4,
+          "rows": 2
+        }
+      ],
+      "grid": [
+        [
+          0,
+          5,
+          2,
+          7,
+          4,
+          1,
+          6,
+          3,
+          0,
+          5,
+          2,
+          7,
+          4,
+          1,
+          6,
+          3
+        ],
+        [
+          3,
+          0,
+          5,
+          2,
+          7,
+          4,
+          1,
+          6,
+          3,
+          0,
+          5,
+          2,
+          7,
+          4,
+          1,
+          6
+        ],
+        [
+          6,
+          3,
+          0,
+          5,
+          2,
+          7,
+          4,
+          93,
+          94,
+          91,
+          0,
+          5,
+          2,
+          7,
+          4,
+          1
+        ],
+        [
+          1,
+          6,
+          3,
+          0,
+          5,
+          95,
+          96,
+          97,
+          98,
+          95,
+          96,
+          97,
+          5,
+          2,
+          7,
+          4
+        ],
+        [
+          4,
+          1,
+          6,
+          3,
+          0,
+          91,
+          104,
+          105,
+          106,
+          107,
+          108,
+          93,
+          0,
+          5,
+          2,
+          7
+        ],
+        [
+          7,
+          4,
+          1,
+          6,
+          98,
+          95,
+          105,
+          106,
+          107,
+          108,
+          109,
+          97,
+          98,
+          0,
+          5,
+          2
+        ],
+        [
+          2,
+          7,
+          4,
+          1,
+          94,
+          91,
+          106,
+          107,
+          108,
+          109,
+          102,
+          93,
+          94,
+          3,
+          0,
+          5
+        ],
+        [
+          5,
+          2,
+          7,
+          4,
+          98,
+          95,
+          107,
+          108,
+          109,
+          102,
+          103,
+          97,
+          98,
+          6,
+          3,
+          0
+        ],
+        [
+          0,
+          5,
+          2,
+          7,
+          4,
+          91,
+          108,
+          109,
+          102,
+          103,
+          104,
+          93,
+          4,
+          1,
+          6,
+          3
+        ],
+        [
+          3,
+          0,
+          5,
+          2,
+          7,
+          95,
+          96,
+          97,
+          98,
+          95,
+          96,
+          97,
+          7,
+          4,
+          1,
+          6
+        ],
+        [
+          6,
+          3,
+          0,
+          5,
+          2,
+          7,
+          4,
+          93,
+          94,
+          91,
+          0,
+          5,
+          2,
+          7,
+          4,
+          1
+        ],
+        [
+          1,
+          6,
+          3,
+          0,
+          5,
+          2,
+          7,
+          4,
+          1,
+          6,
+          3,
+          0,
+          5,
+          2,
+          7,
+          4
+        ]
+      ],
+      "entry": {
+        "x": 48,
+        "y": 48,
+        "dir": 0
+      },
+      "spawn": {
+        "x": 48,
+        "y": 48,
+        "dir": 0
+      },
+      "world": {
+        "x": 160,
+        "y": 140,
+        "levelMin": 3,
+        "levelMax": 15
+      },
+      "placements": {
+        "npcs": [
+          {
+            "npcId": 8102,
+            "x": 120,
+            "y": 120
+          }
+        ],
+        "objects": [
+          {
+            "kind": "npc",
+            "refId": 8102,
+            "x": 5,
+            "y": 5
+          }
+        ],
+        "mobs": [
+          {
+            "instanceId": 2001,
+            "groupId": 3,
+            "x": 9,
+            "y": 7,
+            "range": 1,
+            "model": 701,
+            "w": 1,
+            "level": 4
+          }
+        ],
+        "props": [
+          {
+            "propId": 9007,
+            "gx": 3,
+            "gy": 3,
+            "frame": 1,
+            "anim": false
+          },
+          {
+            "propId": 9001,
+            "gx": 12,
+            "gy": 9,
+            "frame": 1,
+            "anim": false
+          },
+          {
+            "propId": 9004,
+            "gx": 1,
+            "gy": 1,
+            "frame": 1,
+            "anim": true
+          }
+        ],
+        "portals": [
+          {
+            "portalId": 1,
+            "x": 1,
+            "y": 1,
+            "targetMapId": 1,
+            "targetX": 48,
+            "targetY": 48
+          }
+        ]
+      },
+      "resources": [
+        {
+          "id": 500,
+          "file": "real_ground_sand.png"
+        },
+        {
+          "id": 501,
+          "file": "real_ground_pale.png"
+        },
+        {
+          "id": 510,
+          "file": "real_ground_brown.png"
+        },
+        {
+          "id": 511,
+          "file": "real_ground_grass.png"
+        }
+      ],
+      "legacy": {}
+    }
+  ],
+  "playerDefaults": {
+    "profile": {
+      "title": "初入江湖",
+      "gx": 8,
+      "gy": 6,
+      "bF": 1,
+      "bz": 0,
+      "bA": 0,
+      "by": 0,
+      "bn": 0,
+      "bB": 0,
+      "bC": 0,
+      "bD": 0,
+      "bG": 0,
+      "bH": "",
+      "bI": 0,
+      "bo": 0,
+      "aA": 0,
+      "ar": 0,
+      "aH": "",
+      "aE": 0,
+      "aF": 0
+    },
+    "inventory": [
+      {
+        "id": 513,
+        "slot": 20,
+        "name": "红宝石",
+        "desc": "闪着红光的宝石，可镶嵌在武器上提升属性",
+        "type": 0,
+        "s": 1,
+        "p": 1,
+        "B": 1,
+        "count": 1,
+        "attr1Id": 80,
+        "attr1Val": 5,
+        "durability": 100,
+        "durabilityMax": 100
+      },
+      {
+        "id": 514,
+        "slot": 21,
+        "name": "绿宝石",
+        "desc": "闪着绿光的宝石",
+        "type": 0,
+        "s": 1,
+        "p": 1,
+        "B": 1,
+        "count": 3,
+        "attr1Id": 81,
+        "attr1Val": 4
+      },
+      {
+        "id": 10090,
+        "slot": 0,
+        "name": "短剑",
+        "desc": "新手短剑",
+        "type": 12,
+        "s": 1,
+        "p": 1,
+        "B": 1,
+        "count": 1,
+        "attr1Id": 80,
+        "attr1Val": 8,
+        "attr2Id": 81,
+        "attr2Val": 2,
+        "durability": 45,
+        "durabilityMax": 60,
+        "reqLevel": 1,
+        "L": 0,
+        "M": 10,
+        "N": 12,
+        "O": 1
+      }
+    ],
+    "equipment": [
+      {
+        "id": 10090,
+        "name": "短剑",
+        "title": "新手武器",
+        "level": 1,
+        "gx": 8,
+        "gy": 6,
+        "face": 0,
+        "bM": 0
+      },
+      {
+        "id": 20010,
+        "name": "布衣",
+        "title": "新手护甲",
+        "level": 1,
+        "gx": 8,
+        "gy": 6,
+        "face": 0,
+        "bM": 0
+      }
+    ],
+    "warehouse": [
+      {
+        "id": 516,
+        "slot": 50,
+        "name": "蓝宝石",
+        "desc": "仓库中的宝石",
+        "type": 0,
+        "s": 1,
+        "p": 1,
+        "B": 1,
+        "E": 7,
+        "G": 1,
+        "n": 1
+      },
+      {
+        "id": 517,
+        "slot": 51,
+        "name": "紫宝石",
+        "desc": "仓库中的宝石",
+        "type": 0,
+        "s": 1,
+        "p": 1,
+        "B": 1,
+        "E": 8,
+        "G": 1,
+        "n": 1
+      }
+    ],
+    "skills": [
+      {
+        "id": 1,
+        "name": "基础剑术",
+        "value": 1
+      },
+      {
+        "id": 2,
+        "name": "烈火斩",
+        "value": 1
+      },
+      {
+        "id": 3,
+        "name": "疾风步",
+        "value": 1
+      }
+    ],
+    "quests": []
+  }
+}

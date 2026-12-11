@@ -18,6 +18,11 @@ function emptyState() {
     tickets: [],     // { id, pid, title, body, status, replies:[], createdAt, updatedAt }
     resets: {},      // un -> { codeHash, expiresAt, createdAt }
     snapshots: {},   // pid -> [{ id, at, player }]
+    mutes: {},       // pid -> 禁言截止时间戳
+    pvpPairs: {},    // "a:b" -> [交手时间戳]
+    season: null,    // { id, name, startsAt, endsAt }
+    seasonHistory: [],
+    approvals: [],   // 高额补发双人复核：{ id, action, payload, requestedBy, status, at }
     audit: [],       // { id, at, actor, action, pid, detail }
   };
 }
@@ -27,6 +32,39 @@ export class LiveOpsStore {
     this.dir = dataDir;
     this.file = path.join(dataDir, fileName);
     this.state = this.#load();
+    this.repo = null;
+    this.saveTimer = null;
+    this.lastSaveAt = 0;
+  }
+
+  /** 注入 PG 仓储：启动读回，写操作防抖落库；失败自动退回 JSON。 */
+  async attachRepo(repo) {
+    this.repo = repo;
+    try {
+      const data = await repo.loadLiveOpsState();
+      if (data && typeof data === 'object') {
+        this.state = { ...emptyState(), ...data };
+      } else {
+        await repo.saveLiveOpsState(this.state);
+      }
+    } catch (e) {
+      console.warn('[liveops] PG load failed, fallback to JSON:', String(e.message || e));
+      this.repo = null;
+    }
+    return this.stats();
+  }
+
+  async flushNow() {
+    if (!this.repo) return { skipped: true };
+    if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
+    try {
+      await this.repo.saveLiveOpsState(this.state);
+      this.lastSaveAt = Date.now();
+      return { saved: true };
+    } catch (e) {
+      console.warn('[liveops] PG save failed:', String(e.message || e));
+      return { saved: false, error: String(e.message || e) };
+    }
   }
 
   #load() {
@@ -40,6 +78,15 @@ export class LiveOpsStore {
   }
 
   save() {
+    if (this.repo) {
+      if (this.saveTimer) return true;
+      this.saveTimer = setTimeout(() => {
+        this.saveTimer = null;
+        this.flushNow().catch(() => {});
+      }, 200);
+      if (typeof this.saveTimer.unref === 'function') this.saveTimer.unref();
+      return true;
+    }
     try {
       fs.mkdirSync(this.dir, { recursive: true });
       const tmp = `${this.file}.tmp`;

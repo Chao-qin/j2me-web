@@ -24,18 +24,65 @@ export const SKILL_KIND = { ATTACK: 'attack', HEAL: 'heal', BUFF: 'buff' };
 const BUILTIN = [
   {
     id: 1, name: '基础剑术', kind: SKILL_KIND.ATTACK, attackType: ATTACK_TYPE.MELEE,
-    useMP: 0, round: 1, maxLevel: 9, power1: SKILL_POWER.SKILL_ATK, powerValue1: 12,
+    useMP: 0, round: 1, maxLevel: 9, cooldown: 0, reqLevel: 1,
+    power1: SKILL_POWER.SKILL_ATK, powerValue1: 12,
     power2: 0, powerValue2: 0,
   },
   {
     id: 2, name: '烈火斩', kind: SKILL_KIND.ATTACK, attackType: ATTACK_TYPE.MELEE,
-    useMP: 12, round: 1, maxLevel: 9, power1: SKILL_POWER.SKILL_ATK, powerValue1: 26,
+    useMP: 12, round: 1, maxLevel: 9, cooldown: 2, reqLevel: 2,
+    power1: SKILL_POWER.SKILL_ATK, powerValue1: 26,
     power2: SKILL_POWER.SKILL_HIT, powerValue2: 8,
   },
   {
     id: 3, name: '疾风步', kind: SKILL_KIND.ATTACK, attackType: ATTACK_TYPE.RANGED,
-    useMP: 8, round: 1, maxLevel: 9, power1: SKILL_POWER.SKILL_ATK, powerValue1: 18,
+    useMP: 8, round: 1, maxLevel: 9, cooldown: 1, reqLevel: 1,
+    power1: SKILL_POWER.SKILL_ATK, powerValue1: 18,
     power2: SKILL_POWER.SKILL_HIT, powerValue2: 12,
+  },
+  {
+    id: 4, name: '治疗术', kind: SKILL_KIND.HEAL, attackType: ATTACK_TYPE.MAGIC,
+    useMP: 15, round: 1, maxLevel: 9, cooldown: 3, reqLevel: 3,
+    power1: SKILL_POWER.SKILL_ATK, powerValue1: 20,
+    power2: 0, powerValue2: 0,
+  },
+  {
+    id: 5, name: '冰霜箭', kind: SKILL_KIND.ATTACK, attackType: ATTACK_TYPE.MAGIC,
+    useMP: 14, round: 1, maxLevel: 9, cooldown: 2, reqLevel: 4,
+    power1: SKILL_POWER.SKILL_ATK, powerValue1: 30,
+    power2: SKILL_POWER.SKILL_HIT, powerValue2: 10,
+    crit: 5,
+  },
+  {
+    id: 6, name: '守护', kind: SKILL_KIND.BUFF, attackType: ATTACK_TYPE.MELEE,
+    useMP: 10, round: 1, maxLevel: 9, cooldown: 4, reqLevel: 5,
+    power1: 0, powerValue1: 0, power2: 0, powerValue2: 0,
+  },
+  {
+    id: 7, name: '雷霆击', kind: SKILL_KIND.ATTACK, attackType: ATTACK_TYPE.MELEE,
+    useMP: 18, round: 2, maxLevel: 9, cooldown: 3, reqLevel: 6,
+    power1: SKILL_POWER.SKILL_ATK, powerValue1: 42,
+    power2: SKILL_POWER.SKILL_HIT, powerValue2: 6,
+    crit: 8,
+  },
+  {
+    id: 8, name: '毒刃', kind: SKILL_KIND.ATTACK, attackType: ATTACK_TYPE.MELEE,
+    useMP: 9, round: 1, maxLevel: 9, cooldown: 1, reqLevel: 3,
+    power1: SKILL_POWER.SKILL_ATK, powerValue1: 16,
+    power2: SKILL_POWER.SKILL_HIT, powerValue2: 14,
+  },
+  {
+    id: 9, name: '疾风连斩', kind: SKILL_KIND.ATTACK, attackType: ATTACK_TYPE.MELEE,
+    useMP: 20, round: 2, maxLevel: 9, cooldown: 4, reqLevel: 7,
+    hits: 3,
+    power1: SKILL_POWER.SKILL_ATK, powerValue1: 14,
+    power2: SKILL_POWER.SKILL_HIT, powerValue2: 8,
+  },
+  {
+    id: 10, name: '生命汲取', kind: SKILL_KIND.ATTACK, attackType: ATTACK_TYPE.MAGIC,
+    useMP: 16, round: 1, maxLevel: 9, cooldown: 3, reqLevel: 8,
+    power1: SKILL_POWER.SKILL_ATK, powerValue1: 24,
+    power2: 0, powerValue2: 0,
   },
 ];
 
@@ -82,6 +129,13 @@ export function normalizeSkill(raw = {}) {
     power2: Number(raw.power2 ?? 0) || 0,
     powerValue2: Number(raw.powerValue2 ?? 0) || 0,
     crit: Number(raw.crit ?? 0) || 0,
+    cooldown: Math.max(0, Number(raw.cooldown ?? 0) || 0),
+    reqLevel: Math.max(1, Number(raw.reqLevel ?? 1) || 1),
+    reqJob: Math.max(0, Number(raw.reqJob ?? 0) || 0),
+    reqRace: Math.max(0, Number(raw.reqRace ?? 0) || 0),
+    reqSex: Math.max(0, Number(raw.reqSex ?? 0) || 0),
+    icon: Number(raw.icon ?? 0) || 0,
+    slotIndex: Number(raw.slotIndex ?? 0) || 0,
   };
 }
 
@@ -171,6 +225,24 @@ export function resolveSkill(actorFighter = {}, targetFighter = {}, skillRef = {
     value: hit ? Math.max(1, total) : 0,
     crit, mpCost, hits: def.hits || 1, pierced, missed: !hit,
   };
+}
+
+/** 技能栏槽位（0..3）；未配置时取已学的前 4 个。 */
+export function slotsOf(player = {}) {
+  if (Array.isArray(player.skillSlots) && player.skillSlots.length) {
+    return player.skillSlots.slice(0, 4).map(v => Number(v) || 0);
+  }
+  return learnedOf(player).slice(0, 4).map(s => s.id).concat([0, 0, 0, 0]).slice(0, 4);
+}
+
+export function setSlot(player = {}, index, skillId = 0) {
+  const i = Math.max(0, Math.min(3, Number(index) || 0));
+  const slots = slotsOf(player);
+  const id = Number(skillId) || 0;
+  if (id && !knowsSkill(player, id)) return { ok: false, reason: 'not_learned' };
+  slots[i] = id;
+  player.skillSlots = slots;
+  return { ok: true, slots };
 }
 
 /** r=33 校验用：单次伤害的合理上限。 */

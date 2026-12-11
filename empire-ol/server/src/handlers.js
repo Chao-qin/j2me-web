@@ -30,6 +30,7 @@ import * as pets from './pets.js';
 import * as arena from './arena.js';
 import * as auction from './auction.js';
 import * as gems from './gems.js';
+import * as activities from './activities.js';
 import { grantGold, goldOf } from './economy.js';
 import { consumeResetCode } from './recovery.js';
 
@@ -511,6 +512,32 @@ export function handleHeartbeat(params = {}) {
     //   ce.java:1717 case 50 是唯一执行点；head=15 的 ce.c() 只查 e==8，不执行命令。
     //   ★ 同时签发一次性 battle permit，r=33 结算必须凭它（见 battlePermit.js）。
     noteBattleHandshake(pid, map?.id ?? mapId, q.commands);
+
+    // ── 客户端 UI 动作（ce type 4/15）────────────────────────────
+    // 活动窗口 `cq` 的「Enter event map」会把 ce type15（e=4, j=活动/任务 id）
+    // 放进心跳队列；任务接取/领奖、活动领奖、邮件/拍卖/公会动作都在这里执行，
+    // 不再只依赖 /api。执行完立即落库，客户端下次拉 r91/r107/r47/r95 就能看到新状态。
+    const actPlayer = playerFor(pid, map);
+    if (actPlayer) {
+      const actResults = activities.dispatchCommands(actPlayer, q.commands, {
+        resolvePlayer: id => accounts.findPlayer(id),
+        persist: p => persistItems(p),
+      });
+      if (actResults.length) {
+        persistItems(actPlayer);
+        accounts.updatePlayer(actPlayer.id, {
+          quests: actPlayer.quests, activities: actPlayer.activities,
+          mail: actPlayer.mail, gold: goldOf(actPlayer), goldLedger: actPlayer.goldLedger,
+          bag: actPlayer.bag, worn: actPlayer.worn,
+          inventory: actPlayer.inventory, equipment: actPlayer.equipment,
+          level: actPlayer.level, exp: actPlayer.exp, expMax: actPlayer.expMax,
+          friends: actPlayer.friends, guildId: actPlayer.guildId ?? null,
+          nationId: actPlayer.nationId ?? null,
+        });
+        map.lastActions = { at: Date.now(), results: actResults };
+      }
+    }
+
     const req = [...q.commands].reverse().find(c => c.type === 50);
     if (req) {
       const i = Number(req.fields?.i ?? 0);
@@ -924,6 +951,13 @@ export function handleCreatePlayer(params, ctx = {}) {
     pid: r.player.id, uid: acc.uid, key: acc.key, ip: ctx.ip ?? null,
   });
   ensurePlayerData(r.player.id, world.getMap(Number(params.map ?? 1) || 1));
+  // 新角色自动接取：内容里 playerDefaults.quests + quest.autoAccept。
+  const fresh = accounts.findPlayer(r.player.id);
+  if (fresh) {
+    const auto = new Set([...world.startingQuestIds(), ...quests.allQuestDefs().filter(q => q.autoAccept).map(q => q.id)]);
+    for (const qid of auto) quests.accept(fresh, qid);
+    accounts.updatePlayer(fresh.id, { quests: fresh.quests });
+  }
   return Buffer.concat([
     u8(63), i16(1),
     i32(Number(r.player.id)),
@@ -1534,7 +1568,7 @@ export function handleArenaQueue(params = {}) {
   const pid = String(params.pid ?? '0');
   const acc = accounts.findPlayer(pid);
   if (!acc) return { ok: false, reason: 'player_missing' };
-  arena.enqueue(pid, Number(acc.level ?? 1) || 1);
+  arena.enqueue(pid, Number(acc.level ?? 1) || 1, Number(acc.arenaPoints ?? 0) || 0);
   const match = arena.tryMatch(pid);
   return match
     ? { ok: true, matched: true, opponent: match.opponent }
@@ -1846,6 +1880,13 @@ export function handleBattleEnd(params = {}) {
 
 /** PvP 结算：胜者拿经验金币，双方按服务端权威血线落库（残血保留，最低 1）。 */
 function settlePvp(acc, pid, result) {
+  const foeId = result.foe?.pid;
+  const foe = foeId ? accounts.findPlayer(foeId) : null;
+  // 防互刷：同一对玩家 24h 内反复交手，积分倍率 1 → 0.5 → 0。
+  const mult = foeId ? arena.notePair(pid, foeId) : 1;
+  const winGain = Math.round(10 * mult);
+  const loseGain = 2;
+
   if (acc) {
     const maxHp = maxHpOf(acc);
     const maxMp = maxMpOf(acc);
@@ -1855,8 +1896,8 @@ function settlePvp(acc, pid, result) {
         reason: 'pvp_victory', ref: result.bid ? `pvp:${result.bid}` : null,
       });
     }
-    // 竞技场积分：胜 +10 / 负 +2（保底），排行榜按积分优先。
-    const points = (Number(acc.arenaPoints) || 0) + (result.victory ? 10 : 2);
+    // 竞技场积分：胜 +10 / 负 +2（保底），重复交手按倍率递减。
+    const points = (Number(acc.arenaPoints) || 0) + (result.victory ? winGain : loseGain);
     const patch = {
       hp: Math.max(1, Math.min(maxHp, Math.floor(result.me?.hp ?? maxHp))),
       mp: Math.max(0, Math.min(maxMp, Math.floor(result.me?.mp ?? maxMp))),
@@ -1868,15 +1909,13 @@ function settlePvp(acc, pid, result) {
     patch.expMax = lv.expMax;
     accounts.updatePlayer(pid, patch);
   }
-  const foeId = result.foe?.pid;
-  const foe = foeId ? accounts.findPlayer(foeId) : null;
   if (foe) {
     const fMax = maxHpOf(foe);
     const fMaxMp = maxMpOf(foe);
     accounts.updatePlayer(foeId, {
       hp: Math.max(1, Math.min(fMax, Math.floor(result.foe?.hp ?? fMax))),
       mp: Math.max(0, Math.min(fMaxMp, Math.floor(result.foe?.mp ?? fMaxMp))),
-      arenaPoints: (Number(foe.arenaPoints) || 0) + (result.victory ? 2 : 10),
+      arenaPoints: (Number(foe.arenaPoints) || 0) + (result.victory ? loseGain : winGain),
     });
   }
 }
@@ -1991,44 +2030,40 @@ export function handleCaptcha(params = {}) {
   return captchaResponse(Buffer.alloc(0));
 }
 
-// r=91 技能信息（ai.a(byte[],Vector) @1702）
+// r=91 活动/任务窗口（ai.a(byte[],Vector) @1702 → cq / ah）
+//
+// ★ 修正（12-11）：r91 不是技能信息。客户端 `cq` 窗口标题 Activity、
+//   列头 Date/Title（game-strings 823/840/841）；条目来自这里，点击后
+//   「Enter event map」会把 ce type15（e=4, j=条目 id）回传到心跳队列。
+//   技能仍走 r55（列表）/ r79（详情）/ r92（学/升级）。
 export function handleSkillInfo(params = {}) {
   const m = mapOf(params);
-  const mode = Number.parseInt(params.type ?? '1', 10);
-  const acc = accounts.findPlayer(String(params.pid ?? '0'));
-  const learned = acc ? skills.learnedOf(acc) : [];
-  const defs = learned.length ? learned.map(s => ({ def: skills.skillDef(s.id), level: s.level })) : [];
-  const extraDef = m?.skillInfoExtra || { a: 1, d: '技能' };
+  const mode = Number.parseInt(params.type ?? '0', 10);
+  const pid = String(params.pid ?? '0');
+  const acc = accounts.findPlayer(pid);
+  const aid = Number.parseInt(params.aid ?? '0', 10) || 0;
 
   if (mode === 0) {
-    const entries = (defs.length ? defs : skills.allSkillDefs().map(d => ({ def: d, level: 0 })))
-      .filter(x => x.def)
-      .map(x => ({
-        a: x.def.id, c: x.def.name,
-        b: `${x.def.kind} / ${x.def.attackType === 2 ? '远程' : '近战'}`,
-        e: x.level, f: x.def.maxLevel, g: x.def.reqLevel ?? 1, h: 0,
-      }));
-    return skillInfoResponse(0, entries.length ? entries : (m?.skillInfoList || []));
+    const rows = acc ? activities.r91Rows(acc) : [];
+    // 客户端 n2<=0 会直接 return -1，窗口打不开；没有内容时回内容里的占位。
+    return skillInfoResponse(0, rows.length ? rows : (m?.activityInfoList || m?.skillInfoList || []));
   }
+
+  const detail = aid ? activities.detailOf(aid) : null;
   if (mode === 2) {
-    const target = defs[0]?.def;
-    const pairs = (m?.skillInfoPairs || []).length ? m.skillInfoPairs
-      : (target ? [
-        { i: 1, j: `威力 ${target.powerValue1}` },
-        { i: 2, j: `消耗 ${target.useMP} MP` },
-      ] : []);
-    return skillInfoResponse(2, pairs, target ? { a: target.id, d: target.name } : extraDef);
+    const entries = detail?.entries?.length ? detail.entries : (m?.skillInfoPairs || []);
+    return skillInfoResponse(2, entries, detail
+      ? { a: detail.a, d: detail.d }
+      : (m?.skillInfoExtra || { a: aid, d: '活动详情' }));
   }
   if (mode === 3) {
-    const target = defs[0]?.def;
-    return skillInfoResponse(3, [], target
-      ? { a: target.id, d: target.name, k: `威力${target.powerValue1} 蓝耗${target.useMP}` }
-      : extraDef);
+    return skillInfoResponse(3, [], detail
+      ? { a: detail.a, d: detail.d, k: detail.k }
+      : (m?.skillInfoExtra || { a: aid, d: '活动', k: '' }));
   }
-  const target = defs[0]?.def;
-  return skillInfoResponse(1, [], target
-    ? { a: target.id, d: target.name }
-    : extraDef);
+  return skillInfoResponse(1, [], detail
+    ? { a: detail.a, d: detail.d }
+    : (m?.skillInfoExtra || { a: aid || 1, d: '活动' }));
 }
 
 // r=58 会话校验（ai.v(byte[],Vector) @4370）

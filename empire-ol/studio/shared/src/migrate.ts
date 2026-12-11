@@ -42,7 +42,10 @@ function fillDefaults(world: WorldV2): WorldV2 {
   world.catalogs.skills ??= [];
   world.catalogs.shops ??= [];
   world.catalogs.portals ??= [];
+  world.catalogs.quests ??= [];
+  world.catalogs.activities ??= [];
   world.playerDefaults ??= {};
+  world.playerDefaults.quests ??= [];
   for (const m of world.maps) {
     m.placements ??= { npcs: [], objects: [], mobs: [], props: [], portals: [] };
     m.placements.npcs ??= [];
@@ -83,6 +86,7 @@ function migrateV1(state: WorldState): MigrationResult {
   const catalogs: ContentCatalog = {
     tiles: [], props: [...PROP_CATALOG], npcs: [], objects: [], monsters: [],
     monsterGroups: [], items: [], equipment: [], skills: [], shops: [],
+    quests: [], activities: [],
     portals: [{ id: 1, name: '领土之门', gatePropId: 9004, animation: 'pulse' } satisfies PortalDef],
   };
 

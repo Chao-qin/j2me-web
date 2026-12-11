@@ -1,6 +1,52 @@
 # 烬野 / Emberwild 逆向复活进度
 
-## 最新进展（2026-12-11 运营系统）：经济 / 任务 / 邮件 / 社交 / 竞技 / GM
+## 最新进展（2026-12-11 内容流水线 + 客户端动作链路）
+
+这一版把「内容可填」和「J2ME 里能点」补齐：
+
+### 1. V2 内容模型（填内容不改代码）
+
+- `studio/shared/src/v2.ts` 扩展：技能完整 GameSkill 字段、掉落（万分比）、
+  任务（kill/collect/talk/visit + 前置/等级/自动接取/任务链/NPC/奖励）、
+  活动（r91 窗口 + action 码 + 时间窗/奖励）、商店（库存/补货/货币/回收率）、
+  NPC 关联商店/任务/活动。
+- `studio/shared/src/validateV2.ts` + `server/src/contentPack.js` 双层校验：
+  怪物组→怪物、任务→怪物/物品/技能、掉落→物品、商店→物品/NPC、NPC→任务/活动/
+  商店、地图摆放→目录、玩家初始槽位、任务链环检测。
+- `server/content/world.v2.json`：可直接编辑的完整起点（2 图 / 5 怪 / 3 技能 /
+  4 任务 / 2 活动 / 2 商店 / 8 物品）。
+- `npm run content:check` / `content:export`；`EMPIRE_CONTENT_FILE` 可指向内容包。
+- 启动时 `bootstrapContent()` 把 `catalogs.skills/quests/activities` 注入运行时；
+  新角色自动接取 `playerDefaults.quests` 与 `autoAccept` 任务。
+
+### 2. r91 / ce 动作分发（修复“按钮是死的”）
+
+- **r91 修正为活动窗口**（`cq`：Activity/Date/Title，`game-strings 823/840/841`）；
+  技能回到 `r55/r79/r92`。
+- `server/src/activities.js`：活动定义、r91 条目、领奖、按 id 执行自然动作。
+- `handleHeartbeat` 解析 `ce type15`（`e=4, j=条目 id`）与 `ce type4`
+  （扩展动作码：接/领任务、读/领邮件、拍卖买卖/撤单、入会/入国、领活动），
+  执行后立即落库；客户端下次拉面板即可看到新状态。
+
+### 3. 运营基础设施
+
+- `liveops_state` PG 表 + `LiveOpsStore.attachRepo()`（写后缓存，失败回落 JSON）；
+  启动/优雅退出都会刷盘。
+- `/gm` 单页 GM 控制台（登录、搜索、发放、快照、封禁、邮件、工单、审计）。
+- 高额补发双人复核（`EMPIRE_GM_APPROVAL_THRESHOLD` + `/api/admin/approvals/*`）。
+- 工单创建广播到 WS `system:gm`；聊天敏感词/禁言/历史；
+  改密/找回自动撤销该账号全部 token，新增设备列表/一键下线。
+- PvP：积分接近匹配、同对手 24h 重复交手倍率 1→0.5→0、赛季开启/历史。
+- 邮件 30 天过期 + 一键领取；技能扩到 10 条完整数值 + 技能栏 + 回合冷却；
+  金币每日收支/大额风控摘要。
+
+验证：单测 **356（355 通过 + 1 条 PG 按需跳过）**；内容包
+`npm run content:check` 通过；HTTP/WS E2E 仍全通。
+
+边界：活动 `ce type4` 动作码是服务端扩展（原客户端已知的是 type15 按 id）；
+多实例仍需 Redis；国家战争/外交、公会科技等深度玩法未实现。
+
+## 上一版（2026-12-11 运营系统）：经济 / 任务 / 邮件 / 社交 / 竞技 / GM
 
 把「能进游戏」推进到「能运营」：金币账本、商店买卖、任务、邮件、好友/公会/国家、
 宠物、竞技场匹配、拍卖、宝石、账号找回、工单与 GM 后台全部落地。新模块默认

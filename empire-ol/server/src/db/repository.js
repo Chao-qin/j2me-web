@@ -188,6 +188,21 @@ export class PlayerRepository {
   }
 
   /** 排行（示例查询，证明 JSONB+索引方案能支撑后续玩法） */
+  /** 运营状态（单行 JSONB；没有时返回 null）。 */
+  async loadLiveOpsState() {
+    const r = await this.db.query('SELECT data FROM liveops_state WHERE id = 1');
+    return r.rows[0]?.data ?? null;
+  }
+
+  async saveLiveOpsState(data) {
+    await this.db.query(
+      `INSERT INTO liveops_state (id, data, updated_at) VALUES (1, $1::jsonb, $2)
+       ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at`,
+      [JSON.stringify(data ?? {}), Date.now()],
+    );
+    return true;
+  }
+
   async topByLevel(limit = 10) {
     const r = await this.db.query(
       'SELECT id, name, level, exp FROM players ORDER BY level DESC, exp DESC LIMIT $1',

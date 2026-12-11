@@ -15,9 +15,11 @@ import * as pets from './pets.js';
 import * as arena from './arena.js';
 import * as auction from './auction.js';
 import * as gems from './gems.js';
+import * as skills from './skills.js';
 import * as gm from './gm.js';
+import * as chat from './chat.js';
 import { playerFor } from './handlers.js';
-import { goldOf, ledgerTail, spendGold } from './economy.js';
+import { goldOf, ledgerTail, spendGold, economySummary } from './economy.js';
 
 function mapOf(body = {}) {
   return world.getMap(Number.parseInt(body.map ?? '1', 10) || 1);
@@ -139,7 +141,7 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
       .map(id => accounts.findPlayer(id))
       .filter(Boolean)
       .map(p => ({ id: Number(p.id), name: p.name, level: Number(p.level ?? 1) }));
-    return ok({ friends: rows });
+    return ok({ friends: rows, requests: social.listFriendRequests(r.player) });
   }
 
   if (method === 'GET' && pathname === '/api/guilds') {
@@ -148,6 +150,17 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
 
   if (method === 'GET' && pathname === '/api/nations') {
     return ok({ nations: social.listNations() });
+  }
+
+  if (method === 'GET' && pathname === '/api/skills') {
+    const r = ownPlayer(q.get('pid'));
+    if (r.error) return send(r);
+    const learned = skills.learnedOf(r.player);
+    return ok({
+      learned: learned.map(s => ({ ...s, def: skills.skillDef(s.id) })),
+      slots: skills.slotsOf(r.player),
+      defs: skills.allSkillDefs(),
+    });
   }
 
   if (method === 'GET' && pathname === '/api/pets') {
@@ -172,7 +185,7 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
       const idx = rank.findIndex(x => String(x.id) === String(pid));
       me = { pid: String(pid), rank: idx >= 0 ? idx + 1 : null, queued: !!arena.queued(pid) };
     }
-    return ok({ queue: arena.queueStats(), rank, me });
+    return ok({ queue: arena.queueStats(), rank, me, season: arena.season() });
   }
 
   if (method === 'GET' && pathname === '/api/rank') {
@@ -190,11 +203,26 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
     return ok({ gems: gems.list(r.player) });
   }
 
+  if (method === 'GET' && pathname === '/api/chat/history') {
+    const rec = session();
+    if (!rec) return fail(401, '未登录或 token 已失效');
+    const channel = String(q.get('channel') || 'chat:global');
+    if (!/^chat:[A-Za-z0-9_:-]{1,64}$/.test(channel)) return fail(400, '不支持的聊天频道');
+    const limit = Number.parseInt(q.get('limit') || '50', 10) || 50;
+    return ok({ channel, messages: chat.historyOf(channel, limit) });
+  }
+
   if (method === 'GET' && pathname === '/api/ledger') {
     const r = ownPlayer(q.get('pid'));
     if (r.error) return send(r);
     const limit = Number.parseInt(q.get('limit') || '50', 10) || 50;
     return ok({ gold: goldOf(r.player), ledger: ledgerTail(r.player, limit) });
+  }
+
+  if (method === 'GET' && pathname === '/api/economy/summary') {
+    const r = ownPlayer(q.get('pid'));
+    if (r.error) return send(r);
+    return ok({ summary: economySummary(r.player) });
   }
 
   if (method === 'GET' && pathname === '/api/tickets') {
@@ -241,7 +269,20 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
     });
   }
 
-  // ── 账号管理（改密 / 改名 / 删角）─────────────────────────────────
+  // ── 账号管理（设备 / 改密 / 改名 / 删角）───────────────────────────
+  if (method === 'GET' && pathname === '/api/auth/sessions') {
+    const rec = session();
+    if (!rec) return fail(401, '未登录或 token 已失效');
+    return ok({ sessions: sessionTokens.listUid(rec.uid) });
+  }
+
+  if (method === 'POST' && pathname === '/api/auth/sessions/revoke-all') {
+    const rec = session();
+    if (!rec) return fail(401, '未登录或 token 已失效');
+    const n = sessionTokens.revokeUid(rec.uid);
+    return ok({ revoked: n });
+  }
+
   if (method === 'POST' && pathname === '/api/account/password') {
     return bodyOr(body => {
       const rec = session();
@@ -346,6 +387,17 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
     });
   }
 
+  if (method === 'POST' && pathname === '/api/mail/claim-all') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const p = playerFor(r.pid, mapOf(body));
+      const res = mailbox.claimAll(p);
+      savePlayer(accounts, p);
+      return ok({ result: res });
+    });
+  }
+
   if (method === 'POST' && pathname === '/api/mail/send') {
     return bodyOr(body => {
       const rec = session();
@@ -415,6 +467,46 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
     });
   }
 
+  if (method === 'POST' && pathname === '/api/friends/request') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const target = accounts.findPlayer(body.targetPid);
+      if (!target) return fail(404, '目标角色不存在');
+      const res = social.requestFriend(r.player, target);
+      savePlayer(accounts, r.player);
+      savePlayer(accounts, target);
+      return res.ok ? ok({ pending: true }) : fail(400, res.reason || '申请失败');
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/friends/accept') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const from = accounts.findPlayer(body.fromPid);
+      if (!from) return fail(404, '申请角色不存在');
+      const res = social.acceptFriend(r.player, from.id);
+      if (res.ok) social.addFriend(from, r.pid);
+      if (from.friendRequestsOut) {
+        from.friendRequestsOut = from.friendRequestsOut.filter(x => String(x) !== String(r.pid));
+      }
+      savePlayer(accounts, r.player);
+      savePlayer(accounts, from);
+      return res.ok ? ok({ friends: res.friends }) : fail(400, res.reason || '接受失败');
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/friends/decline') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const res = social.declineFriend(r.player, body.fromPid);
+      savePlayer(accounts, r.player);
+      return ok({ declined: res.ok });
+    });
+  }
+
   if (method === 'POST' && pathname === '/api/guilds/create') {
     return bodyOr(body => {
       const r = ownPlayer(body.pid);
@@ -442,6 +534,50 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
       const res = social.leaveGuild(r.player);
       savePlayer(accounts, r.player);
       return res.ok ? ok({ guildId: res.guildId }) : fail(400, res.reason || '退出失败');
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/guilds/apply') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const res = social.applyGuild(r.player, body.guildId);
+      savePlayer(accounts, r.player);
+      return res.ok ? ok({ pending: true }) : fail(400, res.reason || '申请失败');
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/guilds/approve') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const target = accounts.findPlayer(body.targetPid);
+      if (!target) return fail(404, '申请角色不存在');
+      const res = social.approveGuild(r.player, body.guildId ?? r.player.guildId, target.id);
+      if (res.ok) {
+        target.guildId = res.guild.id;
+        savePlayer(accounts, target);
+      }
+      savePlayer(accounts, r.player);
+      return res.ok ? ok({ guild: res.guild }) : fail(400, res.reason || '审批失败');
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/guilds/rank') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const res = social.setGuildRank(r.player, body.targetPid, body.rank);
+      return res.ok ? ok({ rank: res.rank }) : fail(400, res.reason || '设置失败');
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/guilds/mode') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const res = social.setGuildJoinMode(r.player, body.mode);
+      return res.ok ? ok({ joinMode: res.joinMode }) : fail(400, res.reason || '设置失败');
     });
   }
 
@@ -475,7 +611,68 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
     });
   }
 
+  if (method === 'POST' && pathname === '/api/nations/apply') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const res = social.applyNation(r.player, body.nationId);
+      savePlayer(accounts, r.player);
+      return res.ok ? ok({ pending: true }) : fail(400, res.reason || '申请失败');
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/nations/approve') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const target = accounts.findPlayer(body.targetPid);
+      if (!target) return fail(404, '申请角色不存在');
+      const res = social.approveNation(r.player, body.nationId ?? r.player.nationId, target.id);
+      if (res.ok) {
+        target.nationId = res.nation.id;
+        savePlayer(accounts, target);
+      }
+      savePlayer(accounts, r.player);
+      return res.ok ? ok({ nation: res.nation }) : fail(400, res.reason || '审批失败');
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/nations/tax') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const res = social.setNationTax(r.player, body.rate);
+      return res.ok ? ok({ taxRate: res.taxRate }) : fail(400, res.reason || '设置失败');
+    });
+  }
+
   // ── 宠物 / 竞技场 / 拍卖 / 宝石 ─────────────────────────────────
+  if (method === 'POST' && pathname === '/api/skills/learn') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const def = skills.skillDef(body.id);
+      if (!def) return fail(404, '技能不存在');
+      if (skills.knowsSkill(r.player, def.id)) return fail(400, '已学会');
+      if ((Number(r.player.level ?? 1) || 1) < Number(def.reqLevel ?? 1)) return fail(400, `需要等级 ${def.reqLevel}`);
+      if (Number(def.reqJob) && Number(r.player.klass ?? 0) !== Number(def.reqJob)) return fail(400, '职业不符');
+      if (!Array.isArray(r.player.skills)) r.player.skills = [];
+      r.player.skills.push({ id: def.id, value: 1 });
+      savePlayer(accounts, r.player);
+      return ok({ learned: { id: def.id, level: 1 } });
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/skills/slot') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const res = skills.setSlot(r.player, body.index, body.skillId);
+      if (res.ok) savePlayer(accounts, r.player);
+      return res.ok ? ok({ slots: res.slots }) : fail(400, res.reason || '设置失败');
+    });
+  }
+
   if (method === 'POST' && pathname === '/api/pets/adopt') {
     return bodyOr(body => {
       const r = ownPlayer(body.pid);
@@ -511,7 +708,7 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
     return bodyOr(body => {
       const r = ownPlayer(body.pid);
       if (r.error) return send(r);
-      arena.enqueue(r.pid, Number(r.player.level ?? 1) || 1);
+      arena.enqueue(r.pid, Number(r.player.level ?? 1) || 1, Number(r.player.arenaPoints ?? 0) || 0);
       const match = arena.tryMatch(r.pid);
       return ok({
         matched: !!match,
@@ -612,6 +809,8 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
         players: accounts.stats().players,
         online: deps.presence?.onlineCount?.() ?? 0,
         liveops: liveops.stats(),
+        content: world.contentStats(),
+        chat: chat.stats(),
         gold: (accounts.state.players || []).reduce((n, p) => n + goldOf(p), 0),
       });
     }
@@ -634,12 +833,82 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
       });
     }
 
+    if (method === 'POST' && pathname === '/api/admin/mute') {
+      return bodyOr(body => {
+        const pid = String(body.pid ?? '');
+        if (!accounts.findPlayer(pid)) return fail(404, '角色不存在');
+        if (body.unmute) {
+          const done = chat.unmute(pid, session()?.un ?? 'admin');
+          return ok({ muted: false, changed: done });
+        }
+        const r = chat.mute(pid, body.seconds ?? 600, session()?.un ?? 'admin');
+        return ok({ muted: true, until: r.until });
+      });
+    }
+
     if (method === 'POST' && pathname === '/api/admin/grant') {
       return bodyOr(body => {
+        const gold = Number(body.gold) || 0;
+        const threshold = Number(process.env.EMPIRE_GM_APPROVAL_THRESHOLD) || 0;
+        if (threshold > 0 && gold >= threshold && !body.skipApproval) {
+          const rec = {
+            id: `ap_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+            action: 'grant',
+            payload: { pid: body.pid, gold, items: body.items, reason: body.reason ?? 'gm_grant' },
+            requestedBy: session()?.un ?? 'admin',
+            status: 'pending',
+            at: Date.now(),
+          };
+          liveops.state.approvals.push(rec);
+          if (liveops.state.approvals.length > 200) liveops.state.approvals.splice(0, liveops.state.approvals.length - 200);
+          liveops.audit({ actor: rec.requestedBy, action: 'grant_request', pid: body.pid, detail: { approvalId: rec.id, gold } });
+          liveops.save();
+          return ok({ pending: true, approvalId: rec.id, threshold });
+        }
         const res = gm.grant(body.pid, {
-          gold: body.gold, items: body.items, reason: body.reason ?? 'gm_grant',
+          gold, items: body.items, reason: body.reason ?? 'gm_grant',
         }, session()?.un ?? 'admin');
         return res.ok ? ok({ result: res }) : fail(400, res.reason || '发放失败');
+      });
+    }
+
+    if (method === 'GET' && pathname === '/api/admin/approvals') {
+      return ok({ approvals: (liveops.state.approvals || []).slice(-50).reverse() });
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/approvals/approve') {
+      return bodyOr(body => {
+        const rec = (liveops.state.approvals || []).find(x => x.id === body.id);
+        if (!rec) return fail(404, '审批单不存在');
+        if (rec.status !== 'pending') return fail(400, `审批单状态 ${rec.status}`);
+        const actor = session()?.un ?? 'admin';
+        if (actor === rec.requestedBy && !body.allowSelfApprove) {
+          return fail(400, '需要另一名管理员复核');
+        }
+        const res = gm.grant(rec.payload.pid, {
+          gold: rec.payload.gold, items: rec.payload.items, reason: rec.payload.reason,
+        }, actor);
+        if (!res.ok) return fail(400, res.reason || '发放失败');
+        rec.status = 'approved';
+        rec.approvedBy = actor;
+        rec.approvedAt = Date.now();
+        liveops.audit({ actor, action: 'grant_approve', pid: rec.payload.pid, detail: { approvalId: rec.id } });
+        liveops.save();
+        return ok({ result: res, approvalId: rec.id });
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/approvals/reject') {
+      return bodyOr(body => {
+        const rec = (liveops.state.approvals || []).find(x => x.id === body.id);
+        if (!rec) return fail(404, '审批单不存在');
+        if (rec.status !== 'pending') return fail(400, `审批单状态 ${rec.status}`);
+        rec.status = 'rejected';
+        rec.rejectedBy = session()?.un ?? 'admin';
+        rec.rejectedAt = Date.now();
+        liveops.audit({ actor: rec.rejectedBy, action: 'grant_reject', pid: rec.payload.pid, detail: { approvalId: rec.id } });
+        liveops.save();
+        return ok({ approvalId: rec.id });
       });
     }
 
@@ -686,6 +955,27 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
       return bodyOr(body => {
         const res = gm.closeTicket(body.id, 'gm');
         return res.ok ? ok({ ticket: res.ticket }) : fail(400, res.reason || '关闭失败');
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/season/start') {
+      return bodyOr(body => {
+        const s = arena.startSeason({
+          name: body.name, durationDays: body.durationDays ?? 30,
+        });
+        if (body.resetPoints) {
+          for (const p of accounts.state.players || []) {
+            accounts.updatePlayer(p.id, { arenaPoints: 0 });
+          }
+        }
+        return ok({ season: s, resetPoints: !!body.resetPoints });
+      });
+    }
+
+    if (method === 'GET' && pathname === '/api/admin/season/history') {
+      return ok({
+        season: arena.season(),
+        history: (liveops.state.seasonHistory || []).slice(-12).reverse(),
       });
     }
 

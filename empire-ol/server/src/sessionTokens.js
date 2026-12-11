@@ -105,6 +105,27 @@ export class SessionTokenStore {
     return n;
   }
 
+  /** 账号下的设备/token 列表（不返回完整 token）。 */
+  listUid(uid) {
+    this.#prune();
+    const set = this.byUid.get(String(uid));
+    if (!set) return [];
+    const out = [];
+    for (const token of set) {
+      const rec = this.byToken.get(token);
+      if (!rec) continue;
+      out.push({
+        token: `${token.slice(0, 8)}…`,
+        createdAt: rec.createdAt ?? null,
+        lastSeenAt: rec.lastSeenAt ?? null,
+        expiresAt: rec.expiresAt ?? null,
+        pid: rec.pid ?? null,
+        role: rec.role ?? null,
+      });
+    }
+    return out;
+  }
+
   /** 校验 token 是否属于该 uid / pid。 */
   owns(token, { uid = null, pid = null } = {}) {
     const rec = this.verify(token);

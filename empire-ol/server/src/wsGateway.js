@@ -26,6 +26,7 @@ import { sessionTokens } from './sessionTokens.js';
 import { presence } from './presence.js';
 import { RateLimiter } from './rateLimit.js';
 import { clientIp } from './net.js';
+import { filterChat, mutedUntil, record as recordChat } from './chat.js';
 
 const DEFAULT_MAX_MESSAGE = 256 * 1024;
 const DEFAULT_RATE_PER_SEC = 30;
@@ -240,7 +241,7 @@ export function attachWebSocket(server, config = {}) {
       for (const raw of list.slice(0, 20)) {
         const ch = String(raw || '').trim();
         if (!/^(chat|presence|system):[A-Za-z0-9_:-]{1,64}$/.test(ch)) continue;
-        if (ch.startsWith('system:') && conn.session.role !== 'admin') continue;
+        if (ch.startsWith('system:') && !['admin', 'cs'].includes(conn.session.role)) continue;
         presence.subscribe(conn, ch);
         ok.push(ch);
       }
@@ -261,19 +262,28 @@ export function attachWebSocket(server, config = {}) {
         conn.sendError(400, '不支持的聊天频道');
         return;
       }
-      const text = String(msg.text || '').trim();
-      if (!text || text.length > 200) {
-        conn.sendError(400, '聊天内容必须是 1..200 字');
+      const now = Date.now();
+      if (conn.session.pid) {
+        const until = mutedUntil(conn.session.pid, now);
+        if (until) {
+          conn.sendError(403, `已被禁言，剩余 ${Math.ceil((until - now) / 1000)} 秒`);
+          return;
+        }
+      }
+      const filtered = filterChat(msg.text);
+      if (!filtered.ok) {
+        const reason = filtered.reason === 'blocked' ? '包含敏感词' : '聊天内容必须是 1..200 字';
+        conn.sendError(400, reason);
         return;
       }
-      const now = Date.now();
       if (now - conn.lastChatAt < 1000) {
         conn.sendError(429, '发言过快');
         return;
       }
       conn.lastChatAt = now;
       const p = conn.session.pid ? accounts.findPlayer(conn.session.pid) : null;
-      presence.broadcast(channel, {
+      const text = filtered.text;
+      const event = {
         type: 'chat', channel,
         from: {
           uid: conn.session.uid,
@@ -282,7 +292,9 @@ export function attachWebSocket(server, config = {}) {
           role: conn.session.role,
         },
         text, at: now,
-      });
+      };
+      recordChat(channel, event);
+      presence.broadcast(channel, event);
     }
 
     ws.on('pong', () => { ws.isAlive = true; conn.alive = true; });

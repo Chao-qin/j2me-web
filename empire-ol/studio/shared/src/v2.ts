@@ -33,6 +33,10 @@ export interface NpcDef {
   dialogue?: Dialogue;
   /** 关联商店（可选） */
   shopId?: number;
+  /** 可接/可交任务 id（r91/r107 与 ce 动作分发用） */
+  questIds?: number[];
+  /** 关联活动 id */
+  activityIds?: number[];
   [key: string]: unknown;
 }
 
@@ -60,11 +64,46 @@ export interface ItemTemplate {
 
 export interface EquipmentTemplate extends EquipmentItem {}
 
+/**
+ * 技能定义。字段与客户端 GameSkill.java 对齐：
+ *   id/name/desc/kind/attackType/useMP/round/maxLevel/hits
+ *   power1+powerValue1 / power2+powerValue2（词条）
+ *   reqLevel/reqJob/reqRace/reqSex/icon/slotIndex
+ * `value` 仅用于 playerDefaults.skills 的已学等级。
+ */
 export interface SkillDef {
   id: number;
   name: string;
-  value: number;
+  value?: number;
   desc?: string;
+  kind?: 'attack' | 'heal' | 'buff';
+  /** 1=近战 2=远程 3=魔法（与 skills.js 的 ATTACK_TYPE 对齐） */
+  attackType?: number;
+  useMP?: number;
+  round?: number;
+  maxLevel?: number;
+  hits?: number;
+  /** 词条 1：60=技能攻击力 / 61=技能命中 */
+  power1?: number;
+  powerValue1?: number;
+  power2?: number;
+  powerValue2?: number;
+  crit?: number;
+  reqLevel?: number;
+  reqJob?: number;
+  reqRace?: number;
+  reqSex?: number;
+  icon?: number;
+  slotIndex?: number;
+  [key: string]: unknown;
+}
+
+/** 掉落：chance 为万分比（10000 = 必掉）。 */
+export interface DropEntry {
+  defId: number;
+  chance: number;
+  min?: number;
+  max?: number;
   [key: string]: unknown;
 }
 
@@ -72,6 +111,10 @@ export interface ShopItemRef {
   itemId: number;
   price: number;
   count?: number;
+  /** 限购/库存；null/缺省 = 不限 */
+  stock?: number;
+  /** 补货间隔（秒），配合 stock 使用 */
+  restockSec?: number;
   [key: string]: unknown;
 }
 
@@ -80,7 +123,81 @@ export interface ShopDef {
   name: string;
   /** 商店所属地图（可选；商人/NPC 也可引用） */
   mapId?: number;
+  /** 关联 NPC（可选） */
+  npcId?: number;
+  /** 货币；默认金币 */
+  currency?: 'gold' | 'gem' | 'item';
+  currencyItemId?: number;
+  /** 出售回收比例（0..1），默认 0.5 */
+  sellRate?: number;
   items: ShopItemRef[];
+  [key: string]: unknown;
+}
+
+export type QuestType = 'kill' | 'collect' | 'talk' | 'visit';
+
+export interface QuestReward {
+  exp?: number;
+  gold?: number;
+  items?: Array<{ defId: number; count: number }>;
+  /** 奖励技能 id（自动学会） */
+  skills?: number[];
+  [key: string]: unknown;
+}
+
+/**
+ * 任务定义。运行时字段与 server/src/quests.js 完全对齐：
+ *   type/targetDefIds/count/reward/prerequisites/minLevel/...
+ */
+export interface QuestDef {
+  id: number;
+  name: string;
+  desc?: string;
+  type?: QuestType;
+  /** kill: 怪物定义 id；collect: 物品 id；talk/visit: 可留空 */
+  targetDefIds?: number[];
+  count?: number;
+  mapId?: number;
+  npcId?: number;
+  giverNpcId?: number;
+  turnInNpcId?: number;
+  reward?: QuestReward;
+  prerequisites?: number[];
+  minLevel?: number;
+  maxLevel?: number;
+  repeatable?: boolean;
+  autoAccept?: boolean;
+  chainNextId?: number;
+  [key: string]: unknown;
+}
+
+/**
+ * 活动定义（客户端 r91 = Activity 窗口）。
+ * action 会写入 r91 条目的 f/g/e，客户端点击后通过 ce 命令回传：
+ *   command -> ce type，arg -> 主参数，arg2 -> 次参数。
+ */
+export interface ActivityDef {
+  id: number;
+  name: string;
+  desc?: string;
+  /** 客户端列表第一列（Date） */
+  date?: string;
+  /** 客户端列表第二列（Title）；缺省用 name */
+  title?: string;
+  /** 详情正文（r91 模式 3） */
+  details?: string;
+  mapId?: number;
+  minLevel?: number;
+  maxLevel?: number;
+  startsAt?: number;
+  endsAt?: number;
+  repeatable?: boolean;
+  action?: {
+    command?: number;
+    arg?: number;
+    arg2?: number;
+  };
+  reward?: QuestReward;
   [key: string]: unknown;
 }
 
@@ -187,6 +304,8 @@ export interface ContentCatalog {
   skills: SkillDef[];
   shops: ShopDef[];
   portals: PortalDef[];
+  quests: QuestDef[];
+  activities: ActivityDef[];
 }
 
 export interface PlayerDefaults {
@@ -195,6 +314,8 @@ export interface PlayerDefaults {
   equipment?: EquipmentTemplate[];
   warehouse?: Array<ItemTemplate & { slot: number; n?: number }>;
   skills?: SkillDef[];
+  /** 新角色自动接取的任务 id */
+  quests?: number[];
   [key: string]: unknown;
 }
 
