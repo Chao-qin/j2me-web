@@ -110,6 +110,28 @@ async function main() {
   const cheat = await req(`r=33&pid=${b.pid}&bs=2&mgid=1&seed=${seed2}`);
   ok(cheat[0] === 33 && cheat.readInt16BE(1) === -112, '没有 permit 的 r33 被拒绝', cheat.readInt16BE(1));
 
+  // ── 聊天段编码（12-13 回归调研）───────────────────────────────
+  // r13 bit1024 → ai.n `case 1024: ai.u(dis)`（ai.java:5336）→ 载荷
+  //   `[u8 频道][i32 pid][readUTF 名字][u8 长度][打包文本]`，
+  //   文本段经 `new String(av.b(bytes), "UTF-8")`（ai.java:4824）→ 必须 2 字节/字符大端。
+  const chatText = '有人在吗';
+  await req(`r=12&pid=${b.pid}&map=1&t=1&msg=${encodeURIComponent(chatText)}`);
+  const chatBuf = await req(`r=13&pid=${a.pid}&map=1&b=1024&t=2`);
+  ok(chatBuf[0] === 13, 'r13 b=1024 有响应');
+  const chatPacked = Buffer.alloc(chatText.length * 2);
+  for (let i = 0; i < chatText.length; i++) chatPacked.writeUInt16BE(chatText.charCodeAt(i), i * 2);
+  ok(chatBuf.includes(chatPacked), '聊天内容按 av.c 打包流下发', chatPacked.toString('hex'));
+  ok(!chatBuf.includes(Buffer.from(chatText, 'utf8')), '内容段不再是裸 UTF-8');
+  ok(chatBuf.includes(Buffer.from(`验收b${tag}`, 'utf8')), '名字段仍是 readUTF（modified-UTF8）');
+
+  // ── 竞技场配对不得用 head=35 走心跳（ai.java:4438 只接受 head==12）──
+  await req(`r=12&pid=${a.pid}&map=1&t=2&msg=&cmd=xapplymatch`);
+  await req(`r=12&pid=${b.pid}&map=1&t=2&msg=&cmd=xapplymatch`);
+  const hbPvp = await req(`r=12&pid=${a.pid}&map=1&t=3`);
+  ok(hbPvp[0] === 12, '配对后心跳仍是 head=12（不是被丢弃的 head=35）', String(hbPvp[0]));
+  const pvpStart = await req(`r=35&pid=${a.pid}&tid=${b.pid}&map=1&t=1`);
+  ok(pvpStart[0] === 35, 'r=35 才回 head=35 开局包', String(pvpStart[0]));
+
   if (failures) {
     console.error(`\n${failures} 项失败`);
     process.exit(1);

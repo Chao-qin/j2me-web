@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accounts, playerFor, handleMove, handleHeartbeat, handleMail } from '../src/handlers.js';
+import { accounts, playerFor, handleMove, handleHeartbeat, handleMail, handleBattleStart } from '../src/handlers.js';
 import { world } from '../src/world.js';
 import { WorldStore } from '../src/world.js';
 import fs from 'node:fs';
@@ -29,14 +29,20 @@ test('r47 是比武对手列表，不是邮件', () => {
   assert.ok(b[3] >= 1, '至少一个对手');
 });
 
-test('竞技场报名配对后，下一次心跳推 head=35 开局', () => {
+test('竞技场配对：心跳不推 head=35（客户端会丢包），改由 r=35 开局', () => {
   const a = newPlayer('pvp-a');
   const b = newPlayer('pvp-b');
   handleMove({ pid: a.pid, map: String(map.id), cmd: 'xapplymatch' });
   handleMove({ pid: b.pid, map: String(map.id), cmd: 'xapplymatch' });
+
+  // ai.k @ ai.java:4438 `if (head != 12) return 255` → 心跳响应必须是 head=12
   const hb = handleHeartbeat({ pid: a.pid, map: String(map.id) });
-  assert.equal(hb[0], 35, 'head=35 战斗开始');
-  assert.equal(hb.readInt16BE(1), 1, 'status=1');
+  assert.equal(hb[0], 12, '心跳仍是 head=12');
+
+  // 配对结果留给 r=35 使用：tid 填谁都不重要，服务端换成匹配到的对手
+  const start = handleBattleStart({ pid: a.pid, map: String(map.id), tid: String(b.pid) });
+  assert.equal(start[0], 35, 'r=35 回 head=35');
+  assert.equal(start.readInt16BE(1), 1, 'status=1');
 });
 
 test('r15 的 d（ce.c）也会分发活动/背包命令', () => {

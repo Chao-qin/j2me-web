@@ -11,7 +11,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_FILE = path.join(HERE, '..', '.data', 'world.json');
+// ★ 校验对象必须是**作者填写的内容包**，不是 `.data/world.json`：后者是服务端运行时
+//   dump（gitignore、随进程落盘），里面 quests/activities 会被运行期状态覆盖掉，
+//   拿它当默认目标会让 `npm run content:check` 报出 stats.quests=0 这种假绿灯。
+const DEFAULT_FILE = path.join(HERE, '..', 'content', 'world.v2.json');
 
 function asArray(v) { return Array.isArray(v) ? v : []; }
 function idOf(v) { const n = Number(v?.id); return Number.isFinite(n) ? Math.trunc(n) : 0; }

@@ -1,6 +1,6 @@
 // 协议 handler 实现。每个 handler 的证据写在注释里，指向 decompiled/*.java 行号。
 // 原则：只返回源码证据支持的字节结构，不猜字段值。
-import { loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, bvListResponse, simplePlayerListResponse, searchListResponse, playerDetailListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, skillListResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationInfoResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse } from './protocol.js';
+import { loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, bvListResponse, simplePlayerListResponse, searchListResponse, playerDetailListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, skillListResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationInfoResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse, packText } from './protocol.js';
 import gameStrings from './game-strings.json' with { type: 'json' };
 import { branding, applyBrandText } from './branding.js';
 import { AccountStore } from './accounts.js';
@@ -295,7 +295,7 @@ function enterMapFor(pid, mapId) {
   return { ok: true, map: Number(dest.id) };
 }
 
-/** 竞技场配对成功：给双方登记一次 head=35 推送。 */
+/** 竞技场配对成功：登记待开局（r=35 会用配对结果覆盖 tid）并排一条私有通知。 */
 function queueArenaPush(player, match) {
   const oppPid = String(match?.opponent?.pid ?? '');
   if (!oppPid || oppPid === String(player.id)) return;
@@ -480,31 +480,27 @@ function noteBattleHandshake(pid, mapId, commands = []) {
 }
 
 export function handleHeartbeat(params = {}) {
-  // ── 竞技场配对成功后的开局推送 ─────────────────────────────────
-  // 原版 PvP 由服务端推 head=35（mode=2）把客户端切到战斗场景；旧实现只把
-  // 匹配结果写进 JSON，玩家排了不打。这里在双方下一次心跳各推一次。
+  // ── 竞技场配对：心跳里**不能**推 head=35（12-13 回归调研修正）────────
+  // ★ 证据：r=12 的响应解析器是 ai.k(byte[]) @ ai.java:4432，第一行
+  //     `int n2 = readByte(); if (n2 != 12) return 255;`（ai.java:4438-4440）
+  //     → 任何非 12 的 head 整包被丢弃，上一版「心跳推 head=35 mode=2」是死代码。
+  //   开局只能由客户端自己发 `r=35&pid=&tid=<对手 id>&map=&t=&b=[&d=][&msg=]`
+  //     （请求构造 ai.b(int,String) @ ai.java:2013-2022；触发点 bi.java:16196
+  //      选 NPC/玩家菜单项后立即把 UI 切到状态 35）。
+  // 因此这里只做两件事：① 保留 pvpPending（handleBattleStart 会用配对到的对手
+  // 覆盖客户端 tid）；② 通过 r13 bit1024 聊天泡泡（ai.n case 1024 → ai.u，
+  // ai.java:5336/4812）把对手 id 告诉玩家，让他发出 r=35。
   const hbPid = String(params.pid ?? '');
   const pvpTask = pvpPending.get(hbPid);
-  if (pvpTask && Date.now() - pvpTask.at < 120_000) {
-    pvpPending.delete(hbPid);
-    const self = accounts.findPlayer(hbPid);
+  if (pvpTask && Date.now() - pvpTask.at >= 120_000) pvpPending.delete(hbPid);
+  else if (pvpTask && !pvpTask.notified) {
+    pvpTask.notified = true;
     const opponent = accounts.findPlayer(pvpTask.opponentPid);
-    if (self && opponent) {
-      const s = battles.startPvp({
-        pid: hbPid, player: self,
-        opponentPid: String(opponent.id), opponent,
-      });
-      return battleStartResponse({
-        status: 1,
-        battleId: s.bid,
-        mode: 2,
-        seconds: 60,
-        rows: [{
-          id: Number(opponent.id) || 1,
-          name: opponent.name ?? 'Opponent',
-          level: s.foe.level, hp: s.foe.hp, maxHp: s.foe.maxHp,
-          mp: s.foe.mp, maxMp: s.foe.maxMp, bj: 2,
-        }],
+    if (opponent) {
+      chat.record(`chat:pm:${hbPid}`, {
+        pid: 0, name: 'ARENA', channel: CHAT_CHANNEL.system,
+        text: `匹配成功，对手 ${opponent.name ?? '对手'}(#${opponent.id})，请发起挑战`,
+        at: Date.now(),
       });
     }
   }
@@ -659,8 +655,14 @@ const MAP_SEGMENTS = [
 
 
 // ── 聊天：&msg= 入口 + r13 bit1024 下发 ─────────────────────────────
-// 客户端 ai.u(DataInputStream) @ ai.java:4812：
-//   u8 条数；每条 u8 频道 + i32 发送者 + UTF 名字 + u8 字节数 + 内容。
+// 分发点：ai.n(byte[]) 的 `case 1024: ai.u(dis)` @ ai.java:5336。
+// 载荷：ai.u(DataInputStream) @ ai.java:4812-4830 ——
+//   u8 条数；每条 u8 频道 + i32 发送者 + readUTF 名字 + u8 字节数 + **打包文本**。
+// ★ 内容段不是 UTF-8：客户端拿 `new String(av.b(bytes), "UTF-8")` 解（ai.java:4824），
+//   av.b 是「2 字节/字符」打包流（av.java:722）。历史上这里直接发 UTF-8，
+//   客户端会把 'A'+下一字节解成 U+4142 → 全乱码。必须走 packText（av.c）。
+// 注意别和 ai.a(byte[],Vector,StringBuffer) @ ai.java:4528 的循环混淆：那条会
+//   substring(1) 丢掉首字符且丢弃名字，是公告/系统文本通道，不是聊天泡泡。
 const CHAT_CHANNEL = { global: 0, nation: 1, guild: 2, system: 3 };
 
 function chatChannelOf(player, type) {
@@ -689,7 +691,7 @@ function chatSegmentFor(player) {
   if (!player) return u8(0);
   const pid = String(player.id ?? '');
   const since = Number(chatCursor.get(pid) || 0);
-  const keys = ['chat:global'];
+  const keys = ['chat:global', `chat:pm:${pid}`];
   if (player.nationId) keys.push(`chat:nation:${player.nationId}`);
   if (player.guildId) keys.push(`chat:guild:${player.guildId}`);
   const rows = [];
@@ -704,8 +706,9 @@ function chatSegmentFor(player) {
   chatCursor.set(pid, Date.now());
   const parts = [u8(picked.length)];
   for (const m of picked) {
-    const bytes = Buffer.from(String(m.text ?? ''), 'utf8');
-    const len = Math.min(bytes.length, 255);
+    const bytes = packText(m.text ?? '');
+    // 打包流是 2 字节/字符：截断必须落在偶数边界，否则末字符被 av.b 丢掉尾字节
+    const len = Math.min(bytes.length - (bytes.length & 1), 254);
     parts.push(
       u8(Number(m.channel ?? 0) & 0xff),
       i32(Number(m.pid) || 0),
@@ -2356,12 +2359,19 @@ export function handleBattleStart(params = {}) {
   // 这里把会话建起来，并把对手当成一个战斗实体回给客户端（mode=2 表示人对人）。
   const selfPid = String(params.pid ?? '0');
   const selfAcc = accounts.findPlayer(selfPid);
-  const opponent = accounts.findPlayer(tid);
-  if (selfPid && String(tid) !== selfPid && selfAcc && opponent) {
+  // ★ 排队匹配：客户端的 tid 是玩家当时点到的目标，配对成功时以服务端结果为准
+  //   （心跳无法推 head=35，证据见 handleHeartbeat 顶部注释）。
+  const pending = pvpPending.get(selfPid);
+  let foeTid = tid;
+  if (pending && Date.now() - pending.at < 120_000) foeTid = Number(pending.opponentPid) || foeTid;
+  const opponent = accounts.findPlayer(foeTid);
+  if (selfPid && String(foeTid) !== selfPid && selfAcc && opponent) {
+    pvpPending.delete(selfPid);
+    pvpPending.delete(String(foeTid));
     const s = battles.startPvp({
       pid: selfPid,
       player: selfAcc,
-      opponentPid: String(tid),
+      opponentPid: String(foeTid),
       opponent,
     });
     const foe = s.foe;
