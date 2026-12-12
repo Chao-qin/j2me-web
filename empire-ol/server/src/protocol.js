@@ -136,7 +136,8 @@ export function playerEntity(opts = {}) {
   parts.push(i16(opts.x ?? 100));           // P = x
   // ★ U = 当前HP，V = 当前MP：HUD 血条直接读 bv.c(0)/c(1)，见 v.java:1462
   parts.push(i32(opts.hp ?? 100));          // U
-  parts.push(i16(opts.mp ?? 50), i16(0), i16(0)); // V=MP, as, at
+  // as/at = 剩余技能点/属性点（客户端技能窗读这两个字段）
+  parts.push(i16(opts.mp ?? 50), i16(opts.skillPoints ?? 0), i16(opts.attrPoints ?? 0)); // V=MP, as, at
   // ★ bw = 等级：HUD 显示 "Lv" + bv.bw，见 v.java:1453
   parts.push(u8(opts.level ?? 1));          // bw
   // ★ W/X = 经验当前/最大：HUD 经验条读 bv.c(11)/c(80)，见 v.java:1476

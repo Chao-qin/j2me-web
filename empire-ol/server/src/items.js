@@ -19,6 +19,7 @@
 // 12-10 之前这里用自造的 1..7，正好和官方 id 撞车（1=力量、2=体质…），
 // 现已换成 APK 枚举里的真值。
 import { powerId } from './powers.js';
+import { spendGold } from './economy.js';
 
 export const ATTR = {
   ATK: powerId('近战攻击力'),   // 54
@@ -51,7 +52,14 @@ export const BUILTIN_DEFS = [
   { id: 20001, name: '金创药', desc: '恢复 60 点生命', type: 27, level: 1, heal: 60, price: 20 },
   { id: 20002, name: '凝神丹', desc: '恢复 40 点法力', type: 27, level: 1, healMp: 40, price: 25 },
   { id: 20003, name: '大还丹', desc: '恢复 200 点生命', type: 27, level: 5, heal: 200, price: 120 },
+  // 强化石：enhance() 优先消耗它，没有时才扣金币。
+  { id: 30010, name: '强化石', desc: '用于装备强化', type: 0, level: 1, price: 100, enhanceStone: true },
 ];
+
+/** 强化石 defId；内容可提供同 id 或带 enhanceStone 标志的物品。 */
+export const ENHANCE_STONE_ID = 30010;
+export const DEFAULT_MAX_DURABILITY = 100;
+export const DEFAULT_MAX_ENHANCE = 15;
 
 /** 新角色初始药品（仅在首次迁移且背包为空时发放）。 */
 export const STARTER_POTIONS = [
@@ -87,7 +95,7 @@ export function slotOf(def = {}) {
  * 装备数值。没写 stats 的装备按 type + 等级给一套确定性数值，
  * 保证「穿上就有变化」可被观测和测试；策划可在内容里用 stats 覆盖。
  */
-export function statsOf(def = {}) {
+function baseStatsOf(def = {}) {
   if (def.stats && typeof def.stats === 'object') {
     return {
       atk: Number(def.stats.atk ?? 0) || 0,
@@ -112,6 +120,21 @@ export function statsOf(def = {}) {
   return { atk: 0, def: 0, maxHp: 0, maxMp: 0, str: 0, vit: 0, crit: 0, ...table };
 }
 
+/**
+ * 装备数值。第二参为强化等级：每级在**基础值**上 +5%，逐项四舍五入。
+ * 不传时读取 def.enhanceLevel（兼容老调用）。
+ */
+export function statsOf(def = {}, enhanceLevel = undefined) {
+  const base = baseStatsOf(def);
+  const raw = enhanceLevel ?? def.enhanceLevel ?? 0;
+  const lv = Math.max(0, Math.trunc(Number(raw) || 0));
+  if (!lv) return base;
+  const mul = 1 + lv * 0.05;
+  const out = {};
+  for (const [k, v] of Object.entries(base)) out[k] = Math.round((Number(v) || 0) * mul);
+  return out;
+}
+
 /** 药品回复量。 */
 export function potionOf(def = {}) {
   return {
@@ -129,6 +152,8 @@ export function normalizeDef(def = {}, fallbackId = 0) {
     type: Number(def.type ?? def.r ?? 0) || 0,
     level: Number(def.level ?? def.t ?? 1) || 1,
     price: Number(def.price ?? def.v1 ?? 0) || 0,
+    bound: def.bound ?? def.bind,
+    tradeable: def.tradeable,
     ...def,
   };
 }
@@ -141,24 +166,53 @@ function nextUid() {
   return `it_${Date.now().toString(36)}_${seq}`;
 }
 
+let actionSeq = 0;
+/** 带序号的资金操作 ref：同一毫秒内多次强化/修理也不会因幂等而漏扣钱。 */
+function actionRef(prefix, uid) {
+  actionSeq = (actionSeq + 1) % 1_000_000;
+  return `${prefix}:${uid}:${Date.now().toString(36)}:${actionSeq.toString(36)}`;
+}
+
 function sameDef(a, b) {
   // b 可以是背包行，也可以是裸 defId
   const bid = (b && typeof b === 'object') ? b.defId : b;
   return Number(a.defId) === Number(bid);
 }
 
-/** 背包里加物品（可堆叠的合并 count）。 */
-export function addItem(player, defId, count = 1) {
+/**
+ * 背包里加物品（可堆叠的合并 count）。
+ * opts.bound=true 或物品定义 bound=true 时，新行带 bound:true；绑定与
+ * 非绑定不混堆，避免“绑定物品被当普通物品交易”。
+ */
+export function addItem(player, defId, count = 1, opts = {}) {
   const id = Number(defId) || 0;
   const n = Math.max(1, Number(count) || 1);
+  const def = catalogDef(id);
+  const bound = opts.bound === true || def.bound === true;
   if (!player.bag) player.bag = [];
-  const row = player.bag.find(x => sameDef(x, id));
+  const row = player.bag.find(x => sameDef(x, id) && Boolean(x.bound) === bound);
   if (row) {
     row.count = (Number(row.count) || 0) + n;
+    if (row.bound === undefined) row.bound = bound;
   } else {
-    player.bag.push({ uid: nextUid(), defId: id, count: n });
+    player.bag.push({ uid: nextUid(), defId: id, count: n, bound });
   }
-  return player.bag.find(x => sameDef(x, id));
+  return player.bag.find(x => sameDef(x, id) && Boolean(x.bound) === bound);
+}
+
+/**
+ * 交易资格判定（拍卖/邮件/交易由调用方使用；本模块只提供判定）。
+ * 接受背包行、物品定义或 defId。绑定/不可交易返回 false。
+ */
+export function isTradeable(item = {}) {
+  if (item == null) return false;
+  if (typeof item === 'number' || typeof item === 'string') item = catalogDef(item);
+  if (!item || typeof item !== 'object') return false;
+  if (item.bound) return false;
+  const def = item.defId != null ? catalogDef(item.defId) : item;
+  if (!def || typeof def !== 'object') return false;
+  if (item.tradeable === false || def.tradeable === false) return false;
+  return !def.bound;
 }
 
 /** 从背包扣 count，扣空则删除；返回是否成功。 */
@@ -191,6 +245,42 @@ export function findInBagByDefId(player, defId) {
   return (player.bag || []).find(x => Number(x.defId) === Number(defId)) || null;
 }
 
+/** 装备镶嵌孔数量（内容可用 gemSlots/gemSlotCount/sockets 指定）。 */
+export function gemSlotCountOf(def = {}) {
+  const raw = def.gemSlots ?? def.gemSlotCount ?? def.sockets;
+  if (Array.isArray(raw)) return raw.length;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+}
+
+function maxDurabilityOf(def = {}) {
+  const n = Number(def.maxDurability ?? def.durability);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : DEFAULT_MAX_DURABILITY;
+}
+
+/**
+ * 初始化装备运行时字段（幂等）：enhanceLevel / durability / maxDurability / gemSlots。
+ * 只在字段缺失时赋值，不覆盖玩家已有耐久与强化进度。
+ */
+export function initItemRuntime(row, def = catalogDef(row?.defId)) {
+  if (!row) return null;
+  const enhance = Number(row.enhanceLevel);
+  if (!Number.isFinite(enhance) || enhance < 0) row.enhanceLevel = 0;
+  else row.enhanceLevel = Math.trunc(enhance);
+  if (row.maxDurability == null || !(Number(row.maxDurability) > 0)) {
+    row.maxDurability = maxDurabilityOf(def);
+  }
+  if (row.durability == null || !Number.isFinite(Number(row.durability))) {
+    row.durability = row.maxDurability;
+  }
+  const sockets = gemSlotCountOf(def);
+  if (!Array.isArray(row.gemSlots)) row.gemSlots = new Array(sockets).fill(0);
+  else if (row.gemSlots.length < sockets) {
+    row.gemSlots = row.gemSlots.concat(new Array(sockets - row.gemSlots.length).fill(0));
+  }
+  return row;
+}
+
 /** 穿戴：装备必须在背包里且槽位合法。同槽位旧装备自动回背包（仍在背包里，只是取消 worn）。 */
 export function equip(player, uid) {
   const row = findInBag(player, uid);
@@ -198,6 +288,7 @@ export function equip(player, uid) {
   const def = catalogDef(row.defId);
   const slot = slotOf(def);
   if (!slot) return { ok: false, reason: 'not_equipment' };
+  initItemRuntime(row, def);
   if (!player.worn) player.worn = {};
   player.worn[slot] = row.uid;
   return { ok: true, slot, defId: row.defId };
@@ -213,6 +304,128 @@ export function unequip(player, { uid, slot } = {}) {
   const defId = findInBag(player, player.worn[target])?.defId;
   delete player.worn[target];
   return { ok: true, slot: target, defId };
+}
+
+/**
+ * 强化装备：优先消耗强化石（ENHANCE_STONE_ID 或内容里带 enhanceStone 的物品），
+ * 否则扣金币。失败只消耗材料，不降级、不损坏。
+ * opts.rng 可注入 [0,1) 随机源，便于测试。
+ * @returns {{ok:boolean, success?:boolean, reason?:string, level?:number, cost?:object}}
+ */
+export function enhance(player, uid, opts = {}) {
+  const row = findInBag(player, uid);
+  if (!row) return { ok: false, reason: 'not_in_bag' };
+  const def = catalogDef(row.defId);
+  if (kindOf(def) !== KIND.EQUIP) return { ok: false, reason: 'not_equipment' };
+  initItemRuntime(row, def);
+
+  const maxLevel = Math.max(0, Math.trunc(Number(def.maxEnhanceLevel) || DEFAULT_MAX_ENHANCE));
+  const level = Number(row.enhanceLevel) || 0;
+  if (level >= maxLevel) return { ok: false, reason: 'max_enhance', level, maxLevel };
+
+  const stoneId = Number(opts.stoneDefId ?? ENHANCE_STONE_ID);
+  const stoneRow = (player.bag || []).find(x =>
+    Number(x.defId) === stoneId && (Number(x.count) || 0) > 0);
+  const goldCost = Math.max(1, Math.round((Number(def.enhanceBaseCost) || 50) * (level + 1)));
+
+  let cost;
+  if (stoneRow && opts.useGold !== true) {
+    if (!removeItem(player, stoneRow.uid, 1)) return { ok: false, reason: 'insufficient_stone' };
+    cost = { stone: stoneId };
+  } else {
+    const pay = spendGold(player, goldCost, {
+      reason: 'equip_enhance',
+      ref: opts.ref ?? actionRef('enhance', row.uid),
+    });
+    if (!pay.ok) return { ok: false, reason: pay.reason, balance: pay.balance, cost: { gold: goldCost } };
+    cost = { gold: goldCost };
+  }
+
+  const baseRate = Number(def.enhanceRate);
+  const chance = Math.max(0.05, Math.min(1, (Number.isFinite(baseRate) && baseRate > 0 ? baseRate : 0.6) - level * 0.05));
+  const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
+  const success = rng() < chance;
+  if (success) row.enhanceLevel = level + 1;
+  return {
+    ok: true, success, uid: row.uid,
+    level: row.enhanceLevel, maxLevel, chance, cost,
+  };
+}
+
+/**
+ * 修理装备：耐久拉满，cost>0 时扣金币。已满耐久不收费。
+ * @returns {{ok:boolean, reason?:string, durability?:number, maxDurability?:number, cost?:number, repaired?:number}}
+ */
+export function repair(player, uid, cost = 0) {
+  const row = findInBag(player, uid);
+  if (!row) return { ok: false, reason: 'not_in_bag' };
+  const def = catalogDef(row.defId);
+  if (kindOf(def) !== KIND.EQUIP) return { ok: false, reason: 'not_equipment' };
+  initItemRuntime(row, def);
+
+  const maxDur = Number(row.maxDurability) || maxDurabilityOf(def);
+  const current = Math.max(0, Number(row.durability) || 0);
+  const damaged = Math.max(0, maxDur - current);
+  if (!damaged) {
+    return { ok: true, uid: row.uid, durability: maxDur, maxDurability: maxDur, cost: 0, repaired: 0 };
+  }
+
+  const fee = Math.max(0, Math.trunc(Number(cost) || 0));
+  if (fee > 0) {
+    const pay = spendGold(player, fee, {
+      reason: 'equip_repair', ref: actionRef('repair', row.uid),
+    });
+    if (!pay.ok) {
+      return {
+        ok: false, reason: pay.reason, balance: pay.balance,
+        durability: current, maxDurability: maxDur, cost: fee,
+      };
+    }
+  }
+  row.durability = maxDur;
+  return { ok: true, uid: row.uid, durability: maxDur, maxDurability: maxDur, cost: fee, repaired: damaged };
+}
+
+/** 镶嵌宝石：自动放入第一个空孔，消耗背包里 1 颗同类宝石。 */
+export function socketGem(player, uid, gemDefId) {
+  const row = findInBag(player, uid);
+  if (!row) return { ok: false, reason: 'not_in_bag' };
+  const def = catalogDef(row.defId);
+  if (kindOf(def) !== KIND.EQUIP) return { ok: false, reason: 'not_equipment' };
+  initItemRuntime(row, def);
+
+  const gemId = Number(gemDefId) || 0;
+  if (!gemId) return { ok: false, reason: 'bad_gem' };
+  const slot = row.gemSlots.findIndex(v => !v || Number(v) === 0);
+  if (slot < 0) return { ok: false, reason: 'no_socket', gemSlots: [...row.gemSlots] };
+
+  const gemRow = (player.bag || []).find(x =>
+    Number(x.defId) === gemId && x.uid !== row.uid && (Number(x.count) || 0) > 0);
+  if (!gemRow) return { ok: false, reason: 'no_gem' };
+  if (!removeItem(player, gemRow.uid, 1)) return { ok: false, reason: 'no_gem' };
+
+  row.gemSlots[slot] = gemId;
+  return { ok: true, uid: row.uid, slot, gemDefId: gemId, gemSlots: [...row.gemSlots] };
+}
+
+/** 取下宝石：清空指定孔位并把宝石放回背包。 */
+export function removeGem(player, uid, slotIndex) {
+  const row = findInBag(player, uid);
+  if (!row) return { ok: false, reason: 'not_in_bag' };
+  const def = catalogDef(row.defId);
+  if (kindOf(def) !== KIND.EQUIP) return { ok: false, reason: 'not_equipment' };
+  initItemRuntime(row, def);
+
+  const idx = Math.trunc(Number(slotIndex));
+  if (!Number.isInteger(idx) || idx < 0 || idx >= row.gemSlots.length) {
+    return { ok: false, reason: 'bad_slot' };
+  }
+  const gemId = Number(row.gemSlots[idx]) || 0;
+  if (!gemId) return { ok: false, reason: 'no_gem', slot: idx };
+
+  row.gemSlots[idx] = 0;
+  addItem(player, gemId, 1);
+  return { ok: true, uid: row.uid, slot: idx, gemDefId: gemId, gemSlots: [...row.gemSlots] };
 }
 
 /**
@@ -314,7 +527,8 @@ export function bagRowsOf(player) {
   const bag = player?.bag || [];
   return bag.map((row, i) => {
     const def = catalogDef(row.defId);
-    const st = statsOf(def);
+    const enhanceLevel = Math.max(0, Math.trunc(Number(row.enhanceLevel) || 0));
+    const st = statsOf(def, enhanceLevel);
     const count = Number(row.count) || 1;
     return {
       id: def.id,
@@ -330,6 +544,11 @@ export function bagRowsOf(player) {
       u: st.maxHp, v: st.maxMp, w: st.str, x: st.vit, y: st.crit, z: 0,
       uid: row.uid,
       worn: isWorn(player, row.uid),
+      bound: Boolean(row.bound),
+      enhanceLevel,
+      durability: row.durability == null ? undefined : row.durability,
+      maxDurability: row.maxDurability,
+      gemSlots: Array.isArray(row.gemSlots) ? [...row.gemSlots] : [],
     };
   });
 }
@@ -349,7 +568,8 @@ export function equipRowsOf(player) {
     const row = findInBag(player, uid);
     if (!row) continue;
     const def = catalogDef(row.defId);
-    const st = statsOf(def);
+    const enhanceLevel = Math.max(0, Math.trunc(Number(row.enhanceLevel) || 0));
+    const st = statsOf(def, enhanceLevel);
     rows.push({
       id: def.id,
       name: def.name,
@@ -358,6 +578,10 @@ export function equipRowsOf(player) {
       slot: SLOTS.indexOf(slot),
       gx: 8, gy: 6, face: 0, bM: 0,
       stats: st,
+      enhanceLevel,
+      durability: row.durability,
+      maxDurability: row.maxDurability,
+      gemSlots: Array.isArray(row.gemSlots) ? [...row.gemSlots] : [],
     });
   }
   return rows;

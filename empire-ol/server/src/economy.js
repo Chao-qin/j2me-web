@@ -5,7 +5,17 @@
 //   - goldLedger 是服务端审计/幂等用的明细，随角色 JSONB 持久化。
 // 企业级应换成独立双录账本表（account_id / delta / balance / reason / ref）。
 let seq = 0;
-let MAX_LEDGER = Number(process.env.EMPIRE_LEDGER_MAX) > 0 ? Number(process.env.EMPIRE_LEDGER_MAX) : 2000;
+
+/**
+ * 账本明细上限。优先读 EMPIRE_GOLD_LEDGER_CAP，旧变量 EMPIRE_LEDGER_MAX
+ * 继续兼容；默认 2000。超限时不是简单丢弃最旧记录，而是折叠成一条
+ * rollup（保留累计收支，不丢总额）。
+ */
+function ledgerCap() {
+  const raw = process.env.EMPIRE_GOLD_LEDGER_CAP ?? process.env.EMPIRE_LEDGER_MAX;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 2000;
+}
 
 function dayKey(at = Date.now()) {
   const d = new Date(at);
@@ -29,6 +39,64 @@ export function dailyLimit() {
 function nextId() {
   seq = (seq + 1) % 1_000_000;
   return `gl_${Date.now().toString(36)}_${seq.toString(36)}`;
+}
+
+/** 每日收入限额是否强制拒绝（默认开）。EMPIRE_ECONOMY_ENFORCE=0 退回只留痕。 */
+function enforceDailyLimit() {
+  const v = process.env.EMPIRE_ECONOMY_ENFORCE;
+  return !(v === '0' || v === 'false' || v === 'off');
+}
+
+function pushRisk(player, item) {
+  if (!Array.isArray(player.goldRisk)) player.goldRisk = [];
+  player.goldRisk.push(item);
+  if (player.goldRisk.length > 50) player.goldRisk.splice(0, player.goldRisk.length - 50);
+}
+
+/** 把一批被截断的明细折叠成一条 rollup，累计 delta/收入/支出都不丢。 */
+function rollupOf(entries = []) {
+  let delta = 0;
+  let income = 0;
+  let expense = 0;
+  let count = 0;
+  let balance = 0;
+  let at = null;
+  let from = null;
+  let to = null;
+  for (const e of entries) {
+    if (!e) continue;
+    const d = Number(e.delta) || 0;
+    delta += d;
+    if (e.rollup) {
+      income += Number(e.income) || 0;
+      expense += Number(e.expense) || 0;
+      count += Number(e.count) || 0;
+    } else {
+      if (d > 0) income += d; else expense += -d;
+      count += 1;
+    }
+    if (e.at != null) {
+      if (from == null || e.at < from) from = e.at;
+      if (to == null || e.at > to) to = e.at;
+      at = to;
+    }
+    if (e.balance != null) balance = e.balance;
+  }
+  return {
+    id: nextId(), at: at ?? Date.now(), delta, balance,
+    reason: 'ledger_rollup', ref: null, rollup: true,
+    count, income, expense, from, to,
+  };
+}
+
+/** 明细超限时保留一条 rollup + 最近 cap-1 条明细。 */
+function trimLedger(ledger) {
+  const cap = ledgerCap();
+  while (ledger.length > cap) {
+    const keep = Math.max(0, cap - 1);
+    const removed = ledger.splice(0, ledger.length - keep);
+    ledger.unshift(rollupOf(removed));
+  }
 }
 
 export function goldOf(player = {}) {
@@ -69,24 +137,20 @@ export function recordGold(player, delta, { reason = '', ref = null, meta = null
   };
   const ledger = ledgerOf(player);
   ledger.push(entry);
-  if (ledger.length > MAX_LEDGER) ledger.splice(0, ledger.length - MAX_LEDGER);
+  trimLedger(ledger);
 
   // 每日收支 + 大额/超限风控标记（不阻断，先留痕）。
   const daily = dailyOf(player, at);
   if (amount > 0) daily.earned += amount; else daily.spent += -amount;
   const cap = dailyLimit();
   if (amount > 0 && cap && daily.earned > cap) {
-    if (!Array.isArray(player.goldRisk)) player.goldRisk = [];
-    player.goldRisk.push({
+    pushRisk(player, {
       at, delta: amount, reason, ref: ref == null ? null : String(ref),
       dailyEarned: daily.earned, cap,
     });
-    if (player.goldRisk.length > 50) player.goldRisk.splice(0, player.goldRisk.length - 50);
   }
   if (Math.abs(amount) >= 50000) {
-    if (!Array.isArray(player.goldRisk)) player.goldRisk = [];
-    player.goldRisk.push({ at, delta: amount, reason, ref: ref == null ? null : String(ref), big: true });
-    if (player.goldRisk.length > 50) player.goldRisk.splice(0, player.goldRisk.length - 50);
+    pushRisk(player, { at, delta: amount, reason, ref: ref == null ? null : String(ref), big: true });
   }
   return entry;
 }
@@ -94,12 +158,21 @@ export function recordGold(player, delta, { reason = '', ref = null, meta = null
 /** 对账/风控摘要。 */
 export function economySummary(player = {}) {
   const ledger = ledgerOf(player);
-  const income = ledger.filter(e => Number(e.delta) > 0).reduce((n, e) => n + Number(e.delta), 0);
-  const expense = ledger.filter(e => Number(e.delta) < 0).reduce((n, e) => n - Number(e.delta), 0);
+  let income = 0;
+  let expense = 0;
+  for (const e of ledger) {
+    if (e?.rollup) {
+      income += Number(e.income) || 0;
+      expense += Number(e.expense) || 0;
+      continue;
+    }
+    const d = Number(e?.delta) || 0;
+    if (d > 0) income += d; else expense += -d;
+  }
   return {
     gold: goldOf(player),
     ledgerSize: ledger.length,
-    ledgerLimit: MAX_LEDGER,
+    ledgerLimit: ledgerCap(),
     income, expense,
     daily: dailyOf(player),
     dailyLimit: dailyLimit(),
@@ -107,10 +180,46 @@ export function economySummary(player = {}) {
   };
 }
 
+/**
+ * 发放金币。
+ * - 默认命中每日收入上限时拒绝：{ok:false, reason:'daily_limit'}；
+ *   EMPIRE_ECONOMY_ENFORCE=0 时保持旧行为（照发并在 goldRisk 留痕）。
+ * - 成功时返回账本记录本身并附带 ok:true（兼容 shop.sell 之类把返回值
+ *   直接当 entry 用的旧调用方）。
+ * @returns {{ok:boolean, reason?:string, entry?:object, balance:number}}
+ */
 export function grantGold(player, amount, opts = {}) {
   const n = Math.max(0, Math.trunc(Number(amount) || 0));
-  if (!n) return null;
-  return recordGold(player, n, opts);
+  if (!n) return { ok: true, entry: null, balance: goldOf(player) };
+
+  // 相同 ref 的重复发放直接返回已有记录（幂等，不重复占用限额）。
+  const ref = opts.ref ?? null;
+  if (ref != null) {
+    const existing = findLedgerByRef(player, ref);
+    if (existing) return { ...existing, ok: true, entry: existing };
+  }
+
+  const at = opts.at ?? Date.now();
+  const cap = dailyLimit();
+  const daily = dailyOf(player, at);
+  // force=true 用于回滚/退款，必须绕过每日限额。
+  if (cap && daily.earned + n > cap && opts.force !== true) {
+    if (enforceDailyLimit()) {
+      pushRisk(player, {
+        at, delta: n, reason: opts.reason, ref: ref == null ? null : String(ref),
+        dailyEarned: daily.earned, cap, rejected: true,
+      });
+      return {
+        ok: false, reason: 'daily_limit', balance: goldOf(player),
+        dailyEarned: daily.earned, cap,
+      };
+    }
+    // 非强制模式：继续入账，recordGold 会写 goldRisk（旧行为）。
+  }
+
+  const entry = recordGold(player, n, { ...opts, at });
+  if (!entry) return { ok: false, reason: 'ledger_failed', balance: goldOf(player) };
+  return { ...entry, ok: true, entry };
 }
 
 /** @returns {{ok:boolean, entry?:object, reason?:string, balance:number}} */
@@ -136,12 +245,78 @@ export function transferGold(from, to, amount, opts = {}) {
   const out = spendGold(from, n, { reason: opts.reason || 'transfer_out', ref: outRef });
   if (!out.ok) return out;
   const inn = grantGold(to, n, { reason: opts.reason || 'transfer_in', ref: inRef });
-  if (!inn) {
-    // 理论上不会发生；回滚支出
-    grantGold(from, n, { reason: 'transfer_refund', ref: opts.ref ? `${opts.ref}:refund` : null });
-    return { ok: false, reason: 'grant_failed' };
+  if (!inn || inn.ok === false) {
+    // 理论上不会发生；回滚支出（force 绕过每日限额，保证钱能退回）
+    grantGold(from, n, {
+      reason: 'transfer_refund', force: true,
+      ref: opts.ref ? `${opts.ref}:refund` : null,
+    });
+    return { ok: false, reason: inn?.reason === 'daily_limit' ? 'daily_limit' : 'grant_failed' };
   }
-  return { ok: true, out: out.entry, in: inn, balance: goldOf(from) };
+  return { ok: true, out: out.entry, in: inn.entry, balance: goldOf(from) };
+}
+
+/**
+ * 来源/去向汇总（GM 看板用）：按 reason 聚合窗口内的收入与支出。
+ * @param {object} player
+ * @param {number} days 回溯天数；<=0 表示全部历史
+ */
+export function goldSources(player = {}, days = 7) {
+  const span = Math.max(0, Math.trunc(Number(days) || 0));
+  const since = span > 0 ? Date.now() - span * 86_400_000 : null;
+  const byReason = new Map();
+  let entries = 0;
+  let totalIn = 0;
+  let totalOut = 0;
+
+  const bucket = reason => {
+    const key = String(reason ?? '');
+    if (!byReason.has(key)) byReason.set(key, { reason: key, in: 0, out: 0, count: 0 });
+    return byReason.get(key);
+  };
+
+  for (const e of ledgerOf(player)) {
+    if (!e) continue;
+    if (since != null && Number(e.at) < since) continue;
+    entries += 1;
+    if (e.rollup) {
+      const inAmt = Number(e.income) || 0;
+      const outAmt = Number(e.expense) || 0;
+      totalIn += inAmt;
+      totalOut += outAmt;
+      const r = bucket(e.reason || 'ledger_rollup');
+      r.in += inAmt;
+      r.out += outAmt;
+      r.count += Number(e.count) || 0;
+      continue;
+    }
+    const d = Number(e.delta) || 0;
+    const r = bucket(e.reason);
+    if (d > 0) { r.in += d; totalIn += d; } else { r.out += -d; totalOut += -d; }
+    r.count += 1;
+  }
+
+  const all = [...byReason.values()];
+  const sources = all
+    .filter(r => r.in > 0)
+    .map(r => ({ reason: r.reason, total: r.in, count: r.count }))
+    .sort((a, b) => b.total - a.total);
+  const sinks = all
+    .filter(r => r.out > 0)
+    .map(r => ({ reason: r.reason, total: r.out, count: r.count }))
+    .sort((a, b) => b.total - a.total);
+
+  return {
+    days: span,
+    since,
+    entries,
+    totalIn,
+    totalOut,
+    net: totalIn - totalOut,
+    sources,
+    sinks,
+    byReason: Object.fromEntries(all.map(r => [r.reason, { in: r.in, out: r.out, count: r.count }])),
+  };
 }
 
 export function ledgerTail(player = {}, limit = 50) {

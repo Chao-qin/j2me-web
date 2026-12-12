@@ -137,6 +137,10 @@ export function validateContent(content) {
   // 活动
   asArray(cat.activities).forEach((a, i) => {
     const p = `catalogs.activities[${i}]`;
+    // 客户端 ai.n(id) 用 10000 区分活动/普通条目（decompiled/ai.java:1692）
+    if (intOr(a.id) > 0 && intOr(a.id) < 10000) {
+      err(p, `活动 id ${a.id} 必须 >= 10000（客户端 ai.n() 阈值）`);
+    }
     if (a.mapId != null && !ids.map.has(intOr(a.mapId))) warn(p, `地图 ${a.mapId} 不存在`);
     if (a.startsAt != null && a.endsAt != null && intOr(a.startsAt) >= intOr(a.endsAt)) err(p, 'startsAt 必须早于 endsAt');
     if (a.action?.command != null && (intOr(a.action.command) < 0 || intOr(a.action.command) > 255)) err(p, 'command 必须是 0..255');

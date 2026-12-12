@@ -13,9 +13,19 @@ CREATE TABLE IF NOT EXISTS accounts (
     salt        TEXT         NOT NULL,
     pwd_hash    TEXT         NOT NULL,         -- sha256(salt:pwd)
     session_key TEXT         NOT NULL,         -- 每次登录轮换（av.bn）
+    role        TEXT,                          -- player / admin / cs（空=按环境变量兜底）
+    banned      BOOLEAN      NOT NULL DEFAULT FALSE,
+    ban_reason  TEXT         NOT NULL DEFAULT '',
     created_at  BIGINT       NOT NULL,
     last_login_at BIGINT     NOT NULL DEFAULT 0
 );
+
+-- 老库迁移：CREATE TABLE IF NOT EXISTS 不会给已存在的表加列，必须显式 ALTER。
+-- role 不设默认值：历史账号保持 NULL，继续走 EMPIRE_ADMIN_USERS 兜底；
+-- 新账号入库时会显式写 role。
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS role TEXT;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS banned BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS ban_reason TEXT NOT NULL DEFAULT '';
 
 CREATE UNIQUE INDEX IF NOT EXISTS accounts_uid_idx ON accounts (uid);
 

@@ -1,22 +1,25 @@
 // 活动系统 + 客户端动作分发。
 //
 // 客户端 r=91 → `ai.a(byte[],Vector)` 构造 `cq` 窗口（标题 Activity / Date / Title，
-// 证据：game-strings.json 823/840/841，bi.java:8142）。窗口条目来自服务端，
-// 点击「Event Details」会回 r91&aid&op，点击「Enter event map」会把
-// `ce type 15`（e=4, f=id>=10000, j=id）塞进 r12 的 d 队列（bi.java:16657）。
+// 证据：game-strings.json 823/840/841，bi.java:8142）。窗口条目来自服务端：
+//   - 点「Event Details」→ `r=91&aid=<行.a>&op=1/2`
+//     （ai.java:1696；>=10000 走 op=2，其余 op=1）
+//   - 点「Enter event map」→ `ce type4`（ce.java:600，o=4），
+//     字段 e=行.f、f=行.g、m=行.e（目标 id；cq.java:78 / bi.java:16714）
 //
-// 因此活动/任务的接取/领奖走的是心跳命令队列，而不是 /api。
-// 这里统一定义活动数据、奖励结算和 ce 动作分发。
+// 所以服务端按 type4 的 m（目标 id）在活动/任务命名空间分发，
+// 不再把 e 当动作码；活动/任务的接取/领奖走心跳命令队列，而不是只依赖 /api。
 import * as items from './items.js';
 import { applyExp } from './level.js';
 import { grantGold, goldOf } from './economy.js';
 import * as quests from './quests.js';
 import * as mailbox from './mail.js';
 import * as auction from './auction.js';
+import * as shop from './shop.js';
 import * as social from './social.js';
 import * as skills from './skills.js';
 
-/** 我们扩展的 ce type4 动作码（原客户端 type15 走 id 自然动作，不依赖这些码）。 */
+/** 兼容上一版自造动作码；真实客户端走 type4 的 m（目标 id），不再依赖这些码。 */
 export const ACTION = {
   QUEST_ACCEPT: 1,
   QUEST_CLAIM: 2,
@@ -30,21 +33,23 @@ export const ACTION = {
 };
 
 // 内置活动：内容表为空时活动窗口也有可点的东西。
+// ★ 活动 id 必须 >= 10000：客户端 ai.n(id) 用这个阈值区分「活动」与普通条目
+//   （decompiled/ai.java:1692、cq.java:99）。低于 10000 只会显示 Event Details。
 const BUILTIN = [
   {
-    id: 2001, name: '荒野试炼', title: '荒野试炼', date: '常驻',
+    id: 10001, name: '荒野试炼', title: '荒野试炼', date: '常驻',
     desc: '在荒村外击败 5 只怪物，领取冒险补给。',
     details: '活动期间击败任意 5 只怪物即可领取：金币 100、金创药 x2。',
     minLevel: 1, repeatable: true,
-    action: { command: 4, arg: 2001 },
+    action: { command: 4, arg: 10001 },
     reward: { exp: 120, gold: 100, items: [{ defId: 20001, count: 2 }] },
   },
   {
-    id: 2002, name: '每日补给', title: '每日补给', date: '每日',
+    id: 10002, name: '每日补给', title: '每日补给', date: '每日',
     desc: '每天上线即可领取一份补给。',
     details: '每日补给：金币 50。',
     minLevel: 1, repeatable: true,
-    action: { command: 4, arg: 2002 },
+    action: { command: 4, arg: 10002 },
     reward: { gold: 50, items: [{ defId: 20002, count: 1 }] },
   },
 ];
@@ -183,9 +188,16 @@ function listingByIndex(index, sellerPid = null) {
 
 /**
  * 处理心跳命令队列里的动作命令。
- * @param {object} player
- * @param {any[]} commands decodeCommandQueue().commands
- * @returns {Array<{type:number, result:object}>}
+ *
+ * 原客户端真实语义（反编译证据）：
+ *   - 活动窗「Enter event map」→ ce type4（ce.java:600，o=4），
+ *     字段 e=行.f、f=行.g、m=行.e（目标 id；cq.java:78 / bi.java:16714）。
+ *   - 技能学习 → ce type15 e=3（ce.java:1290+），j=技能 id、f=目标等级。
+ *   - 商店购买 → ce type15 e=6（ce.java:1395+），j=物品 id、f=数量。
+ *   - 背包同步 → ce type14（ce.java:1484+），e=动作、f=数量、g=槽位、m=物品 id。
+ *
+ * type4 的 e/f 在客户端还会被当作实体参数（ce.java:1137），所以服务端只按
+ * m（目标 id）在活动/任务命名空间里分发，不把 e 当动作码。
  */
 export function dispatchCommands(player, commands = [], deps = {}) {
   if (!player) return [];
@@ -195,45 +207,28 @@ export function dispatchCommands(player, commands = [], deps = {}) {
     const f = cmd?.fields || {};
     let result = null;
 
-    if (type === 15) {
-      // 客户端 cq 活动窗口：e=4，j=选中的活动/任务 id。
-      if (Number(f.e) === 4) result = actById(player, f.j);
-    } else if (type === 4) {
-      // 通用动作（服务端扩展）；e=动作码，m=主参数，f=次参数。
-      const code = Number(f.e);
-      const arg = Number(f.m ?? f.j ?? 0) || 0;
-      switch (code) {
-        case ACTION.QUEST_ACCEPT: result = quests.accept(player, arg); break;
-        case ACTION.QUEST_CLAIM: result = quests.claim(player, arg); break;
-        case ACTION.MAIL_READ: result = mailbox.read(player, arg) ? { ok: true } : { ok: false, reason: 'not_found' }; break;
-        case ACTION.MAIL_CLAIM: result = mailbox.claim(player, mailbox.list(player)[arg - 1]?.id ?? arg); break;
-        case ACTION.AUCTION_BUY: {
-          const listing = listingByIndex(arg);
-          const seller = listing && deps.resolvePlayer ? deps.resolvePlayer(listing.sellerPid) : null;
-          result = listing && seller
-            ? auction.buy(player, seller, listing.id)
-            : { ok: false, reason: 'not_found' };
-          if (result?.ok && seller && deps.persist) deps.persist(seller);
-          break;
-        }
-        case ACTION.AUCTION_CANCEL: {
-          const listing = listingByIndex(arg, player.id);
-          result = listing ? auction.cancel(player, listing.id) : { ok: false, reason: 'not_found' };
-          break;
-        }
-        case ACTION.GUILD_JOIN: {
-          const g = social.listGuilds()[arg - 1];
-          result = g ? social.joinGuild(player, g.id) : { ok: false, reason: 'not_found' };
-          break;
-        }
-        case ACTION.NATION_JOIN: {
-          const n = social.listNations()[arg - 1];
-          result = n ? social.joinNation(player, n.id) : { ok: false, reason: 'not_found' };
-          break;
-        }
-        case ACTION.ACTIVITY_CLAIM: result = claim(player, arg); break;
-        default: result = { ok: false, reason: 'unknown_action', code };
+    if (type === 4) {
+      const target = Number(f.m ?? 0) || 0;
+      if (target && (quests.questDef(target) || activityDef(target))) {
+        // 原版活动入口：m 是行里的目标 id。
+        result = actById(player, target);
+      } else if (!target) {
+        // 兼容上一版自造动作码（仅 m 为空时；真实客户端不会走这里）。
+        result = legacyAction(player, Number(f.e), Number(f.f ?? f.j ?? 0), deps);
       }
+    } else if (type === 15) {
+      const code = Number(f.e);
+      const id = Number(f.j ?? 0) || 0;
+      if (code === 3) {
+        result = learnSkill(player, id, Number(f.f) || 1);
+      } else if (code === 6) {
+        const map = deps.map || null;
+        result = map
+          ? shop.buy(player, map, { defId: id, count: Math.max(1, Number(f.f) || 1) })
+          : { ok: false, reason: 'no_map' };
+      }
+    } else if (type === 14) {
+      result = syncItemCommand(player, f);
     }
 
     if (result) results.push({ type, ...result });
@@ -241,38 +236,114 @@ export function dispatchCommands(player, commands = [], deps = {}) {
   return results;
 }
 
-/** r=91 模式 0 的条目（ah：a/c/b/e/f/g/h）。 */
-export function r91Rows(player = {}, now = Date.now()) {
-  const rows = [];
-  for (const q of quests.listQuests(player)) {
-    const state = q.state === 'claimed' ? 3 : q.state === 'done' ? 2 : q.state === 'active' ? 1 : 0;
-    rows.push({
-      a: Number(q.id) & 0x7fff,
-      c: q.name ?? '',
-      b: q.state === 'done' ? '可领取' : q.state === 'active' ? `进行中 ${q.progress}/${q.count}` : '可接取',
-      e: Number(q.count) || 0,
-      f: state,
-      g: 0,
-      h: Number(q.minLevel ?? 1),
-      d: q.desc ?? '',
-      k: q.desc ?? '',
-    });
+/** 上一版 9 个扩展动作码，仅在 type4 没有 m 时兼容。 */
+function legacyAction(player, code, arg, deps) {
+  switch (code) {
+    case ACTION.QUEST_ACCEPT: return quests.accept(player, arg);
+    case ACTION.QUEST_CLAIM: return quests.claim(player, arg);
+    case ACTION.MAIL_READ: return mailbox.read(player, arg) ? { ok: true } : { ok: false, reason: 'not_found' };
+    case ACTION.MAIL_CLAIM: return mailbox.claim(player, mailbox.list(player)[arg - 1]?.id ?? arg);
+    case ACTION.AUCTION_BUY: {
+      const listing = listingByIndex(arg);
+      const seller = listing && deps.resolvePlayer ? deps.resolvePlayer(listing.sellerPid) : null;
+      const r = listing && seller ? auction.buy(player, seller, listing.id) : { ok: false, reason: 'not_found' };
+      if (r?.ok && seller && deps.persist) deps.persist(seller);
+      return r;
+    }
+    case ACTION.AUCTION_CANCEL: {
+      const listing = listingByIndex(arg, player.id);
+      return listing ? auction.cancel(player, listing.id) : { ok: false, reason: 'not_found' };
+    }
+    case ACTION.GUILD_JOIN: {
+      const g = social.listGuilds()[arg - 1];
+      return g ? social.joinGuild(player, g.id) : { ok: false, reason: 'not_found' };
+    }
+    case ACTION.NATION_JOIN: {
+      const n = social.listNations()[arg - 1];
+      return n ? social.joinNation(player, n.id) : { ok: false, reason: 'not_found' };
+    }
+    case ACTION.ACTIVITY_CLAIM: return claim(player, arg);
+    default: return { ok: false, reason: 'unknown_action', code };
   }
-  for (const a of listForPlayer(player, now)) {
-    if (!a.open) continue;
-    rows.push({
+}
+
+/** type15 e=3：客户端本地扣费后回传的学习/升级动作，服务端补齐技能表。 */
+function learnSkill(player, skillId, level = 1) {
+  if (!skillId) return { ok: false, reason: 'bad_skill' };
+  if (typeof skills.learnSkill === 'function') return skills.learnSkill(player, skillId, level);
+  if (!skills.knowsSkill(player, skillId)) {
+    if (!Array.isArray(player.skills)) player.skills = [];
+    player.skills.push({ id: Number(skillId), value: Math.max(1, Number(level) || 1) });
+    return { ok: true, skillId: Number(skillId), level: Math.max(1, Number(level) || 1) };
+  }
+  return { ok: false, reason: 'already_known' };
+}
+
+/**
+ * type14：客户端本地已经改了背包，这里把结果镜像到服务端。
+ * 只处理语义明确的三个动作，其它返回 null（不臆断，等真机抓包）。
+ */
+function syncItemCommand(player, f = {}) {
+  const code = Number(f.e) || 0;
+  const amount = Number(f.f) || 0;
+  const slot = Number(f.g) || 0;
+  const defId = Number(f.m) || 0;
+
+  if (code === 1 || code === 12) {
+    if (defId > 0 && amount > 0) {
+      items.addItem(player, defId, amount);
+      items.syncPlayerRows(player);
+      return { ok: true, kind: 'item_add', defId, count: amount };
+    }
+    if (defId > 0 && amount < 0) {
+      const row = items.findInBagByDefId(player, defId);
+      if (row && items.removeItem(player, row.uid, -amount)) {
+        items.syncPlayerRows(player);
+        return { ok: true, kind: 'item_remove', defId, count: -amount };
+      }
+      return { ok: false, reason: 'not_enough_items' };
+    }
+  }
+  if (code === 2) {
+    const row = (player.bag || [])[slot];
+    if (row && items.removeItem(player, row.uid, Number(row.count) || 1)) {
+      items.syncPlayerRows(player);
+      return { ok: true, kind: 'item_drop', defId: row.defId };
+    }
+    return { ok: false, reason: 'not_found' };
+  }
+  if (code === 9) {
+    const row = (player.bag || [])[slot];
+    if (!row) return { ok: false, reason: 'not_found' };
+    if (amount > 0) items.addItem(player, row.defId, amount);
+    else if (amount < 0 && !items.removeItem(player, row.uid, -amount)) return { ok: false, reason: 'not_enough_items' };
+    items.syncPlayerRows(player);
+    return { ok: true, kind: 'item_count', defId: row.defId, count: Number(row.count) || 0 };
+  }
+  return null;
+}
+
+/**
+ * r=91 模式 0 的条目（ah：a/c/b/e/f/g/h）。
+ * 只放活动：客户端 cq 窗口标题就是 Activity（game-strings 823/840/841），
+ * 任务走 NPC/r107，混进来会把 e（进度数）误当成进入目标 id。
+ */
+export function r91Rows(player = {}, now = Date.now()) {
+  return listForPlayer(player, now)
+    .filter(a => a.open)
+    .map(a => ({
       a: Number(a.id) & 0x7fff,
       c: a.title || a.name || '',
       b: a.date || (a.state === 'claimed' ? '已完成' : a.state === 'started' ? '进行中' : '可参加'),
+      // e 是「Enter event map」回传的目标 id（cq.java:151 / bi.java:16714）
       e: Number(a.id) || 0,
-      f: a.state === 'claimed' ? 3 : a.state === 'started' ? 1 : 0,
+      // f/g 客户端会原样塞进 ce type4 的 e/f；服务端不依赖它们。
+      f: 0,
       g: 0,
       h: Number(a.minLevel ?? 1),
       d: a.details || a.desc || '',
       k: a.details || a.desc || '',
-    });
-  }
-  return rows;
+    }));
 }
 
 export function detailOf(id) {

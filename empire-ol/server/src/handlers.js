@@ -31,6 +31,8 @@ import * as arena from './arena.js';
 import * as auction from './auction.js';
 import * as gems from './gems.js';
 import * as activities from './activities.js';
+import * as xcommands from './xcommands.js';
+import * as chat from './chat.js';
 import { grantGold, goldOf } from './economy.js';
 import { consumeResetCode } from './recovery.js';
 
@@ -277,6 +279,30 @@ const playerPos = new Map(Object.entries(positions.all()));      // pid -> { x, 
 const lastMoveT = new Map();      // pid -> 最近一次已应用的移动批次时间戳 t
 const baSyncedMap = new Map();    // pid -> 已经下发过 bit13 的地图 id
 const pendingMaps = new Map();    // pid -> r=90 选中的目标地图（下一次 r13 生效）
+const pvpPending = new Map();     // pid -> { opponentPid, at } 竞技场配对后的开局推送
+const chatCursor = new Map();     // pid -> 已下发过的聊天时间戳
+
+/** xenter / 传送门共用：登记目标图，下一次 r13 生效。 */
+function enterMapFor(pid, mapId) {
+  const dest = world.getMap(Number(mapId) || 0);
+  if (!dest) return { ok: false, reason: 'unknown_map' };
+  const entry = dest.entry || dest.spawn || { x: 48, y: 48, dir: 0 };
+  pendingMaps.set(String(pid), {
+    map: Number(dest.id),
+    x: Number(entry.x) || 48,
+    y: Number(entry.y) || 48,
+  });
+  return { ok: true, map: Number(dest.id) };
+}
+
+/** 竞技场配对成功：给双方登记一次 head=35 推送。 */
+function queueArenaPush(player, match) {
+  const oppPid = String(match?.opponent?.pid ?? '');
+  if (!oppPid || oppPid === String(player.id)) return;
+  const at = Date.now();
+  pvpPending.set(String(player.id), { opponentPid: oppPid, at });
+  pvpPending.set(oppPid, { opponentPid: String(player.id), at });
+}
 function playerPosition(pid, map) {
   const key = String(pid ?? '0');
   const p = playerPos.get(key);
@@ -454,6 +480,35 @@ function noteBattleHandshake(pid, mapId, commands = []) {
 }
 
 export function handleHeartbeat(params = {}) {
+  // ── 竞技场配对成功后的开局推送 ─────────────────────────────────
+  // 原版 PvP 由服务端推 head=35（mode=2）把客户端切到战斗场景；旧实现只把
+  // 匹配结果写进 JSON，玩家排了不打。这里在双方下一次心跳各推一次。
+  const hbPid = String(params.pid ?? '');
+  const pvpTask = pvpPending.get(hbPid);
+  if (pvpTask && Date.now() - pvpTask.at < 120_000) {
+    pvpPending.delete(hbPid);
+    const self = accounts.findPlayer(hbPid);
+    const opponent = accounts.findPlayer(pvpTask.opponentPid);
+    if (self && opponent) {
+      const s = battles.startPvp({
+        pid: hbPid, player: self,
+        opponentPid: String(opponent.id), opponent,
+      });
+      return battleStartResponse({
+        status: 1,
+        battleId: s.bid,
+        mode: 2,
+        seconds: 60,
+        rows: [{
+          id: Number(opponent.id) || 1,
+          name: opponent.name ?? 'Opponent',
+          level: s.foe.level, hp: s.foe.hp, maxHp: s.foe.maxHp,
+          mp: s.foe.mp, maxMp: s.foe.maxMp, bj: 2,
+        }],
+      });
+    }
+  }
+
   // ── 调试用：.data/battle-trigger.json 存在时，在心跳里注入一次 head=35 ──
   // ★ 这是**开发调试开关**，不是原版逻辑：原版 PvE 战斗完全在客户端
   //   （bi.java:4742 落点命中 ba → bp 节点 31 → ai.C → 状态 27），服务端不推送战斗。
@@ -490,9 +545,18 @@ export function handleHeartbeat(params = {}) {
   const mapId = Number.parseInt(params.map ?? '1', 10) || 1;
   const map = world.getMap(mapId);
   const pid = Number.parseInt(params.pid ?? '0', 10) || 0;
+  // 聊天：ai.a(...) 的 `&msg=`（ai.java:6100-6118）。
+  if (map && params.msg) {
+    const cp = playerFor(pid, map);
+    if (cp) handleChatSend(cp, params.msg, params.type);
+  }
   if (map && params.d) {
     const q = decodeCommandQueue(params.d);
-    const moves = moveCommandsOf(q.commands);
+    // 同 handleMove：队列内的共享 pid 必须与请求 pid 一致，否则整包丢弃。
+    const queuePid = q.pid == null ? null : String(q.pid);
+    const rawPid = params.pid == null ? '' : String(params.pid);
+    const pidMismatch = !!(queuePid && rawPid && rawPid !== queuePid);
+    const moves = pidMismatch ? [] : moveCommandsOf(q.commands);
     if (moves.length > 0) {
       const moved = applyMovesFor(pid, map, moves, params.t);
       map.lastMove = {
@@ -511,17 +575,18 @@ export function handleHeartbeat(params = {}) {
     //     i = -5        → 回 e=0：客户端执行后 w.bn=5（单人 PvE 进场确认）
     //   ce.java:1717 case 50 是唯一执行点；head=15 的 ce.c() 只查 e==8，不执行命令。
     //   ★ 同时签发一次性 battle permit，r=33 结算必须凭它（见 battlePermit.js）。
-    noteBattleHandshake(pid, map?.id ?? mapId, q.commands);
+    if (!pidMismatch) noteBattleHandshake(pid, map?.id ?? mapId, q.commands);
 
-    // ── 客户端 UI 动作（ce type 4/15）────────────────────────────
-    // 活动窗口 `cq` 的「Enter event map」会把 ce type15（e=4, j=活动/任务 id）
-    // 放进心跳队列；任务接取/领奖、活动领奖、邮件/拍卖/公会动作都在这里执行，
-    // 不再只依赖 /api。执行完立即落库，客户端下次拉 r91/r107/r47/r95 就能看到新状态。
-    const actPlayer = playerFor(pid, map);
+    // ── 客户端 UI 动作（ce type 4/14/15）────────────────────────
+    // 「Enter event map」是 ce type4（e=行.f、f=行.g、m=行.e 目标 id），
+    // 不是 type15；背包同步是 type14，学技能/商店是 type15 e=3/6。
+    // 执行完立即落库，客户端下次拉 r91/r107/r47/r95 就能看到新状态。
+    const actPlayer = pidMismatch ? null : playerFor(pid, map);
     if (actPlayer) {
       const actResults = activities.dispatchCommands(actPlayer, q.commands, {
         resolvePlayer: id => accounts.findPlayer(id),
         persist: p => persistItems(p),
+        map,
       });
       if (actResults.length) {
         persistItems(actPlayer);
@@ -593,6 +658,67 @@ const MAP_SEGMENTS = [
 ];
 
 
+// ── 聊天：&msg= 入口 + r13 bit1024 下发 ─────────────────────────────
+// 客户端 ai.u(DataInputStream) @ ai.java:4812：
+//   u8 条数；每条 u8 频道 + i32 发送者 + UTF 名字 + u8 字节数 + 内容。
+const CHAT_CHANNEL = { global: 0, nation: 1, guild: 2, system: 3 };
+
+function chatChannelOf(player, type) {
+  const code = Number.parseInt(type ?? '0', 10) || 0;
+  if (code === 1) return { key: `chat:nation:${player.nationId ?? 0}`, code: CHAT_CHANNEL.nation };
+  if (code === 2) return { key: `chat:guild:${player.guildId ?? 0}`, code: CHAT_CHANNEL.guild };
+  if (code === 3) return { key: 'chat:system', code: CHAT_CHANNEL.system };
+  return { key: 'chat:global', code: CHAT_CHANNEL.global };
+}
+
+function handleChatSend(player, raw, type) {
+  const filtered = chat.filterChat(raw);
+  if (!filtered.ok) return filtered;
+  const until = chat.mutedUntil(player.id);
+  if (until > Date.now()) return { ok: false, reason: 'muted', until };
+  const ch = chatChannelOf(player, type);
+  const msg = {
+    pid: String(player.id), name: player.name ?? '', text: filtered.text,
+    channel: ch.code, at: Date.now(), channelKey: ch.key,
+  };
+  chat.record(ch.key, msg);
+  return { ok: true, text: filtered.text, channel: ch.code };
+}
+
+function chatSegmentFor(player) {
+  if (!player) return u8(0);
+  const pid = String(player.id ?? '');
+  const since = Number(chatCursor.get(pid) || 0);
+  const keys = ['chat:global'];
+  if (player.nationId) keys.push(`chat:nation:${player.nationId}`);
+  if (player.guildId) keys.push(`chat:guild:${player.guildId}`);
+  const rows = [];
+  for (const key of keys) {
+    for (const m of chat.historyOf(key, 30)) {
+      if (Number(m.at || 0) > since) rows.push(m);
+    }
+  }
+  rows.sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0));
+  const picked = rows.slice(-20);
+  if (!picked.length) return u8(0);
+  chatCursor.set(pid, Date.now());
+  const parts = [u8(picked.length)];
+  for (const m of picked) {
+    const bytes = Buffer.from(String(m.text ?? ''), 'utf8');
+    const len = Math.min(bytes.length, 255);
+    parts.push(
+      u8(Number(m.channel ?? 0) & 0xff),
+      i32(Number(m.pid) || 0),
+      utf(String(m.name ?? '')),
+      u8(len),
+      bytes.subarray(0, len),
+    );
+  }
+  const body = Buffer.concat(parts);
+  // 与其它 segment 一致：部分地图请求会带自己的长度前缀，这里由调用方处理。
+  return body;
+}
+
 function mapSegmentPayload(type, mapId = 1, pid = 1) {
   switch (type) {
     case 'player': {
@@ -614,6 +740,8 @@ function mapSegmentPayload(type, mapId = 1, pid = 1) {
         //   与我们记录的值对不上，结算校验必然失败（12-10 修正）。
         seed: seedOfPlayer(acc, pid),
         exp: pc.exp ?? acc.exp ?? 0, expMax: pc.expMax ?? acc.expMax ?? 100,
+        skillPoints: pc.skillPoints ?? skills.skillPointsOf(acc),
+        attrPoints: pc.attrPoints ?? acc.attrPoints ?? 0,
         str: pc.str ?? acc.str ?? 10, vit: pc.vit ?? acc.vit ?? 10,
         intel: pc.intel ?? acc.intel ?? 10,
         wis: pc.wis ?? acc.wis ?? 10, agi: pc.agi ?? acc.agi ?? 10,
@@ -671,7 +799,7 @@ function mapSegmentPayload(type, mapId = 1, pid = 1) {
       }
       return bxNameListResponse(list);
     }
-    case 'chat': return u8(0);
+    case 'chat': return chatSegmentFor(accounts.findPlayer(pid));
     case 'co': {
       const m = world.getMap(mapId);
       return m ? coScene({ id: m.id, name: m.name, width: m.width, height: m.height,
@@ -1022,11 +1150,57 @@ export function handleMove(params) {
   const mapId = Number.parseInt(params.map ?? '1', 10);
   const map = world.getMap(mapId);
   const decoded = decodeCommandQueue(params.d);
+  // ★ 防越权：命令队列头 4 字节是共享 pid，旧实现直接用 decoded.pid 去移动，
+  //   攻击者可以在通过自己 pid 的守卫后把队列里的 pid 改成任意角色。
+  //   这里要求队列 pid 与 query pid 一致，不一致就不落任何移动。
+  const queryPid = String(params.pid ?? '');
+  const queuePid = decoded.pid == null ? null : String(decoded.pid);
+  const pidMismatch = !!(queryPid && queuePid && queryPid !== queuePid);
   if (map) {
-    const mpid = String(decoded.pid ?? params.pid ?? '0');
-    const moves = moveCommandsOf(decoded.commands);
-    const moved = applyMovesFor(mpid, map, moves, params.t);
+    const mpid = String(queuePid ?? queryPid ?? '0');
+    const moves = pidMismatch ? [] : moveCommandsOf(decoded.commands);
+    const moved = moves.length ? applyMovesFor(mpid, map, moves, params.t) : null;
     if (moved && battles.get(mpid)) battles.end(mpid);
+
+    // 传送：客户端 ai.a(...) 附加 `&teleport=<目标地图 id>`（ai.java:6117）。
+    // 只登记 pendingMaps，真正落点在 r=13 的 handleMapHead 里生效。
+    const teleport = Number.parseInt(params.teleport ?? '0', 10) || 0;
+    if (teleport > 0 && !pidMismatch) {
+      const dest = world.getMap(teleport);
+      if (dest) {
+        const entry = dest.entry || dest.spawn || { x: 48, y: 48, dir: 0 };
+        pendingMaps.set(mpid, {
+          map: teleport,
+          x: Number(entry.x) || 48,
+          y: Number(entry.y) || 48,
+        });
+      }
+    }
+    // ── &cmd= / &msg= 通道（原客户端按钮的真实入口）──────────────
+    let xResult = null;
+    let chatResult = null;
+    if (!pidMismatch && (params.cmd || params.msg)) {
+      const xp = playerFor(mpid, map);
+      if (xp) {
+        if (params.cmd) {
+          xResult = xcommands.dispatchXCommand(xp, params.cmd, {
+            resolvePlayer: id => accounts.findPlayer(id),
+            enterMap: (p, id) => enterMapFor(p.id ?? mpid, id),
+            onArenaMatch: queueArenaPush,
+          });
+        }
+        if (params.msg) chatResult = handleChatSend(xp, params.msg, params.type);
+        persistItems(xp);
+        accounts.updatePlayer(xp.id, {
+          title: xp.title, guildId: xp.guildId ?? null, nationId: xp.nationId ?? null,
+          friends: xp.friends, mail: xp.mail, quests: xp.quests, activities: xp.activities,
+          gold: xp.gold, goldLedger: xp.goldLedger, bag: xp.bag, worn: xp.worn,
+          skills: xp.skills, level: xp.level, exp: xp.exp, expMax: xp.expMax,
+          inventory: xp.inventory, equipment: xp.equipment,
+        });
+      }
+    }
+
     map.lastMove = {
       d: decoded.raw,
       queue: {
@@ -1036,6 +1210,8 @@ export function handleMove(params) {
         commands: decoded.commands,
       },
       moved,
+      pidMismatch,
+      xResult, chatResult,
       up: params.up, a: params.a, b: params.b, t: params.t,
       teleport: params.teleport, type: params.type, cmd: params.cmd,
       at: Date.now(),
@@ -1063,6 +1239,11 @@ export function handleInventory(params) {
   // 未带 type 时按邮件/系统消息（be）处理，保持默认入口兼容
   const type = params.type === undefined ? 100 : (Number.parseInt(params.type, 10) || 0);
   if (type === 100) {
+    // 有角色时下发真实邮件；旧实现固定读地图模板 listItems，
+    // 运营补发的金币/物品在客户端永远看不到。
+    const pid = String(params.pid ?? '0');
+    const acc = pid ? accounts.findPlayer(pid) : null;
+    if (acc) return beListResponse(mailbox.protocolRows(acc));
     const rows = (m?.listItems || []).map(it => ({ a: it.a, c: it.c, b: it.b }));
     return beListResponse(rows);
   }
@@ -1261,8 +1442,17 @@ export function handleMail(params = {}) {
     const m = mapOf(params);
     return mailDetailResponse(m?.mailDetail || []);
   }
-  if (p) return mailListResponse(mailbox.protocolRows(p));
-  return mailListResponse(mapOf(params)?.mails || []);   // 响应头 47：竞技场列表
+  // r=47 是「比武/竞技场对手列表」（bi.java:8052 "There are currently no contest"），
+  // 不是邮件列表；邮件走 r20 type=100。字段格式恰好同为 aq 行，复用 mailListResponse。
+  const players = accounts.state.players || [];
+  const foes = p ? arena.opponentsOf(players, p.id, 20) : [];
+  if (foes.length) {
+    return mailListResponse(foes.map(f => ({
+      a: f.id, b: 0, c: f.name, e: f.level, f: 0, g: f.hp, h: f.atk, i: f.def,
+      j: '', k: 0, l: '', m: 0, n: '', o: 0, p: 0, d: '', q: 0,
+    })));
+  }
+  return mailListResponse(mapOf(params)?.contests || []);
 }
 
 // r=45/46 雇佣兵列表/操作（case 45 → ai.e @2262；case 46 → ai.d/ai.c @2235）
@@ -1373,12 +1563,38 @@ export function handleCommandResult(params = {}) {
     return commandResultResponse({ action: 2, n3: res.total });
   }
   if (op === 3) {
-    // 个人摊位：当前没有摊位存储，先把物品挂到拍卖行（价格取 price/pos）。
-    const price = Number.parseInt(params.price ?? params.pos ?? '0', 10) || 0;
-    const res = auction.sell(acc, { defId, count, price: price || undefined });
+    // 拍卖购买：客户端 bi.java:2806 发 `r=94&op=3&mid=<行 id>&cnt=..&pos=<列表序号>`。
+    // 之前把 op=3 当成「上架」，购买会挂错单。
+    const pos = Number.parseInt(params.pos ?? '0', 10) || 0;
+    const open = auction.list({ status: 'open' });
+    const listing = open.find(a => String(a.id) === String(defId)) || open[pos - 1] || null;
+    const seller = listing ? accounts.findPlayer(listing.sellerPid) : null;
+    const res = !listing
+      ? { ok: false, reason: 'not_found' }
+      : listing.mode === 'auction'
+        ? auction.buyout(acc, listing.id)
+        : (seller ? auction.buy(acc, seller, listing.id) : { ok: false, reason: 'seller_missing' });
     if (!res.ok) return commandResultResponse({ action: 0 });
     persistItems(acc);
-    return commandResultResponse({ action: 3 });
+    if (seller) persistItems(seller);
+    accounts.updatePlayer(pid, { gold: acc.gold, goldLedger: acc.goldLedger });
+    if (seller) accounts.updatePlayer(seller.id, { gold: seller.gold, goldLedger: seller.goldLedger });
+    return commandResultResponse({ action: 3, item: items.catalogDef(listing?.defId ?? defId) });
+  }
+  if (op === 5) {
+    // 服务端扩展：把物品挂到拍卖行（原客户端入口待抓包确认）。
+    const price = Number.parseInt(params.price ?? '0', 10) || 0;
+    const res = auction.sell(acc, {
+      defId, count, price: price || undefined,
+      mode: params.mode === 'auction' ? 'auction' : 'fixed',
+      startPrice: Number.parseInt(params.start ?? params.startPrice ?? '0', 10) || null,
+      buyoutPrice: Number.parseInt(params.buyout ?? params.buyoutPrice ?? '0', 10) || null,
+      minIncrement: Number.parseInt(params.inc ?? params.minIncrement ?? '0', 10) || null,
+      durationMs: Number.parseInt(params.duration ?? params.durationMs ?? '0', 10) || null,
+    });
+    if (!res.ok) return commandResultResponse({ action: 0 });
+    persistItems(acc);
+    return commandResultResponse({ action: 5 });
   }
   if (op === 4) {
     // mid 可能是拍卖行列表序号（客户端 au.a 是数字），先按 id 找，
@@ -1505,32 +1721,44 @@ export function handleSkillOp(params = {}) {
   const acc = accounts.findPlayer(pid);
   if (!acc) return skillOpResponse('', 0, []);
   const type = Number.parseInt(params.type ?? '0', 10) || 0;
+  // 技能栏：`r=92&sl=1,2,3&type=0`（ai.java:2547），旧实现完全没读 sl。
+  if (type === 0 && params.sl != null) {
+    const ids = String(params.sl).split(/[^0-9]+/).map(x => Number.parseInt(x, 10)).filter(n => n > 0);
+    if (ids.length && typeof skills.setSlot === 'function') {
+      ["", ...ids].forEach((id, i) => { if (i > 0) skills.setSlot(acc, i, id); });
+      accounts.updatePlayer(pid, { skills: acc.skills, skillSlots: acc.skillSlots });
+      return skillOpResponse('', 1, []);
+    }
+  }
   const skillId = Number.parseInt(params.itemid ?? params.sid ?? params.id ?? '0', 10) || 0;
   const def = skills.skillDef(skillId);
   if (!skillId || !def) return skillOpResponse('', 0, []);
 
-  // 统一成数组写法，兼容老内容里的 {1:1}。
-  const learned = skills.learnedOf(acc);
-  let owned = learned.find(s => s.id === skillId);
-  const reqLevel = Math.max(1, Number(def.reqLevel ?? 1) || 1);
+  // 学/升级统一走 skills 模块：校验等级/职业/种族/前置 + 扣技能点。
+  let r;
   if (type === 1) {
-    if (owned) return skillOpResponse(def.name, 0, []);
-    if ((Number(acc.level ?? 1) || 1) < reqLevel) {
-      return skillOpResponse(`需要等级 ${reqLevel}`, 0, []);
+    r = typeof skills.learnSkill === 'function'
+      ? skills.learnSkill(acc, skillId)
+      : { ok: false, reason: 'unsupported' };
+    if (!r.ok && r.reason === 'already_known' && typeof skills.upgradeSkill === 'function') {
+      r = skills.upgradeSkill(acc, skillId);
     }
-    owned = { id: skillId, name: def.name, value: 1 };
-    learned.push(owned);
   } else if (type === 2) {
-    if (!owned) return skillOpResponse('尚未学会该技能', 0, []);
-    if (Number(owned.value) >= Number(def.maxLevel ?? 9)) {
-      return skillOpResponse('技能已满级', 0, []);
-    }
-    owned.value = Math.min(Number(def.maxLevel ?? 9), (Number(owned.value) || 1) + 1);
+    r = typeof skills.upgradeSkill === 'function'
+      ? skills.upgradeSkill(acc, skillId)
+      : { ok: false, reason: 'unsupported' };
   } else {
     return skillOpResponse('', 0, []);
   }
-  acc.skills = learned;
-  accounts.updatePlayer(pid, { skills: learned });
+  if (!r.ok) {
+    const msg = r.reason === 'not_enough_points' ? '技能点不足'
+      : r.reason === 'level_too_low' ? '等级不足'
+        : r.reason === 'already_known' ? '已学会'
+          : r.reason === 'max_level' ? '技能已满级'
+            : '';
+    return skillOpResponse(msg, 0, []);
+  }
+  accounts.updatePlayer(pid, { skills: acc.skills, skillPoints: skills.skillPointsOf(acc) });
   return skillOpResponse(def.name, 1, []);
 }
 
@@ -2034,11 +2262,13 @@ export function handleCaptcha(params = {}) {
 //
 // ★ 修正（12-11）：r91 不是技能信息。客户端 `cq` 窗口标题 Activity、
 //   列头 Date/Title（game-strings 823/840/841）；条目来自这里，点击后
-//   「Enter event map」会把 ce type15（e=4, j=条目 id）回传到心跳队列。
+//   「Enter event map」是 ce type4（e=行.f、f=行.g、m=目标 id），不是 type15。
 //   技能仍走 r55（列表）/ r79（详情）/ r92（学/升级）。
 export function handleSkillInfo(params = {}) {
   const m = mapOf(params);
-  const mode = Number.parseInt(params.type ?? '0', 10);
+  // 列表请求走 type=0；详情请求是 `r=91&aid=..&op=1/2/3`（ai.java:1696），
+  // 之前只读 type 导致点「Event Details」永远拿到列表。
+  const mode = Number.parseInt(params.op ?? params.type ?? '0', 10);
   const pid = String(params.pid ?? '0');
   const acc = accounts.findPlayer(pid);
   const aid = Number.parseInt(params.aid ?? '0', 10) || 0;

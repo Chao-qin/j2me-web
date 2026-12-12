@@ -346,13 +346,16 @@ NPC 用 `kind: 0`：
 ## 6. 任务 / 活动 / 副本
 
 - **任务列表**：`r=107`（`bm`：id / 状态 / 标题 / 描述 / 进度% / 奖励文本）。
-- **活动窗口**：`r=91`（`cq`：Date / Title 两列）。条目来自服务端，点击后客户端把
-  `ce type15`（`e=4, f=id>=10000, j=条目 id`）塞进心跳命令队列；
-  服务端在 `handleHeartbeat` 里按 id 执行：
-  - 任务是 `available` → 接取；`done` → 领奖；
-  - 活动可领 → 领奖，否则进入活动。
+- **活动窗口**：`r=91`（`cq`：Date / Title 两列）。条目来自服务端，点击
+  「Enter event map」后客户端把 `ce type4`（`m=行.e` 目标 id）塞进心跳命令队列；
+  服务端按 `m` 执行：任务 `available` → 接取、`done` → 领奖；活动可领 → 领奖，
+  否则进入活动。
+  - **活动 id 必须 >= 10000**（客户端 `ai.n()` 阈值），否则只会显示 Event Details。
+  - r91 只下发活动；任务走 NPC 对话 / `r=107`，不要混进 r91。
 - **数据**：`catalogs.quests[]` / `catalogs.activities[]`（V2），字段见本文开头。
   奖励支持经验/金币/物品/技能；任务支持前置、等级、自动接取、任务链、NPC 发布/交付。
+- **NPC 菜单**：`catalogs.npcs[].shopId / questIds / activityIds` 会生成
+  商店/任务/活动选项；商人要开店，必须把 `shopId` 指向 `catalogs.shops[].id`。
 - **副本**：用“一张地图 + 自己的怪物组 + NPC + 活动入口”组合；活动可指向 `mapId`。
 - 旧 `tasks[]` / `listItems[]` 只是展示数据，优先级低于 V2 的 quests/activities。
 

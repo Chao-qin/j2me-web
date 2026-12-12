@@ -10,6 +10,40 @@
 
 const PLAYER_COLUMNS = ['level', 'exp', 'exp_max', 'hp', 'mp', 'gold', 'map_id', 'x', 'y', 'dir'];
 
+/**
+ * accounts 行 → 内存账号对象（纯函数，便于无 PG 单测）。
+ * role 为 NULL/空串时返回 ''，交给 AccountStore.roleOf 走 EMPIRE_ADMIN_USERS 兜底。
+ */
+export function mapAccountRow(r = {}) {
+  return {
+    uid: String(r.uid),
+    salt: r.salt,
+    pwdHash: r.pwd_hash,
+    key: r.session_key,
+    role: r.role == null ? '' : String(r.role),
+    banned: !!r.banned,
+    banReason: r.ban_reason == null ? '' : String(r.ban_reason),
+    createdAt: Number(r.created_at) || 0,
+    lastLoginAt: Number(r.last_login_at) || 0,
+  };
+}
+
+/** 内存账号对象 → accounts 行（纯函数，SQL 参数用）。 */
+export function toAccountRow(a = {}) {
+  return {
+    un: String(a.un ?? ''),
+    uid: Number(a.uid) || 0,
+    salt: a.salt,
+    pwd_hash: a.pwdHash,
+    session_key: a.key,
+    role: a.role == null || a.role === '' ? null : String(a.role),
+    banned: !!a.banned,
+    ban_reason: String(a.banReason || ''),
+    created_at: Number(a.createdAt) || 0,
+    last_login_at: Number(a.lastLoginAt) || 0,
+  };
+}
+
 /** 从角色对象拆出「热点列」与「其余字段」 */
 export function splitPlayer(p = {}) {
   const cols = {
@@ -69,14 +103,7 @@ export class PlayerRepository {
     const accounts = {};
     let maxUid = 0;
     for (const r of acc.rows) {
-      accounts[r.un] = {
-        uid: String(r.uid),
-        salt: r.salt,
-        pwdHash: r.pwd_hash,
-        key: r.session_key,
-        createdAt: Number(r.created_at) || 0,
-        lastLoginAt: Number(r.last_login_at) || 0,
-      };
+      accounts[r.un] = mapAccountRow(r);
       maxUid = Math.max(maxUid, Number(r.uid) || 0);
     }
     const players = ply.rows.map(joinPlayer);
@@ -95,13 +122,17 @@ export class PlayerRepository {
     if (!list.length) return 0;
     await this.db.withTx(async (c) => {
       for (const a of list) {
+        const r = toAccountRow(a);
         await c.query(
-          `INSERT INTO accounts (un, uid, salt, pwd_hash, session_key, created_at, last_login_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7)
+          `INSERT INTO accounts (un, uid, salt, pwd_hash, session_key, role, banned, ban_reason, created_at, last_login_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
            ON CONFLICT (un) DO UPDATE SET
              session_key = EXCLUDED.session_key,
-             last_login_at = EXCLUDED.last_login_at`,
-          [a.un, a.uid, a.salt, a.pwdHash, a.key, a.createdAt, a.lastLoginAt || 0],
+             last_login_at = EXCLUDED.last_login_at,
+             role = EXCLUDED.role,
+             banned = EXCLUDED.banned,
+             ban_reason = EXCLUDED.ban_reason`,
+          [r.un, r.uid, r.salt, r.pwd_hash, r.session_key, r.role, r.banned, r.ban_reason, r.created_at, r.last_login_at],
         );
       }
     });

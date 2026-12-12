@@ -83,6 +83,15 @@ function type15(bytes) {
   return { type: 15, bytes };
 }
 
+// ce type4：「Enter event map」原始路径（ce.java:600）：
+// m=目标 id（5..8）、e=行.f（9）、f=行.g（10）、g（11）。
+function type4(target, e = 0, f = 0, g = 0) {
+  const b = Buffer.alloc(7);
+  b.writeInt32BE(target, 0);
+  b[4] = e & 0xff; b[5] = f & 0xff; b[6] = g & 0xff;
+  return { type: 4, bytes: [...b] };
+}
+
 function newPlayer(prefix) {
   const un = `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const acc = accounts.findOrCreate(un, 'pw');
@@ -91,24 +100,23 @@ function newPlayer(prefix) {
   return { un, pid: String(p.id), player: playerFor(p.id, { inventory: [], equipment: [] }) };
 }
 
-test('心跳动作：ce type15 e=4 可接任务、领活动奖励', () => {
+test('心跳动作：ce type4 按 m 可接任务、领活动奖励', () => {
   activities.setActivityDefs([]);   // 内置活动
   const { pid, player } = newPlayer('act');
-  // e=4, f=1, g=0, i=-1, j=1001
-  const accept = queueHex(Number(pid), [type15([4, 1, 0, 0xff, 0xff, 0x03, 0xe9])]);
+  // 原客户端「Enter event map」：type4，m=行.e（目标 id），e/f 是行里的 f/g。
+  const accept = queueHex(Number(pid), [type4(1001, 0, 0, 0)]);
   const q = decodeCommandQueue(accept);
   assert.equal(q.valid, true);
-  assert.equal(q.commands[0].type, 15);
-  assert.equal(q.commands[0].fields.e, 4);
-  assert.equal(q.commands[0].fields.j, 1001);
+  assert.equal(q.commands[0].type, 4);
+  assert.equal(q.commands[0].fields.m, 1001);
   handleHeartbeat({ pid, map: '1', d: accept });
   assert.equal(quests.stateOf(player, 1001)?.state, 'active');
 
-  // 领活动 2001（内置）：金币 100 + 物品
+  // 领活动 10001（内置）：金币 100 + 物品
   const before = Number(player.gold) || 0;
-  const claim = queueHex(Number(pid), [type15([4, 1, 0, 0xff, 0xff, 0x07, 0xd1])]);
+  const claim = queueHex(Number(pid), [type4(10001)]);
   handleHeartbeat({ pid, map: '1', d: claim });
-  assert.equal(activities.stateOf(player, 2001)?.state, 'claimed');
+  assert.equal(activities.stateOf(player, 10001)?.state, 'claimed');
   assert.ok((Number(player.gold) || 0) > before);
 });
 

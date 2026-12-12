@@ -4,6 +4,95 @@
 // 全局集合：liveops.state.guilds / nations
 // 好友先做「直接添加/删除」（原版申请/审批流程未逆向完整）。
 import { liveops } from './liveopsStore.js';
+import { spendGold, grantGold, goldOf } from './economy.js';
+
+// ── 公会科技定义 ────────────────────────────────────────────────────
+// 每项 0..10 级，研究立即扣公会资金 + 个人贡献并生效（不排队）。
+export const GUILD_TECH_DEFS = Object.freeze({
+  attack: {
+    key: 'attack', name: '攻击强化', maxLevel: 10,
+    baseCost: 500, baseContribution: 10, perLevel: 0.01, unit: '%',
+  },
+  defense: {
+    key: 'defense', name: '防御强化', maxLevel: 10,
+    baseCost: 500, baseContribution: 10, perLevel: 0.01, unit: '%',
+  },
+  hp: {
+    key: 'hp', name: '生命强化', maxLevel: 10,
+    baseCost: 600, baseContribution: 12, perLevel: 0.02, unit: '%',
+  },
+  expBonus: {
+    key: 'expBonus', name: '经验加成', maxLevel: 10,
+    baseCost: 800, baseContribution: 15, perLevel: 0.01, unit: '%',
+  },
+  goldBonus: {
+    key: 'goldBonus', name: '金币加成', maxLevel: 10,
+    baseCost: 800, baseContribution: 15, perLevel: 0.01, unit: '%',
+  },
+  memberCap: {
+    key: 'memberCap', name: '成员上限', maxLevel: 10,
+    baseCost: 1000, baseContribution: 20, perLevel: 5, unit: '人', flat: true,
+  },
+});
+
+export function guildTechDefs() {
+  return Object.values(GUILD_TECH_DEFS).map(d => ({ ...d }));
+}
+
+function techCostFor(def, currentLevel) {
+  return {
+    funds: Math.floor(def.baseCost * (currentLevel + 1)),
+    contribution: Math.floor(def.baseContribution * (currentLevel + 1)),
+  };
+}
+
+export function guildTechBonus(guild, key) {
+  const def = GUILD_TECH_DEFS[key];
+  if (!def || !guild) return 0;
+  const level = Math.max(0, Math.min(def.maxLevel, Number(guild.tech?.[key]) || 0));
+  return level * def.perLevel;
+}
+
+/** 老数据没有这些字段，读写前统一补齐。 */
+function syncGuild(g) {
+  if (!g || typeof g !== 'object') return g;
+  g.members = Array.isArray(g.members) ? g.members : [];
+  g.memberRanks = g.memberRanks && typeof g.memberRanks === 'object' ? g.memberRanks : {};
+  g.level = Math.max(1, Math.trunc(Number(g.level) || 1));
+  g.exp = Math.max(0, Math.trunc(Number(g.exp) || 0));
+  g.funds = Math.max(0, Math.trunc(Number(g.funds) || 0));
+  g.tech = g.tech && typeof g.tech === 'object' ? g.tech : {};
+  for (const key of Object.keys(GUILD_TECH_DEFS)) {
+    g.tech[key] = Math.max(0, Math.min(GUILD_TECH_DEFS[key].maxLevel, Math.trunc(Number(g.tech[key]) || 0)));
+  }
+  g.warehouse = g.warehouse && typeof g.warehouse === 'object' ? g.warehouse : {};
+  g.donation = g.donation && typeof g.donation === 'object' ? g.donation : {};
+  g.announcement = String(g.announcement ?? '');
+  return g;
+}
+
+function guildRankOf(g, pid) {
+  if (!g) return null;
+  if (String(g.leaderPid) === String(pid)) return 'leader';
+  return g.memberRanks?.[String(pid)] || null;
+}
+
+function canManageGuild(g, pid) {
+  const r = guildRankOf(g, pid);
+  return r === 'leader' || r === 'officer';
+}
+
+function guildMemberCap(g) {
+  syncGuild(g);
+  return 100 + Math.floor(guildTechBonus(g, 'memberCap'));
+}
+
+function warehouseRows(g) {
+  return Object.entries(g.warehouse || {})
+    .map(([defId, count]) => ({ defId: Number(defId), count: Math.max(0, Math.trunc(Number(count) || 0)) }))
+    .filter(x => x.count > 0)
+    .sort((a, b) => a.defId - b.defId);
+}
 
 function friends(player) {
   if (!Array.isArray(player.friends)) player.friends = [];
@@ -97,6 +186,13 @@ export function createGuild(player, name, { joinMode = 'open' } = {}) {
     memberRanks: { [String(player.id)]: 'leader' },
     joinMode: joinMode === 'approval' ? 'approval' : 'open',
     applicants: [],
+    level: 1,
+    exp: 0,
+    funds: 0,
+    tech: Object.fromEntries(Object.keys(GUILD_TECH_DEFS).map(k => [k, 0])),
+    warehouse: {},
+    donation: {},
+    announcement: '',
     createdAt: Date.now(),
   };
   liveops.state.guilds[guild.id] = guild;
@@ -132,7 +228,8 @@ export function approveGuild(player, guildId, targetPid) {
   if (rank !== 'leader' && rank !== 'officer') return { ok: false, reason: 'no_permission' };
   const id = String(targetPid);
   if (!(g.applicants || []).includes(id)) return { ok: false, reason: 'no_application' };
-  if (g.members.length >= 100) return { ok: false, reason: 'guild_full' };
+  syncGuild(g);
+  if (g.members.length >= guildMemberCap(g)) return { ok: false, reason: 'guild_full' };
   g.applicants = g.applicants.filter(x => x !== id);
   if (!g.members.includes(id)) g.members.push(id);
   g.memberRanks ||= {};
@@ -159,8 +256,9 @@ export function joinGuild(player, guildId, { force = false } = {}) {
   if (!g) return { ok: false, reason: 'not_found' };
   if (player.guildId && player.guildId !== g.id) return { ok: false, reason: 'already_in_guild' };
   if (g.joinMode === 'approval' && !force) return applyGuild(player, g.id);
+  syncGuild(g);
   if (!g.members.includes(String(player.id))) {
-    if (g.members.length >= 100) return { ok: false, reason: 'guild_full' };
+    if (g.members.length >= guildMemberCap(g)) return { ok: false, reason: 'guild_full' };
     g.members.push(String(player.id));
   }
   g.memberRanks ||= {};
@@ -185,12 +283,602 @@ export function leaveGuild(player) {
   return { ok: true, guildId: g.id };
 }
 
+// ── 公会科技 / 捐献 / 仓库 / 公告 / 成员管理 ──────────────────────
+export function guildInfo(player) {
+  const g = guildOf(player);
+  if (!g) return { ok: false, reason: 'not_in_guild' };
+  syncGuild(g);
+  const pid = String(player.id);
+  const contribution = Math.max(0, Math.trunc(Number(g.donation[pid]) || 0));
+  return {
+    ok: true,
+    guild: {
+      id: g.id,
+      name: g.name,
+      leaderPid: g.leaderPid,
+      level: g.level,
+      exp: g.exp,
+      funds: g.funds,
+      joinMode: g.joinMode,
+      announcement: g.announcement,
+      members: [...g.members],
+      memberRanks: { ...g.memberRanks },
+      memberCap: guildMemberCap(g),
+      tech: { ...g.tech },
+      techTree: guildTechDefs().map(def => {
+        const level = g.tech[def.key] || 0;
+        return {
+          ...def,
+          level,
+          maxed: level >= def.maxLevel,
+          nextCost: level >= def.maxLevel ? null : techCostFor(def, level),
+          bonus: guildTechBonus(g, def.key),
+        };
+      }),
+      warehouse: warehouseRows(g),
+      donation: { ...g.donation },
+      myContribution: contribution,
+      myRank: guildRankOf(g, pid),
+    },
+  };
+}
+
+/**
+ * 研究公会科技：立即扣公会资金与操作者个人贡献，等级立刻生效。
+ * 只有会长/副会长可以研究；levels 可为多级，超出上限按剩余等级截断。
+ */
+export function researchTech(player, key, levels = 1) {
+  const g = guildOf(player);
+  if (!g) return { ok: false, reason: 'not_in_guild' };
+  syncGuild(g);
+  const pid = String(player.id);
+  if (!canManageGuild(g, pid)) return { ok: false, reason: 'no_permission' };
+  const def = GUILD_TECH_DEFS[String(key)];
+  if (!def) return { ok: false, reason: 'bad_tech' };
+  const current = Math.max(0, Number(g.tech[key]) || 0);
+  if (current >= def.maxLevel) return { ok: false, reason: 'max_level' };
+  let n = Math.max(1, Math.trunc(Number(levels) || 1));
+  n = Math.min(n, def.maxLevel - current);
+  let needFunds = 0;
+  let needContribution = 0;
+  for (let i = 0; i < n; i += 1) {
+    const c = techCostFor(def, current + i);
+    needFunds += c.funds;
+    needContribution += c.contribution;
+  }
+  if (g.funds < needFunds) {
+    return { ok: false, reason: 'insufficient_funds', needFunds, funds: g.funds };
+  }
+  const contribution = Math.max(0, Math.trunc(Number(g.donation[pid]) || 0));
+  if (contribution < needContribution) {
+    return {
+      ok: false, reason: 'insufficient_contribution',
+      needContribution, contribution,
+    };
+  }
+  g.funds -= needFunds;
+  g.donation[pid] = contribution - needContribution;
+  g.tech[key] = current + n;
+  liveops.audit({
+    actor: pid, action: 'guild_research', pid,
+    detail: { guildId: g.id, tech: key, from: current, to: g.tech[key], needFunds, needContribution },
+  });
+  liveops.save();
+  return {
+    ok: true,
+    guildId: g.id,
+    tech: key,
+    level: g.tech[key],
+    levels: n,
+    cost: { funds: needFunds, contribution: needContribution },
+    funds: g.funds,
+    contribution: g.donation[pid],
+    bonus: guildTechBonus(g, key),
+  };
+}
+
+/** 成员捐献金币：扣个人金币 → 公会资金 + 个人贡献。 */
+export function donate(player, gold) {
+  const g = guildOf(player);
+  if (!g) return { ok: false, reason: 'not_in_guild' };
+  syncGuild(g);
+  const amount = Math.max(0, Math.trunc(Number(gold) || 0));
+  if (!amount) return { ok: false, reason: 'bad_amount' };
+  const pay = spendGold(player, amount, {
+    reason: 'guild_donate',
+    ref: `guild_donate:${g.id}:${String(player.id)}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`,
+  });
+  if (!pay.ok) return { ok: false, reason: pay.reason || 'insufficient_gold', gold: goldOf(player) };
+  const pid = String(player.id);
+  g.funds += amount;
+  g.donation[pid] = Math.max(0, Math.trunc(Number(g.donation[pid]) || 0)) + amount;
+  liveops.audit({
+    actor: pid, action: 'guild_donate', pid,
+    detail: { guildId: g.id, gold: amount, funds: g.funds },
+  });
+  liveops.save();
+  return {
+    ok: true,
+    guildId: g.id,
+    donated: amount,
+    funds: g.funds,
+    contribution: g.donation[pid],
+    gold: goldOf(player),
+  };
+}
+
+/**
+ * 仓库只做库存记账：{defId,count} 纯数据，物品扣除/发放由调用方负责。
+ */
+export function warehouseDeposit(player, defId, count = 1) {
+  const g = guildOf(player);
+  if (!g) return { ok: false, reason: 'not_in_guild' };
+  syncGuild(g);
+  const id = Number(defId) || 0;
+  const n = Math.max(1, Math.trunc(Number(count) || 1));
+  if (!id) return { ok: false, reason: 'bad_item' };
+  const key = String(id);
+  g.warehouse[key] = Math.max(0, Math.trunc(Number(g.warehouse[key]) || 0)) + n;
+  liveops.audit({
+    actor: String(player.id), action: 'guild_warehouse_deposit', pid: player.id,
+    detail: { guildId: g.id, defId: id, count: n },
+  });
+  liveops.save();
+  return { ok: true, guildId: g.id, defId: id, count: n, total: g.warehouse[key], warehouse: warehouseRows(g) };
+}
+
+export function warehouseWithdraw(player, defId, count = 1) {
+  const g = guildOf(player);
+  if (!g) return { ok: false, reason: 'not_in_guild' };
+  syncGuild(g);
+  const id = Number(defId) || 0;
+  const n = Math.max(1, Math.trunc(Number(count) || 1));
+  if (!id) return { ok: false, reason: 'bad_item' };
+  const key = String(id);
+  const have = Math.max(0, Math.trunc(Number(g.warehouse[key]) || 0));
+  if (have < n) return { ok: false, reason: 'not_enough_stock', stock: have };
+  g.warehouse[key] = have - n;
+  if (g.warehouse[key] <= 0) delete g.warehouse[key];
+  liveops.audit({
+    actor: String(player.id), action: 'guild_warehouse_withdraw', pid: player.id,
+    detail: { guildId: g.id, defId: id, count: n },
+  });
+  liveops.save();
+  return { ok: true, guildId: g.id, defId: id, count: n, total: have - n, warehouse: warehouseRows(g) };
+}
+
+export function setAnnouncement(player, text) {
+  const g = guildOf(player);
+  if (!g) return { ok: false, reason: 'not_in_guild' };
+  syncGuild(g);
+  if (!canManageGuild(g, String(player.id))) return { ok: false, reason: 'no_permission' };
+  g.announcement = String(text ?? '').trim().slice(0, 200);
+  liveops.audit({
+    actor: String(player.id), action: 'guild_announcement', pid: player.id,
+    detail: { guildId: g.id, length: g.announcement.length },
+  });
+  liveops.save();
+  return { ok: true, guildId: g.id, announcement: g.announcement };
+}
+
+/** 会长/副会长踢人；副会长不能踢副会长或会长。 */
+export function kickMember(player, targetPid) {
+  const g = guildOf(player);
+  if (!g) return { ok: false, reason: 'not_in_guild' };
+  syncGuild(g);
+  const actor = String(player.id);
+  const id = String(targetPid ?? '');
+  if (!id) return { ok: false, reason: 'bad_pid' };
+  if (id === actor) return { ok: false, reason: 'cannot_kick_self' };
+  if (!g.members.includes(id)) return { ok: false, reason: 'not_member' };
+  if (!canManageGuild(g, actor)) return { ok: false, reason: 'no_permission' };
+  if (id === String(g.leaderPid)) return { ok: false, reason: 'cannot_kick_leader' };
+  const actorRank = guildRankOf(g, actor);
+  if (actorRank === 'officer' && guildRankOf(g, id) === 'officer') {
+    return { ok: false, reason: 'no_permission' };
+  }
+  g.members = g.members.filter(x => String(x) !== id);
+  delete g.memberRanks[id];
+  liveops.audit({ actor, action: 'guild_kick', pid: id, detail: { guildId: g.id } });
+  liveops.save();
+  return { ok: true, guildId: g.id, kicked: id, members: [...g.members], guild: g };
+}
+
+/** 转让会长：仅会长可操作，目标必须是本会成员。 */
+export function transferGuild(player, targetPid) {
+  const g = guildOf(player);
+  if (!g) return { ok: false, reason: 'not_in_guild' };
+  syncGuild(g);
+  const actor = String(player.id);
+  const id = String(targetPid ?? '');
+  if (String(g.leaderPid) !== actor) return { ok: false, reason: 'not_leader' };
+  if (!id || id === actor) return { ok: false, reason: 'bad_target' };
+  if (!g.members.includes(id)) return { ok: false, reason: 'not_member' };
+  g.leaderPid = id;
+  g.memberRanks[id] = 'leader';
+  g.memberRanks[actor] = 'member';
+  liveops.audit({ actor, action: 'guild_transfer', pid: id, detail: { guildId: g.id } });
+  liveops.save();
+  return { ok: true, guildId: g.id, leaderPid: id, memberRanks: { ...g.memberRanks } };
+}
+
+export function contributionRank(player, limit = 50) {
+  const g = guildOf(player);
+  if (!g) return { ok: false, reason: 'not_in_guild' };
+  syncGuild(g);
+  const max = Math.max(1, Math.min(200, Math.trunc(Number(limit) || 50)));
+  const rows = g.members
+    .map(pid => ({
+      pid: String(pid),
+      contribution: Math.max(0, Math.trunc(Number(g.donation[String(pid)]) || 0)),
+      guildRank: guildRankOf(g, pid),
+    }))
+    .sort((a, b) => b.contribution - a.contribution || a.pid.localeCompare(b.pid))
+    .slice(0, max)
+    .map((row, i) => ({ ...row, rank: i + 1 }));
+  return { ok: true, guildId: g.id, rows };
+}
+
 export function listNations() {
   return Object.values(liveops.state.nations);
 }
 
 export function nationOf(player) {
   return player.nationId ? liveops.state.nations[player.nationId] || null : null;
+}
+
+// ── 国家：国库 / 官职 / 外交 / 战争 ────────────────────────────────
+export const DIPLOMACY_RELATIONS = Object.freeze(['neutral', 'ally', 'hostile']);
+export const NATION_OFFICER_ROLES = Object.freeze(['chancellor', 'general', 'officer']);
+export const WAR_PREP_MS = 24 * 60 * 60 * 1000;
+export const WAR_BATTLE_MS = 60 * 60 * 1000;
+
+function syncNation(n) {
+  if (!n || typeof n !== 'object') return n;
+  n.members = Array.isArray(n.members) ? n.members : [];
+  n.memberRanks = n.memberRanks && typeof n.memberRanks === 'object' ? n.memberRanks : {};
+  n.treasury = Math.max(0, Math.trunc(Number(n.treasury) || 0));
+  n.taxRate = Math.max(0, Math.min(0.5, Number(n.taxRate) || 0));
+  n.diplomacy = n.diplomacy && typeof n.diplomacy === 'object' ? n.diplomacy : {};
+  n.war = n.war && typeof n.war === 'object' ? n.war : null;
+  n.treasuryLedger = Array.isArray(n.treasuryLedger) ? n.treasuryLedger : [];
+  n.officers = (Array.isArray(n.officers) ? n.officers : [])
+    .map(entry => {
+      if (entry && typeof entry === 'object') {
+        return { pid: String(entry.pid ?? entry.id ?? ''), role: String(entry.role || 'officer') };
+      }
+      return { pid: String(entry ?? ''), role: 'officer' };
+    })
+    .filter(o => o.pid && NATION_OFFICER_ROLES.includes(o.role));
+  return n;
+}
+
+function nationRankOf(n, pid) {
+  if (!n) return null;
+  if (String(n.leaderPid) === String(pid)) return 'leader';
+  const off = (n.officers || []).find(o => String(o.pid) === String(pid));
+  if (off) return off.role;
+  return n.memberRanks?.[String(pid)] || null;
+}
+
+export function nationRank(player) {
+  const n = nationOf(player);
+  return n ? nationRankOf(syncNation(n), player.id) : null;
+}
+
+function canDiplomacy(n, pid) {
+  const r = nationRankOf(n, pid);
+  return r === 'leader' || r === 'chancellor' || r === 'general';
+}
+
+function canLeadWar(n, pid) {
+  const r = nationRankOf(n, pid);
+  return r === 'leader' || r === 'general';
+}
+
+function recordTreasury(n, { delta, reason, actor = null, ref = null }) {
+  n.treasuryLedger ||= [];
+  const entry = {
+    id: `nt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    at: Date.now(),
+    delta: Math.trunc(Number(delta) || 0),
+    balance: n.treasury,
+    reason: String(reason || ''),
+    actor: actor == null ? null : String(actor),
+    ref: ref == null ? null : String(ref),
+  };
+  n.treasuryLedger.push(entry);
+  if (n.treasuryLedger.length > 500) n.treasuryLedger.splice(0, n.treasuryLedger.length - 500);
+  return entry;
+}
+
+/** 交易税入口：玩家所属国家税率；无国家返回 0。 */
+export function nationTaxFor(player) {
+  const n = nationOf(player);
+  if (!n) return 0;
+  return syncNation(n).taxRate;
+}
+
+/** 收税入国库（拍卖/交易调用）。 */
+export function collectTax(nationId, amount) {
+  const n = liveops.state.nations[String(nationId)];
+  if (!n) return { ok: false, reason: 'not_found' };
+  syncNation(n);
+  const amt = Math.max(0, Math.trunc(Number(amount) || 0));
+  if (amt > 0) {
+    n.treasury += amt;
+    recordTreasury(n, { delta: amt, reason: 'tax', actor: 'system', ref: `tax:${Date.now().toString(36)}` });
+  }
+  liveops.save();
+  return { ok: true, nationId: n.id, amount: amt, treasury: n.treasury };
+}
+
+export function treasuryInfo(nationId) {
+  const n = liveops.state.nations[String(nationId)];
+  if (!n) return { ok: false, reason: 'not_found' };
+  syncNation(n);
+  return {
+    ok: true,
+    nationId: n.id,
+    treasury: n.treasury,
+    taxRate: n.taxRate,
+    ledger: n.treasuryLedger.slice(-50).map(e => ({ ...e })),
+  };
+}
+
+export function grantTreasury(actor, target, amount, { reason = 'nation_grant', ref = null } = {}) {
+  const n = nationOf(actor);
+  if (!n) return { ok: false, reason: 'not_in_nation' };
+  syncNation(n);
+  if (!target) return { ok: false, reason: 'target_missing' };
+  const rank = nationRankOf(n, actor.id);
+  if (rank !== 'leader' && rank !== 'chancellor') return { ok: false, reason: 'no_permission' };
+  if (!n.members.includes(String(target.id))) return { ok: false, reason: 'target_not_member' };
+  const amt = Math.max(0, Math.trunc(Number(amount) || 0));
+  if (!amt) return { ok: false, reason: 'bad_amount' };
+  if (n.treasury < amt) return { ok: false, reason: 'insufficient_treasury', treasury: n.treasury };
+  n.treasury -= amt;
+  const entry = recordTreasury(n, {
+    delta: -amt, reason, actor: String(actor.id), ref,
+  });
+  grantGold(target, amt, { reason: `nation_${reason}`, ref: ref ?? `nation_grant:${entry.id}` });
+  liveops.audit({
+    actor: String(actor.id), action: 'nation_grant', pid: target.id,
+    detail: { nationId: n.id, amount: amt, treasury: n.treasury },
+  });
+  liveops.save();
+  return { ok: true, nationId: n.id, amount: amt, treasury: n.treasury, targetPid: String(target.id) };
+}
+
+export function appointOfficer(actor, targetPid, role) {
+  const n = nationOf(actor);
+  if (!n) return { ok: false, reason: 'not_in_nation' };
+  syncNation(n);
+  if (String(n.leaderPid) !== String(actor.id)) return { ok: false, reason: 'not_leader' };
+  const id = String(targetPid ?? '');
+  const r = String(role || '');
+  if (!id) return { ok: false, reason: 'bad_pid' };
+  if (!NATION_OFFICER_ROLES.includes(r)) return { ok: false, reason: 'bad_role' };
+  if (!n.members.includes(id)) return { ok: false, reason: 'not_member' };
+  if (id === String(n.leaderPid)) return { ok: false, reason: 'cannot_appoint_leader' };
+  n.officers = n.officers.filter(o => String(o.pid) !== id);
+  n.officers.push({ pid: id, role: r });
+  n.memberRanks[id] = r;
+  liveops.audit({ actor: String(actor.id), action: 'nation_appoint', pid: id, detail: { nationId: n.id, role: r } });
+  liveops.save();
+  return { ok: true, nationId: n.id, officers: n.officers.map(o => ({ ...o })), targetPid: id, role: r };
+}
+
+export function removeOfficer(actor, targetPid) {
+  const n = nationOf(actor);
+  if (!n) return { ok: false, reason: 'not_in_nation' };
+  syncNation(n);
+  if (String(n.leaderPid) !== String(actor.id)) return { ok: false, reason: 'not_leader' };
+  const id = String(targetPid ?? '');
+  const before = n.officers.length;
+  n.officers = n.officers.filter(o => String(o.pid) !== id);
+  if (n.officers.length === before) return { ok: false, reason: 'not_officer' };
+  if (n.memberRanks[id] && n.memberRanks[id] !== 'leader') n.memberRanks[id] = 'member';
+  liveops.audit({ actor: String(actor.id), action: 'nation_remove_officer', pid: id, detail: { nationId: n.id } });
+  liveops.save();
+  return { ok: true, nationId: n.id, officers: n.officers.map(o => ({ ...o })), targetPid: id };
+}
+
+/** 外交关系双向写入：两个国家的关系表同时更新。 */
+export function setRelation(actor, targetNationId, relation) {
+  const a = nationOf(actor);
+  if (!a) return { ok: false, reason: 'not_in_nation' };
+  syncNation(a);
+  if (!canDiplomacy(a, actor.id)) return { ok: false, reason: 'no_permission' };
+  const rel = String(relation || '');
+  if (!DIPLOMACY_RELATIONS.includes(rel)) return { ok: false, reason: 'bad_relation' };
+  const b = liveops.state.nations[String(targetNationId)];
+  if (!b) return { ok: false, reason: 'target_not_found' };
+  if (String(b.id) === String(a.id)) return { ok: false, reason: 'same_nation' };
+  syncNation(b);
+  a.diplomacy[String(b.id)] = rel;
+  b.diplomacy[String(a.id)] = rel;
+  liveops.audit({
+    actor: String(actor.id), action: 'nation_diplomacy', pid: actor.id,
+    detail: { from: a.id, to: b.id, relation: rel },
+  });
+  liveops.save();
+  return { ok: true, from: a.id, to: b.id, relation: rel, diplomacy: { ...a.diplomacy } };
+}
+
+export function relationOf(nationId, targetNationId) {
+  const n = liveops.state.nations[String(nationId)];
+  if (!n) return null;
+  syncNation(n);
+  return n.diplomacy[String(targetNationId)] || 'neutral';
+}
+
+function warStore() {
+  if (!Array.isArray(liveops.state.wars)) liveops.state.wars = [];
+  return liveops.state.wars;
+}
+
+function warReportStore() {
+  if (!Array.isArray(liveops.state.warReports)) liveops.state.warReports = [];
+  return liveops.state.warReports;
+}
+
+function syncNationWar(war) {
+  const a = liveops.state.nations[war.attackerNationId];
+  const d = liveops.state.nations[war.defenderNationId];
+  const state = war.state;
+  if (a) {
+    syncNation(a);
+    a.war = { warId: war.id, opponentNationId: d?.id ?? war.defenderNationId, state, winnerNationId: war.winnerNationId ?? null };
+  }
+  if (d) {
+    syncNation(d);
+    d.war = { warId: war.id, opponentNationId: a?.id ?? war.attackerNationId, state, winnerNationId: war.winnerNationId ?? null };
+  }
+}
+
+/**
+ * 推进战争时间线（可注入 now）：pending → prep → battle。
+ * 结算必须显式调用 settleWar；宣战后没有取消入口。
+ */
+export function advanceWars(now = Date.now()) {
+  const at = Number(now) || Date.now();
+  for (const war of warStore()) {
+    if (war.state === 'settled') continue;
+    if (war.state === 'pending' && at >= Number(war.createdAt || 0)) {
+      war.state = 'prep';
+      war.prepStartedAt ??= Number(war.createdAt || at);
+    }
+    if (war.state === 'prep' && at >= Number(war.prepEndsAt || 0)) {
+      war.state = 'battle';
+      war.battleStartedAt ??= Number(war.prepEndsAt || at);
+    }
+    syncNationWar(war);
+  }
+  return warStore();
+}
+
+export function declareWar(actor, targetNationId, reserveGold, { now = Date.now() } = {}) {
+  const at = Number(now) || Date.now();
+  const a = nationOf(actor);
+  if (!a) return { ok: false, reason: 'not_in_nation' };
+  syncNation(a);
+  if (!canLeadWar(a, actor.id)) return { ok: false, reason: 'no_permission' };
+  const d = liveops.state.nations[String(targetNationId)];
+  if (!d) return { ok: false, reason: 'target_not_found' };
+  if (String(d.id) === String(a.id)) return { ok: false, reason: 'same_nation' };
+  syncNation(d);
+  const reserve = Math.max(0, Math.trunc(Number(reserveGold) || 0));
+  if (!reserve) return { ok: false, reason: 'bad_reserve' };
+  if (a.treasury < reserve) return { ok: false, reason: 'insufficient_treasury', treasury: a.treasury };
+  const active = warStore().find(w => w.state !== 'settled' && (
+    (String(w.attackerNationId) === String(a.id) && String(w.defenderNationId) === String(d.id))
+    || (String(w.attackerNationId) === String(d.id) && String(w.defenderNationId) === String(a.id))
+  ));
+  if (active) return { ok: false, reason: 'already_at_war', warId: active.id };
+  const id = `w_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  a.treasury -= reserve;
+  recordTreasury(a, { delta: -reserve, reason: 'war_reserve', actor: String(actor.id), ref: `war:${id}` });
+  const war = {
+    id,
+    attackerNationId: a.id,
+    defenderNationId: d.id,
+    reserveGold: reserve,
+    state: 'pending',
+    createdAt: at,
+    prepStartedAt: null,
+    prepEndsAt: at + WAR_PREP_MS,
+    battleStartedAt: null,
+    battleEndsAt: at + WAR_PREP_MS + WAR_BATTLE_MS,
+    winnerNationId: null,
+    settledAt: null,
+    report: null,
+  };
+  warStore().push(war);
+  syncNationWar(war);
+  liveops.audit({
+    actor: String(actor.id), action: 'nation_declare_war', pid: actor.id,
+    detail: { warId: id, attacker: a.id, defender: d.id, reserve },
+  });
+  liveops.save();
+  return { ok: true, war: { ...war }, treasury: a.treasury };
+}
+
+export function settleWar(warId, winnerNationId, { now = Date.now() } = {}) {
+  const at = Number(now) || Date.now();
+  const war = warStore().find(w => String(w.id) === String(warId));
+  if (!war) return { ok: false, reason: 'not_found' };
+  if (war.state === 'settled') return { ok: false, reason: 'already_settled', war: { ...war } };
+  const winner = String(winnerNationId);
+  if (winner !== String(war.attackerNationId) && winner !== String(war.defenderNationId)) {
+    return { ok: false, reason: 'bad_winner' };
+  }
+  const loser = winner === String(war.attackerNationId) ? war.defenderNationId : war.attackerNationId;
+  const wn = liveops.state.nations[winner];
+  if (!wn) return { ok: false, reason: 'winner_not_found' };
+  syncNation(wn);
+  advanceWars(at);
+  const payout = Math.max(0, Math.trunc(Number(war.reserveGold) || 0));
+  wn.treasury += payout;
+  recordTreasury(wn, { delta: payout, reason: 'war_settle', actor: 'system', ref: `war:${war.id}` });
+  war.state = 'settled';
+  war.winnerNationId = winner;
+  war.settledAt = at;
+  war.report = {
+    warId: war.id,
+    attackerNationId: war.attackerNationId,
+    defenderNationId: war.defenderNationId,
+    winnerNationId: winner,
+    loserNationId: String(loser),
+    reserveGold: payout,
+    createdAt: war.createdAt,
+    settledAt: at,
+    durationMs: Math.max(0, at - Number(war.createdAt || at)),
+  };
+  const reports = warReportStore();
+  reports.push({ ...war.report });
+  if (reports.length > 200) reports.splice(0, reports.length - 200);
+  syncNationWar(war);
+  liveops.audit({
+    actor: 'system', action: 'nation_settle_war', pid: null,
+    detail: { warId: war.id, winner, loser, payout },
+  });
+  liveops.save();
+  return { ok: true, war: { ...war }, payout, treasury: wn.treasury };
+}
+
+export function warList({ now = Date.now() } = {}) {
+  advanceWars(now);
+  return warStore().map(w => ({ ...w }));
+}
+
+export function warInfo(warId, { now = Date.now() } = {}) {
+  advanceWars(now);
+  const war = warStore().find(w => String(w.id) === String(warId));
+  return war ? { ...war } : null;
+}
+
+export function nationInfo(player) {
+  const n = nationOf(player);
+  if (!n) return { ok: false, reason: 'not_in_nation' };
+  syncNation(n);
+  return {
+    ok: true,
+    nation: {
+      id: n.id,
+      name: n.name,
+      leaderPid: n.leaderPid,
+      taxRate: n.taxRate,
+      treasury: n.treasury,
+      members: [...n.members],
+      memberRanks: { ...n.memberRanks },
+      officers: n.officers.map(o => ({ ...o })),
+      diplomacy: { ...n.diplomacy },
+      war: n.war ? { ...n.war } : null,
+      myRank: nationRankOf(n, player.id),
+      treasuryLedger: n.treasuryLedger.slice(-20).map(e => ({ ...e })),
+    },
+  };
 }
 
 export function createNation(player, name, { joinMode = 'open', taxRate = 0 } = {}) {
@@ -206,6 +894,10 @@ export function createNation(player, name, { joinMode = 'open', taxRate = 0 } = 
     joinMode: joinMode === 'approval' ? 'approval' : 'open',
     applicants: [],
     taxRate: Math.max(0, Math.min(0.5, Number(taxRate) || 0)),
+    treasury: 0,
+    treasuryLedger: [],
+    diplomacy: {},
+    war: null,
     createdAt: Date.now(),
   };
   liveops.state.nations[nation.id] = nation;

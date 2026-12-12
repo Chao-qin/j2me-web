@@ -1,9 +1,16 @@
-// 拍卖/寄售：最小闭环（挂单 / 购买 / 撤单），5% 交易税。
+// 拍卖/寄售：固定价 + 竞价两种模式，成交统一抽 5% 交易税。
+//
+// fixed  : 沿用原「挂单 / 购买 / 撤单」闭环。
+// auction: 竞价 + 一口价，出价即扣金币，被超价自动退回上一买家；
+//          到期无出价退回卖家，有出价则按最高价成交。
+// 税：卖家有国家时调用 social.collectTax 入国库，否则由系统回收。
 import * as items from './items.js';
-import { transferGold, spendGold, goldOf } from './economy.js';
+import { transferGold, spendGold, grantGold, goldOf } from './economy.js';
 import { liveops } from './liveopsStore.js';
+import * as social from './social.js';
 
 const TAX_RATE = 0.05;
+const DEFAULT_DURATION_MS = 24 * 60 * 60 * 1000;
 
 let seq = 0;
 function nextId() {
@@ -11,65 +18,384 @@ function nextId() {
   return `auc_${Date.now().toString(36)}_${seq.toString(36)}`;
 }
 
-export function list({ status = 'open' } = {}) {
+// 域名层不直接依赖 accounts：由调用方（HTTP/GM/测试）注入 pid → player 解析器。
+let playerResolver = null;
+export function setPlayerResolver(fn) {
+  playerResolver = typeof fn === 'function' ? fn : null;
+}
+function resolvePlayer(pid) {
+  if (!playerResolver) return null;
+  try {
+    return playerResolver(String(pid)) || null;
+  } catch {
+    return null;
+  }
+}
+
+function modeOf(a) {
+  return a?.mode === 'auction' ? 'auction' : 'fixed';
+}
+
+function findListing(listingId) {
+  return liveops.state.auctions.find(x => String(x.id) === String(listingId)) || null;
+}
+
+function withRemaining(a, now) {
+  const endAt = a.endAt == null ? null : Number(a.endAt);
+  const remainingMs = endAt == null ? null : Math.max(0, endAt - now);
+  return {
+    ...a,
+    bids: Array.isArray(a.bids) ? a.bids.map(b => ({ ...b })) : [],
+    remainingMs,
+    remainingSec: remainingMs == null ? null : Math.ceil(remainingMs / 1000),
+  };
+}
+
+function recordPendingRefund(pid, amount, ref, at) {
+  if (!Array.isArray(liveops.state.auctionRefunds)) liveops.state.auctionRefunds = [];
+  liveops.state.auctionRefunds.push({ pid: String(pid), amount: Number(amount), ref, at });
+  if (liveops.state.auctionRefunds.length > 500) {
+    liveops.state.auctionRefunds.splice(0, liveops.state.auctionRefunds.length - 500);
+  }
+}
+
+/** 退还上一买家；解析不到玩家时先记待退款，避免金币凭空消失。 */
+function refundBidder(pid, amount, ref, at = Date.now()) {
+  const amt = Math.max(0, Math.trunc(Number(amount) || 0));
+  if (!pid || !amt) return { ok: true, skipped: true };
+  const p = resolvePlayer(pid);
+  if (!p) {
+    recordPendingRefund(pid, amt, ref, at);
+    return { ok: false, reason: 'player_missing', pending: true };
+  }
+  grantGold(p, amt, { reason: 'auction_bid_refund', ref });
+  return { ok: true, player: p };
+}
+
+/** 卖家到账净额 + 5% 税入国库（无国家则系统回收）。 */
+function settleProceeds(seller, gross, ref) {
+  const tax = Math.max(0, Math.floor(gross * TAX_RATE));
+  const net = Math.max(0, gross - tax);
+  grantGold(seller, net, { reason: 'auction_settle', ref: `${ref}:net` });
+  if (tax > 0) {
+    const nation = social.nationOf(seller);
+    if (nation) social.collectTax(nation.id, tax);
+  }
+  return { tax, net };
+}
+
+export function list({ status = 'open', now = Date.now() } = {}) {
+  const at = Number(now) || Date.now();
   return liveops.state.auctions
     .filter(a => status === 'all' || a.status === status)
-    .map(a => ({ ...a }));
+    .map(a => withRemaining(a, at));
 }
 
-export function sell(player, { defId, count = 1, price = 0 } = {}) {
+/**
+ * 上架。默认 fixed 保持原有行为；mode='auction' 时启用竞价字段。
+ * endAt 缺省 now + 24h。
+ */
+export function sell(player, {
+  defId, count = 1, price = 0,
+  mode = 'fixed', startPrice = null, buyoutPrice = null,
+  minIncrement = null, endAt = null, durationMs = null,
+  now = Date.now(),
+} = {}) {
+  const at = Number(now) || Date.now();
   const id = Number(defId) || 0;
   const n = Math.max(1, Math.min(99, Math.trunc(Number(count) || 1)));
-  const p = Math.max(1, Math.trunc(Number(price) || 1));
+  const m = mode === 'auction' ? 'auction' : 'fixed';
+  const basePrice = Math.max(1, Math.trunc(Number(price) || 1));
   const row = items.findInBagByDefId(player, id);
   if (!row || Number(row.count) < n) return { ok: false, reason: 'not_enough_items' };
+  if (typeof items.isTradeable === 'function' && !items.isTradeable(row)) {
+    return { ok: false, reason: 'bound' };
+  }
+
+  let listing;
+  if (m === 'auction') {
+    const start = Math.max(1, Math.trunc(Number(startPrice ?? price) || 1));
+    const inc = Math.max(1, Math.trunc(Number(minIncrement) || Math.max(1, Math.floor(start * 0.05))));
+    let buyout = null;
+    if (buyoutPrice != null && Number(buyoutPrice) > 0) {
+      buyout = Math.max(start, Math.trunc(Number(buyoutPrice)));
+    }
+    const end = endAt != null
+      ? Number(endAt)
+      : at + Math.max(60_000, Math.trunc(Number(durationMs) || DEFAULT_DURATION_MS));
+    if (!Number.isFinite(end) || end <= at) return { ok: false, reason: 'bad_end_at' };
+    listing = {
+      id: nextId(), sellerPid: String(player.id), sellerName: player.name ?? '',
+      defId: id, name: items.catalogDef(id)?.name ?? '', count: n,
+      mode: 'auction', price: start, startPrice: start, buyoutPrice: buyout,
+      minIncrement: inc, endAt: end,
+      bids: [], topBidderPid: null, topBid: null,
+      status: 'open', createdAt: at, soldAt: null, buyerPid: null,
+    };
+  } else {
+    const end = endAt != null
+      ? Number(endAt)
+      : at + (Math.trunc(Number(durationMs) || 0) > 0 ? Math.trunc(Number(durationMs)) : DEFAULT_DURATION_MS);
+    if (!Number.isFinite(end) || end <= at) return { ok: false, reason: 'bad_end_at' };
+    listing = {
+      id: nextId(), sellerPid: String(player.id), sellerName: player.name ?? '',
+      defId: id, name: items.catalogDef(id)?.name ?? '', count: n,
+      mode: 'fixed', price: basePrice, startPrice: null, buyoutPrice: null,
+      minIncrement: null, endAt: end,
+      bids: [], topBidderPid: null, topBid: null,
+      status: 'open', createdAt: at, soldAt: null, buyerPid: null,
+    };
+  }
+
   if (!items.removeItem(player, row.uid, n)) return { ok: false, reason: 'remove_failed' };
   items.syncPlayerRows(player);
-  const listing = {
-    id: nextId(), sellerPid: String(player.id), sellerName: player.name ?? '',
-    defId: id, name: items.catalogDef(id)?.name ?? '', count: n, price: p,
-    status: 'open', createdAt: Date.now(), soldAt: null, buyerPid: null,
-  };
   liveops.state.auctions.push(listing);
   if (liveops.state.auctions.length > 500) liveops.state.auctions.splice(0, liveops.state.auctions.length - 500);
-  liveops.audit({ actor: String(player.id), action: 'auction_sell', pid: player.id, detail: { listingId: listing.id } });
+  liveops.audit({ actor: String(player.id), action: 'auction_sell', pid: player.id, detail: { listingId: listing.id, mode: listing.mode } });
   liveops.save();
-  return { ok: true, listing };
+  return { ok: true, listing: withRemaining(listing, at) };
 }
 
-export function buy(buyer, seller, listingId, { ref = null } = {}) {
-  const a = liveops.state.auctions.find(x => String(x.id) === String(listingId));
+/** 固定价购买（保持原行为）；竞价单请走 bid / buyout。 */
+export function buy(buyer, seller, listingId, { ref = null, now = Date.now() } = {}) {
+  const at = Number(now) || Date.now();
+  const a = findListing(listingId);
   if (!a || a.status !== 'open') return { ok: false, reason: 'not_found' };
+  if (modeOf(a) === 'auction') return { ok: false, reason: 'use_bid_or_buyout' };
+  if (a.endAt != null && at > Number(a.endAt)) return { ok: false, reason: 'expired' };
   if (String(a.sellerPid) === String(buyer.id)) return { ok: false, reason: 'own_listing' };
   if (!seller) return { ok: false, reason: 'seller_missing' };
   const tax = Math.max(0, Math.floor(a.price * TAX_RATE));
-  const net = Math.max(0, a.price - tax);
   const transfer = transferGold(buyer, seller, a.price, {
     reason: 'auction_buy', ref: ref ?? `auction:${a.id}`,
   });
   if (!transfer.ok) return { ok: false, reason: transfer.reason, gold: goldOf(buyer) };
-  // 卖家实际到手是 net，把差额从卖家扣回（简化：再记一笔税）
+  // 卖家实际到手是 net，把差额从卖家扣回（再记一笔税），税入卖家国家国库。
+  let taxCollected = 0;
   if (tax > 0) {
-    spendGold(seller, tax, { reason: 'auction_tax', ref: `auction_tax:${a.id}` });
+    const paid = spendGold(seller, tax, { reason: 'auction_tax', ref: `auction_tax:${a.id}` });
+    if (paid.ok) {
+      taxCollected = tax;
+      const nation = social.nationOf(seller);
+      if (nation) social.collectTax(nation.id, tax);
+    }
   }
   items.addItem(buyer, a.defId, a.count);
   items.syncPlayerRows(buyer);
   a.status = 'sold';
-  a.soldAt = Date.now();
+  a.soldAt = at;
   a.buyerPid = String(buyer.id);
-  liveops.audit({ actor: String(buyer.id), action: 'auction_buy', pid: buyer.id, detail: { listingId: a.id, price: a.price, tax } });
+  a.finalPrice = a.price;
+  a.settledBy = 'buy';
+  liveops.audit({ actor: String(buyer.id), action: 'auction_buy', pid: buyer.id, detail: { listingId: a.id, price: a.price, tax: taxCollected } });
   liveops.save();
-  return { ok: true, listing: { ...a }, tax, net, gold: goldOf(buyer) };
+  return { ok: true, listing: { ...a }, tax: taxCollected, net: Math.max(0, a.price - taxCollected), gold: goldOf(buyer) };
 }
 
-export function cancel(player, listingId) {
-  const a = liveops.state.auctions.find(x => String(x.id) === String(listingId));
+/**
+ * 竞价。出价即扣金币；被超价时上一买家自动退款。
+ * 出价达到一口价时自动按一口价成交。
+ */
+export function bid(bidder, listingId, amount, { now = Date.now() } = {}) {
+  const at = Number(now) || Date.now();
+  const a = findListing(listingId);
+  if (!a || a.status !== 'open') return { ok: false, reason: 'not_found' };
+  if (modeOf(a) !== 'auction') return { ok: false, reason: 'not_auction' };
+  if (String(a.sellerPid) === String(bidder.id)) return { ok: false, reason: 'own_listing' };
+  if (a.endAt != null && at >= Number(a.endAt)) return { ok: false, reason: 'expired' };
+  const amt = Math.trunc(Number(amount) || 0);
+  if (amt <= 0) return { ok: false, reason: 'bad_amount' };
+  const prevTop = Math.max(0, Math.trunc(Number(a.topBid) || 0));
+  const isTop = a.topBidderPid && String(a.topBidderPid) === String(bidder.id);
+  const minBid = prevTop > 0
+    ? prevTop + Math.max(1, Math.trunc(Number(a.minIncrement) || 1))
+    : Math.max(1, Math.trunc(Number(a.startPrice ?? a.price) || 1));
+  if (amt < minBid) return { ok: false, reason: 'bid_too_low', minBid };
+
+  // 一口价：达到即成交。
+  if (a.buyoutPrice != null && amt >= Number(a.buyoutPrice)) {
+    return buyout(bidder, a.id, { now: at });
+  }
+
+  const due = isTop ? Math.max(0, amt - prevTop) : amt;
+  if (due > 0) {
+    const pay = spendGold(bidder, due, {
+      reason: 'auction_bid',
+      ref: `auction_bid:${a.id}:${(a.bids || []).length}:${at}`,
+    });
+    if (!pay.ok) return { ok: false, reason: pay.reason || 'insufficient_gold', gold: goldOf(bidder) };
+  }
+
+  let refundedPid = null;
+  let refundedAmount = 0;
+  if (prevTop > 0 && a.topBidderPid && !isTop) {
+    refundedPid = String(a.topBidderPid);
+    refundedAmount = prevTop;
+    refundBidder(refundedPid, prevTop, `auction_refund:${a.id}:${(a.bids || []).length}`, at);
+  }
+
+  a.bids ||= [];
+  a.bids.push({ pid: String(bidder.id), amount: amt, at });
+  a.topBidderPid = String(bidder.id);
+  a.topBid = amt;
+  liveops.audit({
+    actor: String(bidder.id), action: 'auction_bid', pid: bidder.id,
+    detail: { listingId: a.id, amount: amt, refundedPid, refundedAmount },
+  });
+  liveops.save();
+  return {
+    ok: true,
+    listing: withRemaining(a, at),
+    bid: amt,
+    topBid: amt,
+    minNext: amt + Math.max(1, Math.trunc(Number(a.minIncrement) || 1)),
+    refundedPid,
+    refundedAmount,
+    gold: goldOf(bidder),
+  };
+}
+
+/**
+ * 一口价直接成交。若买家当前就是最高出价者，只补差价；
+ * 若已有其他买家，其冻结金币自动退回。
+ */
+export function buyout(buyer, listingId, { now = Date.now() } = {}) {
+  const at = Number(now) || Date.now();
+  const a = findListing(listingId);
+  if (!a || a.status !== 'open') return { ok: false, reason: 'not_found' };
+  if (modeOf(a) !== 'auction') return { ok: false, reason: 'not_auction' };
+  if (String(a.sellerPid) === String(buyer.id)) return { ok: false, reason: 'own_listing' };
+  if (a.endAt != null && at >= Number(a.endAt)) return { ok: false, reason: 'expired' };
+  const price = Math.max(0, Math.trunc(Number(a.buyoutPrice) || 0));
+  if (!price) return { ok: false, reason: 'no_buyout' };
+  const seller = resolvePlayer(a.sellerPid);
+  if (!seller) return { ok: false, reason: 'seller_missing' };
+
+  const prevTop = Math.max(0, Math.trunc(Number(a.topBid) || 0));
+  const isTop = a.topBidderPid && String(a.topBidderPid) === String(buyer.id);
+  const due = isTop ? Math.max(0, price - prevTop) : price;
+  if (due > 0) {
+    const pay = spendGold(buyer, due, {
+      reason: 'auction_buyout',
+      ref: `auction_buyout:${a.id}:${at}`,
+    });
+    if (!pay.ok) return { ok: false, reason: pay.reason || 'insufficient_gold', gold: goldOf(buyer) };
+  }
+
+  let refundedPid = null;
+  let refundedAmount = 0;
+  if (prevTop > 0 && a.topBidderPid && !isTop) {
+    refundedPid = String(a.topBidderPid);
+    refundedAmount = prevTop;
+    refundBidder(refundedPid, prevTop, `auction_refund:${a.id}:buyout`, at);
+  }
+
+  const { tax, net } = settleProceeds(seller, price, `auction_buyout:${a.id}`);
+  items.addItem(buyer, a.defId, a.count);
+  items.syncPlayerRows(buyer);
+  a.status = 'sold';
+  a.soldAt = at;
+  a.buyerPid = String(buyer.id);
+  a.finalPrice = price;
+  a.settledBy = 'buyout';
+  liveops.audit({
+    actor: String(buyer.id), action: 'auction_buyout', pid: buyer.id,
+    detail: { listingId: a.id, price, tax, refundedPid, refundedAmount },
+  });
+  liveops.save();
+  return {
+    ok: true,
+    listing: withRemaining(a, at),
+    tax,
+    net,
+    refundedPid,
+    refundedAmount,
+    gold: goldOf(buyer),
+  };
+}
+
+export function cancel(player, listingId, { now = Date.now() } = {}) {
+  const at = Number(now) || Date.now();
+  const a = findListing(listingId);
   if (!a || a.status !== 'open') return { ok: false, reason: 'not_found' };
   if (String(a.sellerPid) !== String(player.id)) return { ok: false, reason: 'not_owner' };
+  if (modeOf(a) === 'auction' && Array.isArray(a.bids) && a.bids.length > 0) {
+    return { ok: false, reason: 'has_bids' };
+  }
   items.addItem(player, a.defId, a.count);
   items.syncPlayerRows(player);
   a.status = 'cancelled';
-  a.cancelledAt = Date.now();
+  a.cancelledAt = at;
   liveops.save();
   return { ok: true, listing: { ...a } };
+}
+
+/**
+ * 到期结算：
+ *  - 无出价 → 物品退回卖家，状态 expired；
+ *  - 有出价 → 最高价成交，卖家拿净额，5% 税入卖家国家国库。
+ */
+export function settleExpired(now = Date.now()) {
+  const at = Number(now) || Date.now();
+  const settled = [];
+  for (const a of liveops.state.auctions) {
+    if (a.status !== 'open') continue;
+    if (a.endAt == null || at < Number(a.endAt)) continue;
+    if (modeOf(a) === 'auction' && a.topBidderPid && Number(a.topBid) > 0) {
+      const buyer = resolvePlayer(a.topBidderPid);
+      const seller = resolvePlayer(a.sellerPid);
+      if (!buyer || !seller) {
+        settled.push({
+          ok: false, listingId: a.id, reason: !buyer ? 'buyer_missing' : 'seller_missing',
+          sellerPid: a.sellerPid, buyerPid: a.topBidderPid,
+        });
+        continue;
+      }
+      const price = Math.max(0, Math.trunc(Number(a.topBid) || 0));
+      const { tax, net } = settleProceeds(seller, price, `auction_settle:${a.id}`);
+      items.addItem(buyer, a.defId, a.count);
+      items.syncPlayerRows(buyer);
+      a.status = 'sold';
+      a.soldAt = at;
+      a.buyerPid = String(buyer.id);
+      a.finalPrice = price;
+      a.settledBy = 'expire';
+      settled.push({
+        ok: true, listingId: a.id, outcome: 'sold',
+        sellerPid: String(a.sellerPid), buyerPid: String(buyer.id),
+        price, tax, net,
+      });
+      liveops.audit({
+        actor: 'system', action: 'auction_settle', pid: buyer.id,
+        detail: { listingId: a.id, price, tax },
+      });
+    } else {
+      const seller = resolvePlayer(a.sellerPid);
+      if (!seller) {
+        settled.push({ ok: false, listingId: a.id, reason: 'seller_missing', sellerPid: a.sellerPid });
+        continue;
+      }
+      items.addItem(seller, a.defId, a.count);
+      items.syncPlayerRows(seller);
+      a.status = 'expired';
+      a.expiredAt = at;
+      a.settledBy = 'expired';
+      settled.push({
+        ok: true, listingId: a.id, outcome: 'expired',
+        sellerPid: String(a.sellerPid), buyerPid: null,
+      });
+      liveops.audit({
+        actor: 'system', action: 'auction_expire', pid: seller.id,
+        detail: { listingId: a.id },
+      });
+    }
+  }
+  if (settled.length) liveops.save();
+  return { ok: true, settled };
+}
+
+export function bidHistory(listingId) {
+  const a = findListing(listingId);
+  if (!a) return [];
+  return (Array.isArray(a.bids) ? a.bids : []).map(b => ({ ...b }));
 }

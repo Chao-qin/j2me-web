@@ -37,8 +37,10 @@ EMPIRE_CONTENT_FILE=content/world.v2.json npm run dev
   `catalogs.monsterGroups` 加组 → 地图 `placements.mobs` 摆位置。
 - **加任务**：`catalogs.quests` 加定义（奖励物品/技能必须存在）→
   NPC `questIds` 关联（可选）→ 新角色自动接取用 `playerDefaults.quests`。
-- **加活动**：`catalogs.activities` 加定义；`action.command=4` 表示走
-  `ce type15` 的 id 动作；`reward` 支持经验/金币/物品/技能。
+- **加活动**：`catalogs.activities` 加定义；**id 必须 >= 10000**
+  （客户端 `ai.n()` 阈值），否则活动窗只会显示 Event Details。
+  `action.command` 仅作展示/扩展，客户端「Enter event map」发的是
+  `ce type4`，服务端按行里的目标 id 执行；`reward` 支持经验/金币/物品/技能。
 - **加商店**：`catalogs.items` 先有物品 → `catalogs.shops.items` 引用，
   `stock/restockSec` 控制限购补货。
 - **加地图**：复制一张 map，改 `id/name/grid/world/placements`，再配 portal。

@@ -387,3 +387,27 @@ Seed 不符会写 `battleLogOf(pid).reason='seed'` / `seedMismatch=true`，默�
 原始客户端后续请求只带 pid，不带 key。服务端用 r60/r54 的登录 IP + r63/r65 的
 key/IP 绑定 pid；带 pid 的写操作要求 key 匹配或同 IP。`EMPIRE_AUTH_MODE`
 可设为 `strict|warn|off`。这是内部演示级保护，不是完整的 token 鉴权。
+
+### 10.4 ce 动作命令（12-12 按反编译修正）
+
+| 命令 | 真实语义 | 证据 |
+|---|---|---|
+| `ce type4` | 活动窗「Enter event map」：`e=行.f`、`f=行.g`、`m=行.e`（目标 id） | ce.java:600 / cq.java:78 / bi.java:16714 |
+| `ce type14` | 背包镜像：`e`=动作、`f`=数量、`g`=槽位、`m`=物品 id | ce.java:1484-1640 |
+| `ce type15 e=3` | 学/升级技能：`j`=技能 id、`f`=等级 | ce.java:1290+ |
+| `ce type15 e=6` | 商店购买：`j`=物品 id、`f`=数量 | ce.java:1395+ |
+| `ce type15 e=4` | 宠物技能菜单（不是活动入口） | bi.java:16657 |
+
+> 旧实现把 `type15 e=4` 当活动入口、把 `type4` 当自造动作码，两者都不可达/会误分发。
+> 现在服务端只按 `type4.m` 在活动/任务 id 命名空间分发。
+
+`&cmd=` / `&msg=`（r12/r15）：客户端按钮的主要入口，见 `server/src/xcommands.js`。
+命令名来自 t4 字符串表（357-374、747、750、762）与客户端字面量
+（`xachievereward` / `xapplymatch` / `xread_mail` / `xsettitle` / `xenter` 等）。
+未知命令返回 `{ok:false,reason:'unknown_command'}`，不再静默丢弃。
+
+r91 补充：详情请求是 `r=91&aid=..&op=1/2/3`；活动 id 必须 `>=10000`
+（`ai.n()` 阈值），否则客户端把它当普通条目。r91 只放活动，任务走 NPC/r107。
+r47 是比武/竞技场对手列表，邮件列表走 `r20 type=100`。
+r94：`op=1` 买、`op=2` 卖、`op=3` 拍卖购买（`mid`/`pos`）、`op=4` 撤单、
+`op=5` 服务端扩展上架。

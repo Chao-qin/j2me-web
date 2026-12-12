@@ -1,7 +1,138 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { splitPlayer, joinPlayer, PlayerRepository } from '../src/db/repository.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  splitPlayer, joinPlayer, PlayerRepository, mapAccountRow, toAccountRow,
+} from '../src/db/repository.js';
 import { AccountStore } from '../src/accounts.js';
+
+function fakeRepo(overrides = {}) {
+  return {
+    savedAccounts: [],
+    savedPlayers: [],
+    deleted: [],
+    async loadAll() {
+      return {
+        accounts: {}, players: [], nextUid: 1, nextPlayerId: 1,
+        rows: { accounts: 0, players: 0 },
+        ...overrides.snapshot,
+      };
+    },
+    async saveAccounts(list) { this.savedAccounts.push(...list); return list.length; },
+    async savePlayers(list) { this.savedPlayers.push(...list); return list.length; },
+    async deletePlayers(ids) { this.deleted.push(...ids); return ids.length; },
+    ...overrides,
+  };
+}
+
+test('账号行映射：role/banned/banReason 双向映射（纯函数，不依赖 PG）', () => {
+  const acc = {
+    un: 'alice', uid: '7', salt: 's', pwdHash: 'h', key: 'k',
+    role: 'admin', banned: true, banReason: '作弊', createdAt: 11, lastLoginAt: 22,
+  };
+  const row = toAccountRow(acc);
+  assert.equal(row.un, 'alice');
+  assert.equal(row.pwd_hash, 'h');
+  assert.equal(row.session_key, 'k');
+  assert.equal(row.role, 'admin');
+  assert.equal(row.banned, true);
+  assert.equal(row.ban_reason, '作弊');
+
+  const back = mapAccountRow(row);
+  assert.equal(back.uid, '7');
+  assert.equal(back.pwdHash, 'h');
+  assert.equal(back.key, 'k');
+  assert.equal(back.role, 'admin');
+  assert.equal(back.banned, true);
+  assert.equal(back.banReason, '作弊');
+  assert.equal(back.createdAt, 11);
+  assert.equal(back.lastLoginAt, 22);
+
+  // 老库没有 role 列/值为 NULL：保持空串，交给 roleOf 走环境变量兜底。
+  assert.equal(mapAccountRow({ uid: 1 }).role, '');
+  assert.equal(mapAccountRow({ uid: 1 }).banned, false);
+  assert.equal(mapAccountRow({ uid: 1 }).banReason, '');
+  assert.equal(toAccountRow({ uid: '1', role: '' }).role, null);
+});
+
+test('loadAll 回载 role/banned/banReason；saveAccounts 写入并 upsert 这些列', async () => {
+  const accountRow = {
+    un: 'bob', uid: 9, salt: 's', pwd_hash: 'h', session_key: 'k',
+    role: 'cs', banned: true, ban_reason: 'spam', created_at: 1, last_login_at: 2,
+  };
+  const db = {
+    async query(sql) {
+      if (sql.includes('FROM accounts')) return { rows: [accountRow], rowCount: 1 };
+      if (sql.includes('FROM players')) return { rows: [], rowCount: 0 };
+      throw new Error(`unexpected query: ${sql}`);
+    },
+  };
+  const repo = new PlayerRepository(db);
+  const snap = await repo.loadAll();
+  assert.equal(snap.accounts.bob.role, 'cs');
+  assert.equal(snap.accounts.bob.banned, true);
+  assert.equal(snap.accounts.bob.banReason, 'spam');
+
+  const calls = [];
+  const txDb = {
+    async query() { return { rows: [], rowCount: 0 }; },
+    async withTx(fn) {
+      return fn({ query: async (text, params) => { calls.push({ text, params }); } });
+    },
+  };
+  const txRepo = new PlayerRepository(txDb);
+  await txRepo.saveAccounts([{
+    un: 'bob', uid: '9', salt: 's', pwdHash: 'h', key: 'k',
+    role: 'admin', banned: true, banReason: 'bad', createdAt: 1, lastLoginAt: 2,
+  }]);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].text, /role/);
+  assert.match(calls[0].text, /ban_reason/);
+  assert.match(calls[0].text, /role = EXCLUDED\.role/);
+  assert.match(calls[0].text, /banned = EXCLUDED\.banned/);
+  assert.match(calls[0].text, /ban_reason = EXCLUDED\.ban_reason/);
+  assert.deepEqual(calls[0].params.slice(5, 8), ['admin', true, 'bad']);
+});
+
+test('删除角色：removePlayer 后 flushNow 调 repo.deletePlayers，失败可重试', async () => {
+  const store = new AccountStore('/tmp/emp-del-' + Date.now());
+  const acc = store.findOrCreate('delete-me', 'pw');
+  const p = store.createPlayer(acc.uid, '待删角色').player;
+  const repo = fakeRepo();
+  await store.attachDatabase(repo);       // 空库：把本地数据迁进去
+  await store.flushNow();
+
+  store.removePlayer(p.id);
+  assert.equal(store.stats().dirty.deleted, 1);
+  const r = await store.flushNow();
+  assert.equal(r.deleted, 1);
+  assert.deepEqual(repo.deleted, [String(p.id)]);
+  assert.equal(store.stats().dirty.deleted, 0);
+  assert.equal(store.findPlayer(p.id), null);
+
+  // 落库失败时待删标记要放回去，下一轮还能重试。
+  const failing = fakeRepo({ deletePlayers: async () => { throw new Error('pg down'); } });
+  const store2 = new AccountStore('/tmp/emp-del2-' + Date.now());
+  const acc2 = store2.findOrCreate('delete-me-2', 'pw');
+  const p2 = store2.createPlayer(acc2.uid, '待删角色2').player;
+  await store2.attachDatabase(failing);
+  store2.removePlayer(p2.id);
+  await assert.rejects(store2.flushNow(), /pg down/);
+  assert.equal(store2.stats().dirty.deleted, 1);
+});
+
+test('删除角色：无 PG 时 JSON 落盘，重新加载后不再存在', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'emp-json-del-'));
+  const store = new AccountStore(dir);
+  const acc = store.findOrCreate('json-del', 'pw');
+  const p = store.createPlayer(acc.uid, 'JSON待删').player;
+  store.removePlayer(p.id);
+  const reloaded = new AccountStore(dir);
+  assert.equal(reloaded.findPlayer(p.id), null);
+  assert.equal(reloaded.state.players.some(x => x.name === 'JSON待删'), false);
+});
 
 test('角色拆分：热点列进列，其余进 jsonb，派生行不进库', () => {
   const p = {
