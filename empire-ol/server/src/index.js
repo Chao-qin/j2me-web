@@ -385,6 +385,7 @@ if (isMain) {
   // EMPIRE_PG_URL 形如 postgres://user:pass@host:port/db
   let db = null;
   let ticker = null;
+  let tickRepo = null;
   try {
     db = await createDb({ connectionString: process.env.EMPIRE_PG_URL });
   } catch (e) {
@@ -393,6 +394,7 @@ if (isMain) {
   }
   if (db?.ok) {
     const repo = new PlayerRepository(db);
+    tickRepo = repo;
     await accounts.attachDatabase(repo);
     await liveops.attachRepo(repo);
     console.log('[db] persisted players:', accounts.stats().players);
@@ -415,21 +417,23 @@ if (isMain) {
     process.on('SIGTERM', graceful);
     process.on('beforeExit', () => { accounts.flushNow().catch(() => {}); });
     // tick：战斗超时 / 会话清理 / 写后缓存刷盘 / 在线位置落库
-    // 拍卖到期结算需要按 pid 找回买卖双方（退金币/发货），注入账号查询。
-    auction.setPlayerResolver?.(id => accounts.findPlayer(id));
-    mailbox.setPlayerResolver?.(id => accounts.findPlayer(id));
-    ticker = startTick({
-      deps: {
-        battles, sessions, accounts, positions, repo,
-        settleAuctions: now => auction.settleExpired(now),
-        advanceWars: now => social.advanceWars(now),
-      },
-      onError: e => console.warn('[tick]', String(e.message || e)),
-    });
-    console.log(`[tick] started, interval=${process.env.EMPIRE_TICK_MS || 1000}ms`);
   } else {
     console.warn('[db] 未连接 PostgreSQL，回落到 JSON 落盘（backend=json）');
   }
+
+  // 时间驱动逻辑不依赖 PG：拍卖到期、国家战争状态机、战斗超时、会话清理
+  // 在 JSON 模式也必须跑（旧实现把 tick 写在 PG 分支里，单机模式永远不结算）。
+  auction.setPlayerResolver?.(id => accounts.findPlayer(id));
+  mailbox.setPlayerResolver?.(id => accounts.findPlayer(id));
+  ticker = startTick({
+    deps: {
+      battles, sessions, accounts, positions, repo: tickRepo,
+      settleAuctions: now => auction.settleExpired(now),
+      advanceWars: now => social.advanceWars(now),
+    },
+    onError: e => console.warn('[tick]', String(e.message || e)),
+  });
+  console.log(`[tick] started, interval=${process.env.EMPIRE_TICK_MS || 1000}ms`);
 
   const server = createServer(config);
   server.listen(config.port, config.host, () => {

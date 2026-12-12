@@ -39,6 +39,20 @@ test('竞技场报名配对后，下一次心跳推 head=35 开局', () => {
   assert.equal(hb.readInt16BE(1), 1, 'status=1');
 });
 
+test('r15 的 d（ce.c）也会分发活动/背包命令', () => {
+  const { pid, player } = newPlayer('move-act');
+  const head = Buffer.alloc(4);
+  head.writeInt32BE(Number(pid), 0);
+  const rec = Buffer.alloc(8);
+  rec[0] = 4;                        // ce type4
+  rec.writeInt32BE(10002, 1);        // m = 活动 id（offsets 5..8）
+  const d = Buffer.concat([head, rec]).toString('hex');
+  const before = Number(player.gold) || 0;
+  handleMove({ pid, map: String(map.id), d });
+  assert.equal(player.activities?.['10002']?.state, 'claimed');
+  assert.ok(Number(player.gold) > before);
+});
+
 test('V2 的 npcs 摆放会生成 ba 实体（带对话/选项）', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'empire-npc-ba-'));
   fs.writeFileSync(path.join(dir, 'world.json'), fs.readFileSync(PACK));
