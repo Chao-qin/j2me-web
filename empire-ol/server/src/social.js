@@ -5,6 +5,18 @@
 // 好友先做「直接添加/删除」（原版申请/审批流程未逆向完整）。
 import { liveops } from './liveopsStore.js';
 import { spendGold, grantGold, goldOf } from './economy.js';
+import * as push from './push.js';
+
+/**
+ * 长线事件 → 客户端定向通知（r13 bit1024，见 push.js）。
+ * 公会科技/国家战争原本只有 HTTP API，玩家在游戏里完全看不见结果；
+ * 这里把已验证可用的通知通道接上。推送失败不影响业务，整体吞异常。
+ */
+function announce(pids, text, name) {
+  for (const pid of new Set((pids || []).map(String))) {
+    try { push.notify(pid, text, { name }); } catch { /* 忽略 */ }
+  }
+}
 
 // ── 公会科技定义 ────────────────────────────────────────────────────
 // 每项 0..10 级，研究立即扣公会资金 + 个人贡献并生效（不排队）。
@@ -359,6 +371,7 @@ export function researchTech(player, key, levels = 1) {
   g.funds -= needFunds;
   g.donation[pid] = contribution - needContribution;
   g.tech[key] = current + n;
+  announce(g.members, `公会科技「${def.name || key}」升到 ${g.tech[key]} 级`, '公会');
   liveops.audit({
     actor: pid, action: 'guild_research', pid,
     detail: { guildId: g.id, tech: key, from: current, to: g.tech[key], needFunds, needContribution },
@@ -839,6 +852,11 @@ export function settleWar(warId, winnerNationId, { now = Date.now() } = {}) {
   reports.push({ ...war.report });
   if (reports.length > 200) reports.splice(0, reports.length - 200);
   syncNationWar(war);
+  // ★ 结果落到游戏内：原版没有国战窗口，先用 r13 定向通知把胜/负送到两端，
+  //   详细战报仍可从 /api 或 r83/r84/r85 取。
+  announce(wn.members, `国战 #${war.id} 获胜，${payout} 金币并入国库`, '国战');
+  announce(liveops.state.nations[String(loser)]?.members,
+    `国战 #${war.id} 失利，储备金 ${payout} 金币被对方夺取`, '国战');
   liveops.audit({
     actor: 'system', action: 'nation_settle_war', pid: null,
     detail: { warId: war.id, winner, loser, payout },

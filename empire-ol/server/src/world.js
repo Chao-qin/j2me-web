@@ -359,7 +359,10 @@ function secondMap() {
   m.bas = [
     { id: 8102, name: '守林人', kind: 0, type: 1, x: 5, y: 5, b: 0, J: true, F: true,
       sprite: 212, d: '守林人', e: '与守林人对话', f: '林子深处的野猪最近很凶，当心点。',
-      g: '外域不太平，往东走就是野猪林。' },
+      g: '外域不太平，往东走就是野猪林。',
+      // ★ 12-13：options 的 id 必须是本图**怪物组 id**（客户端选中后执行 ai.C(p)，
+      //   bp.java:285-296），q 必须为 0（否则走 az.h 任务状态位闸门被吞掉）。
+      options: [{ id: 3, name: '野猪林·挑战', q: 0, r: 0 }], actions: [], extra: [] },
   ];
   m.mobs = [
     { id: 2001, name: '野猪', sprite: 701, range: 1, x: 9, y: 7, level: 4, groupId: 3, w: 1 },
@@ -385,6 +388,45 @@ function defaultState() {
 // V2: 全局 catalogs + 地图 placements 引用；运行时仍是 v1 结构，handler 无需改动。
 function isWorldV2(s) {
   return !!s && typeof s === 'object' && s.version === 2 && s.catalogs && Array.isArray(s.maps);
+}
+
+/**
+ * NPC 菜单条目 → 线上 ba 的 options / extra 两组。
+ *
+ * ★ 12-13 复核修正（bp.java:877-905 / bp.java:285-296 / bp.java:1394 / az.java:426）：
+ *   - **options**（线上 ba.o/p/q/r）是客户端 **type-31 菜单节点**：
+ *       选中后执行 `ai.C(p)`（bp.java:285-296）→ p 被当作**怪物组 id**，
+ *       经 ce type50 进场握手开战；所以 p 里绝不能放商店/任务/活动 id。
+ *       条目可用条件 `ba.b(ba,n)`：p>0 且 o 文本非空（ba.java:403-418）。
+ *       可见性闸门 `bp.a(q,r)`：`q == 0` 恒可见，否则 `az.h(q) == r`（bp.java:1394），
+ *       而 `az.h` 读的是客户端任务状态位图（az.java:426，越界返回 -1）——
+ *       旧实现把 q 当「语义标记」填 1/2/3，就是把条目挂在不存在/错位的任务位上，
+ *       菜单要么空白，要么点下去拿商店 id 去开战。这就是「NPC 菜单是死的」的真因，
+ *       而不是字段顺序错（baSegment 与 ba.a(dis,1) 是逐字节吻合的，
+ *       见 test/npc-menu.test.js 的对拍）。
+ *   - **extra**（线上 ba.s/t/u/v）是 **type-40 节点** → `bi.a(t)` 的
+ *     内置窗口分发表（bi.java:5605+，代号表见 PROTOCOL.md §12.3）。
+ *
+ * 内容包字段：`attackGroupIds`（可打的怪物组）、`windows`（[{name, code, u?, v?}]）。
+ */
+export function npcMenuRows(d = {}, cat = {}) {
+  const find = (list, id) => (list || []).find(x => Number(x.id) === Number(id));
+  const options = [];
+  for (const gid of d.attackGroupIds || []) {
+    const g = find(cat.monsterGroups, gid);
+    if (!g) continue;
+    options.push({ id: Number(g.id), name: g.name || d.attackLabel || '挑战', q: 0, r: 0 });
+  }
+  const extra = [];
+  for (const w of d.windows || []) {
+    const code = Number(w.code ?? w.t) || 0;
+    if (code <= 0 || !w.name) continue;             // ba.c(ba,n) 要求 t>0 且文本非空
+    extra.push({ name: String(w.name), id: code, u: Number(w.u) || 0, v: Number(w.v) || 0 });
+  }
+  // 显式覆盖（老内容包直接写 options/extra 时保持原样）
+  if (d.options?.length) options.splice(0, options.length, ...d.options);
+  if (d.extra?.length) extra.splice(0, extra.length, ...d.extra);
+  return { options, extra };
 }
 
 function shopItemsFor(mapId, catalogs) {
@@ -448,17 +490,14 @@ function denormalizeV2(content) {
         if (npcInObjects.has(Number(p.npcId))) continue;
         const d = byId(cat.npcs, p.npcId);
         if (!d) continue;
-        const options = [];
-        if (d.shopId) options.push({ id: Number(d.shopId), name: '商店', q: 1, r: 0 });
-        for (const qid of d.questIds || []) options.push({ id: Number(qid), name: '任务', q: 2, r: 0 });
-        for (const aid of d.activityIds || []) options.push({ id: Number(aid), name: '活动', q: 3, r: 0 });
+        const { options, extra } = npcMenuRows(d, cat);
         map.bas.push({
           id: Number(d.id) || Number(p.npcId), name: d.name ?? '', kind: 0,
           type: d.type ?? 0, x: p.x, y: p.y, b: 0, J: true, F: true,
           sprite: d.sprite ?? d.modelId ?? 0,
           d: d.dialogue?.d ?? '', e: d.dialogue?.e ?? '', f: d.dialogue?.f ?? '', g: d.dialogue?.g ?? '',
           shopId: d.shopId, questIds: d.questIds || [], activityIds: d.activityIds || [],
-          options, actions: [], extra: [],
+          options, actions: d.actions || [], extra,
         });
       }
       // ba 物件（NPC + 可复用交互物）
@@ -466,11 +505,16 @@ function denormalizeV2(content) {
         if (o.kind === 'npc') {
           const d = byId(cat.npcs, o.refId);
           if (!d) continue;
+          // ★ 同一个 NPC 可能同时出现在 placements.npcs 与 placements.objects(kind=npc)，
+          //   上面会跳过前者、只走这里，所以菜单条目必须在这里同样生成，
+          //   否则 attackGroupIds/windows 在真实内容包里根本不生效。
+          const menu = npcMenuRows(d, cat);
           map.bas.push({
             id: d.id, name: d.name, kind: 0, type: d.type ?? 0, x: o.x, y: o.y,
             b: 0, J: true, F: true, sprite: d.sprite,
             d: d.dialogue?.d ?? '', e: d.dialogue?.e ?? '', f: d.dialogue?.f ?? '', g: d.dialogue?.g ?? '',
             shopId: d.shopId, questIds: d.questIds || [], activityIds: d.activityIds || [],
+            options: menu.options, actions: d.actions || [], extra: menu.extra,
           });
         } else {
           const d = byId(cat.objects, o.refId);
@@ -532,8 +576,32 @@ export class WorldStore {
     if (fresh) this.save();
   }
 
-  #loadCustomProps() {
+  /**
+   * 内容漂移检测（12-13 回归调研）。
+   *
+   * ★ 加载优先级是 `EMPIRE_CONTENT_FILE` > `<EMPIRE_DATA_DIR>/world.json` > 内置默认。
+   *   `server/.data/world.json` 一旦存在就是**运行时的权威内容**，会静默压住
+   *   `content/world.v2.json` 的编辑与 `world.js` 内置默认的改动——本轮就踩过两次：
+   *   改了 NPC 菜单条目，r13 里却始终看不到，最后发现加载的是 Dec 7 的旧 dump。
+   *   所以作者内容包更新得更晚时必须提示，别让人对着旧数据调新逻辑。
+   *
+   * @returns {string|null} 提示文案；无漂移时返回 null
+   */
+  driftWarning() {
+    const pack = path.join(HERE, '..', 'content', 'world.v2.json');
+    if (path.resolve(this.file) === path.resolve(pack)) return null;
+    let a; let b;
     try {
+      a = fs.statSync(pack).mtimeMs;
+      b = fs.statSync(this.file).mtimeMs;
+    } catch { return null; }
+    if (a <= b) return null;
+    const age = Math.round((a - b) / 3600_000);
+    return `内容包 ${path.relative(path.join(HERE, '..'), pack)} 比运行内容 ${path.relative(path.join(HERE, '..'), this.file)} 新 ${age}h：`
+      + '运行时以后者为准，改动不会生效。删除旧 dump 或设 EMPIRE_CONTENT_FILE 指向内容包。';
+  }
+
+  #loadCustomProps() {    try {
       const list = JSON.parse(fs.readFileSync(this.customPropsFile, 'utf8'));
       return Array.isArray(list) ? list.filter(p => p && Number.isInteger(Number(p.id))) : [];
     } catch {

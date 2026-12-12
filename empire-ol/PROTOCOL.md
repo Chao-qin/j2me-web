@@ -471,11 +471,11 @@ ce.java:1137-1147 `case 4`：`ai.g(this.l)`（返回 **bx**，见 ai.java:462）
 - 「点了没反应」不是因为会误发攻击，而是 11.2（head 被丢）与 11.5（入口是客户端主动）。
 - 活动 id 走 `m` 分发这条保持不变（activities.js `dispatchCommands`）。
 
-### 11.5 NPC 菜单 / 任务接取入口 [待]
+### 11.5 NPC 菜单 / 任务接取入口 [定，见 §12]
 
-窗口条目的字段顺序、`q/r` 的真实语义仍未在字节码上闭环（ce.java 的窗口载荷是逐 r 各写一套，
-没有统一的行结构）。接任务在 r91/r107 上都不是正解，需要继续从 `ai.n` 的 NPC 段与
-`bi` 的对话分发往下读。**当前状态请当作未验证**，不要据此改服务端字段。
+窗口条目的字段顺序、`q/r` 的语义已在 §12 逐字段核对完成（旧结论「q=1/2/3 是动作语义」是错的）。
+接任务仍未接到 NPC 菜单上：`options` 的 `p` 被客户端当作**怪物组 id**（§12.2），
+放任务 id 会变成「点一下就开战」，所以任务承接仍走 r91/r107 + `chat:pm` 引导。
 
 ### 11.6 背包窗数据源 [待]
 
@@ -489,9 +489,11 @@ ce.java:1280-1299（type15 分支）在本地对背包对象的伪槽位做增�
 `(byte)15/16/17/109` 各扣 `cost * 数量`，学技能用 109，另一分支用 17 —— 即客户端
 **先斩后奏**地扣了它的三种货币。ai.java:1564-1566 又在请求里上传 `15:J / 16:K / 17:L`。
 服务端只扣 `gold` → 客户端本地扣的银/铜与服务端账本不同源，下次全量同步必然回跳。
-可用的纠偏通道（见 11.8）：`xalterplayer <pid> <attr> <value>`。
 
-### 11.8 r13 聊天段同时是「服务端命令推送」通道 [证]
+**唯一可靠的治法是重新下发对应窗口**（r20 背包 / r87 属性 / r94 商店），
+~~用 `xalterplayer` 做数值纠偏~~ —— 11.8 复核后作废，见下。
+
+### 11.8 r13 聊天段同时是「服务端命令推送」通道 [定]
 
 ai.java:4824 解出文本后先问 `bi.a(String)`（bi.java:19212）：以 `xalter` / `xreset` /
 `xfullupdate` / `xenter` / `xnewtopic` 开头的不显示，直接进 `bi.b(String)`（bi.java:19231+）
@@ -499,16 +501,116 @@ ai.java:4824 解出文本后先问 `bi.a(String)`（bi.java:19212）：以 `xalt
 
 | 命令 | 参数 | 效果（行号） |
 |---|---|---|
-| `xalterpet` | pid attr value | `bx.a((byte)attr, value)` 改宠物属性（19249） |
-| `xalterplayer` | pid attr value | 改**任意在线实体**属性，用于纠偏客户端本地值（19256-19268） |
+| `xalterpet` | pid attr value | `bx.a((byte)attr, value)`（19249） |
+| `xalterplayer` | pid attr value | 同上，作用于任意在线实体（19256-19268） |
 | `xalter_playername` | pid name | 改名（19280-19300） |
-| `xalteropenmail` | mailId | 打开邮件窗并拉 `ai.a(bk,bl,mailId)`（19270-19279） |
+| `xalteropenmail` | mailId | 客户端**回头发请求** `r=88&df=0&m1=5&m2=<mailId>`（19270-19279 → ai.java:1648-1652） |
 | `xalter_weather` | n | `af.a = n` 重绘天气（19302-19308） |
 | `xalternextmap` | a b | 预加载下一张图（19310-19316） |
 | `xalter_store_id` | id | 集市窗（j==219）挂上该商店（19318-19330） |
 | `xalter_guide_missionid` | a b | 新手引导任务指针（19243-19247） |
 | `xalter_wedding_ready/state` | n | 婚礼流程弹窗（19332+） |
 
+★ **`xalterplayer/xalterpet` 改不了数值**：`bx.a(byte,int)` @ bx.java:980-998 是个
+三键 switch，只认 `attr=30 → bx.bn`（状态位，见 bx.java:50 判 1/2/5）、
+`attr=32 → bx.bB`（换装外观位图，`bx.j(n)` 按位取，默认 4524361）、
+`attr=113 → bx.bC`，**其它一律 `return false` 什么都不做**。
+金币/经验/属性都不在其中，别拿它做纠偏（服务端已按此拒绝：`push.setAttr` 白名单 30/32/113）。
+
+★ **`xalteropenmail` 依赖邮件 id 是 i32**：`bi.b` 用 `av.a(object[1], 0)` 按整数解析
+（bi.java:19276），而 `mailListResponse` 的 `a` 字段也是 i32。历史上 `mail.js`
+用 `mail_<base36时间>_<seq>` 字符串 id，协议侧再 `replace(/\D/g,'')` 剥数字 →
+base36 时间戳自带数字，会撞号（点 A 读到 B）。现在 id 改为持久化单调整数。
+
+★ **r=88 是弹窗通道，且用 readUTF 而不是打包流**：
+应答解析器 `ai.b(byte[], StringBuffer)` @ ai.java:4155-4168 是
+`[u8 head][i16 status][readUTF 文本]`，`bi.b` case 88（bi.java:7785）把文本
+塞进标题为 `av.d(7)` 的弹窗。所以「打包流=聊天内容段、readUTF=名字与 r88 正文」
+两套编码在同一条链上并存，别混用。
+
 结论：公会科技 / 国家战争 / 拍卖竞价这类「后端已做、客户端没入口」的系统，
-至少 `xalteropenmail`（弹邮件）、`xalter_store_id`（开商店）、`xalterplayer`（数值纠偏）
-是现成可用的推送钩子，不必新造窗口。
+`xalteropenmail`（弹窗）+ `chat:pm`（定向通知）是现成通道；
+`xalter_store_id` 要求集市窗已打开，单独用不上。
+
+## 十二、NPC 菜单文法（12-13 B 线，全部亲验）
+
+### 12.1 `ba` 实体线上格式（r13 bit13 → `ba.a(dis, mask=1)` @ ba.java:137-240）
+
+```
+i16 条数
+每条：
+  i16 bk                      实体 id（客户端 h 表全局注册，别跨图复用）
+  ── mask & 1（bit13 走这条）──
+  utf  bl                     名字
+  i8   bj                     类别：0=NPC、1=怪物（bp.a(ba) 据此决定是否进战节点 31）
+  i8   bp / i8 bq             格子坐标
+  i8   打包：低 4 位 = bo(朝向)、高 4 位 = C
+  i16  bz                     造型/模型 id
+  i8   b                      3 = 可交互/自动贴近
+  i8   J(bool)  ,  i8 (读掉)
+  bool F  ,  bool B
+  i8 w , i8 x , i8 y
+  utf  d                      标题（ba.c 组条目的窗标题，空则回落 av.d(29)）
+  i8 nA → nA×[i16 j][utf i][i16 k][i16 l][i16 m][i8 n]   ← actions 组（type-9 节点）
+  i8 nB → nB×[i16 p][utf o][i16 q][i8 r]                 ← options 组（type-31 节点）
+  i8 nC → nC×[i16 t][utf s][i16 u][i8 v]                 ← extra 组（type-40 节点）
+  utf  e , utf f , utf g      对话三段（e=条目文本、f=正文、g=名牌，B=true 才画）
+  i8 nH → nH×[i16 H][i8][i8][i32][i16][i8][i8][i32][i16][i8][i8][i32][i16][i32][i32]  ← az 掉落/条件
+  ── mask & 2（bit14）──
+  i8 n → n×az（ai.a(dis) 轻量条目，填 ba.c 向量）
+```
+服务端 `protocol.baSegment()` 与此**逐字节吻合**，对拍见 `test/npc-menu.test.js`
+（要求 `consumed === total`）。所以历史上「NPC 菜单是死的」不是格式错。
+
+### 12.2 三组条目在客户端各自做什么（bp.java:835-935）
+
+| 组 | 可见性闸门 | 条目可用条件 | 选中后执行 |
+|---|---|---|---|
+| actions（i/j/k/l/m/n） | `bp.a(m[j], n[j])` | `ba.a(ba,j)` | 建 **type-9** 节点，携带 `(j,k,l)` 三个 short |
+| **options（o/p/q/r）** | `bp.a(q[j], r[j])` | `ba.b(ba,j)`：**p>0 且 o 非空**（ba.java:403-418） | **type-31** → `ai.C(p)`（bp.java:285-296），p 被当作**怪物组 id**，经 ce type50 进场握手开战；返回 0 时把状态切到 27 |
+| extra（s/t/u/v） | `bp.a(u[j], v[j])` | `ba.c(ba,j)`：t>0 且 s 非空 | **type-40** → `bi.a(t)` 内置窗口分发表（见 12.3） |
+
+闸门实现 `bp.a(short s2, byte by2)` @ bp.java:1394-1399：
+`s2 == 0 → 恒可见`，否则 `az.h(s2) == by2`；而 `az.h(n)` @ az.java:426 读的是
+**客户端任务状态位图** `ak[n>>2] >> ((n&3)<<1) & 3`（越界返回 -1）。
+→ 旧实现把 `q` 当「语义标记」填 1/2/3、把商店/任务 id 塞进 `p`：
+要么整条被闸门吞掉（菜单空白），要么点下去拿商店 id 去 `ai.C()` 开战。
+**现在 `q` 一律 0，`p` 只放本图存在的怪物组 id**（`world.npcMenuRows()`）。
+
+### 12.3 `bi.a(short)` 内置窗口代号（bi.java:5605+，已核实部分）
+
+| 代号 | 行为 |
+|---|---|
+| 20 | 开 `w` 窗口（win **19**） |
+| 32 | 开 `s` 窗口（win **128**，条目来自字符串表 `av.ar`） |
+| 33 | 开 `w` 窗口（win **133**） |
+| 34 | 开 `cc` 窗口（win **134**） |
+| 35 | 弹提示文本（`av.d(512)+av.d(958)`） |
+| 38 / 39 | `this.u(0,0)` / `this.u(1,0)` |
+| 40 / 41 / 43 | 发请求 `ai.D()`(r46) / `ai.B()`(r45) / `ai.A()`(r47)，本地状态切到 46/45/47 |
+| 44 | 婚礼列表窗（win **209**） |
+| 45 / 52 | 婚礼竞价/日记窗（win **211**） |
+| 46 | `ai.a((byte)16,0,0,20,0)` 请求 → 状态 40 |
+| 47 / 48 / 51 | 客户端自发 `xwedding_ready` / `xwedding_candy` / `xwedding_restart` |
+| 49 | **家园仓库窗**（win 221，菜单：Browse/Upgrade home warehouse） |
+| 50 | **温泉窗**（win 223，菜单：Upgrade Home Spa / Get spa items） |
+| 其它 | 兜底 `MainMidlet.c.a(t)`；未展开核实的代号（23/25/26/36/37/42/33…）用前必须自己读一遍 |
+
+→ 服务端把 NPC 的 `windows: [{name, code}]` 写进 extra 组，就能让老客户端打开这些**内置窗口**，
+不用新造 UI。r20 内容里已给守林人配了 `attackGroupIds`，内置图配了 `野猪林·挑战`。
+
+### 12.4 运行内容的来源优先级（本轮踩坑，务必知道）
+
+```
+EMPIRE_CONTENT_FILE  >  <EMPIRE_DATA_DIR|server/.data>/world.json  >  world.js 内置默认
+                                    ↑ 若 PG 连着，启动时还会被它盖掉
+```
+- `server/.data/world.json` 只要存在就是权威，**会静默压住** `content/world.v2.json`
+  与内置默认 → `WorldStore.driftWarning()` 在包更新更晚时告警。
+- 连着 PostgreSQL 时 `index.js` 会 `world.applyDbMaps()`：**PG 有地图就赢**，
+  这是创作台的写入路径，但同样会静默压住文件/内容包改动。
+  现在启动会打 `[world] 运行内容以 PG 的 N 张图为准…`，
+  并支持 `EMPIRE_WORLD_SOURCE=content` 显式忽略库内地图（不删数据）。
+
+实测：默认（PG 生效）时 r13 bit13 里没有新加的菜单条目；
+`EMPIRE_WORLD_SOURCE=content` 后内置图的 `野猪林·挑战`、内容包的 `荒野狼群` 都出现在响应字节里。

@@ -80,7 +80,7 @@ test('r13 bit1024 的聊天内容是 av.c 打包流，不是 UTF-8', () => {
   assert.ok(!buf.includes(utf8), '不得再出现裸 UTF-8 字节');
 });
 
-test('竞技场配对给双方各排一条私有通知（走 chat:pm，不经 head=35）', () => {
+test('竞技场配对给双方各排一条定向推送（push.notify，不经 head=35）', () => {
   const a = newPlayer('notify-a');
   const b = newPlayer('notify-b');
   handleMap({ pid: a.pid, map: String(map.id) });        // 先过首次全量段

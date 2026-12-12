@@ -165,6 +165,7 @@
         "kind": 0,
         "type": 1,
         "modelId": 2,
+        "attackGroupIds": [1],
         "dialogue": {
           "d": "守林人",
           "e": "对话",
@@ -363,6 +364,7 @@
     "monsterGroups": [
       {
         "id": 1,
+        "name": "荒野狼群",
         "bC": 0,
         "members": [
           {

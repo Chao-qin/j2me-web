@@ -8,6 +8,15 @@ import * as items from './items.js';
 import { transferGold, spendGold, grantGold, goldOf } from './economy.js';
 import { liveops } from './liveopsStore.js';
 import * as social from './social.js';
+import * as push from './push.js';
+
+/**
+ * 拍卖事件 → 客户端定向通知（r13 bit1024 推送，见 push.js）。
+ * 推送失败绝不能影响交易本身，所以整体吞掉异常。
+ */
+function announce(pid, text) {
+  try { push.notify(pid, text, { name: '拍卖行' }); } catch { /* 忽略 */ }
+}
 
 const TAX_RATE = 0.05;
 const DEFAULT_DURATION_MS = 24 * 60 * 60 * 1000;
@@ -69,6 +78,7 @@ function refundBidder(pid, amount, ref, at = Date.now()) {
     return { ok: false, reason: 'player_missing', pending: true };
   }
   grantGold(p, amt, { reason: 'auction_bid_refund', ref });
+  announce(pid, `竞拍被超过，${amt} 金币已退回`);
   return { ok: true, player: p };
 }
 
@@ -77,6 +87,7 @@ function settleProceeds(seller, gross, ref) {
   const tax = Math.max(0, Math.floor(gross * TAX_RATE));
   const net = Math.max(0, gross - tax);
   grantGold(seller, net, { reason: 'auction_settle', ref: `${ref}:net` });
+  announce(seller.id, `拍卖成交，到账 ${net} 金币（税 ${tax}）`);
   if (tax > 0) {
     const nation = social.nationOf(seller);
     if (nation) social.collectTax(nation.id, tax);
@@ -238,6 +249,9 @@ export function bid(bidder, listingId, amount, { now = Date.now() } = {}) {
   a.bids.push({ pid: String(bidder.id), amount: amt, at });
   a.topBidderPid = String(bidder.id);
   a.topBid = amt;
+  if (String(a.sellerPid) !== String(bidder.id)) {
+    announce(a.sellerPid, `你的挂单 #${a.id} 有人出价 ${amt} 金币`);
+  }
   liveops.audit({
     actor: String(bidder.id), action: 'auction_bid', pid: bidder.id,
     detail: { listingId: a.id, amount: amt, refundedPid, refundedAmount },

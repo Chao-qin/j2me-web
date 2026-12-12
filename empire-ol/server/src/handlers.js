@@ -33,6 +33,7 @@ import * as gems from './gems.js';
 import * as activities from './activities.js';
 import * as xcommands from './xcommands.js';
 import * as chat from './chat.js';
+import * as push from './push.js';
 import { grantGold, goldOf } from './economy.js';
 import { consumeResetCode } from './recovery.js';
 
@@ -497,11 +498,7 @@ export function handleHeartbeat(params = {}) {
     pvpTask.notified = true;
     const opponent = accounts.findPlayer(pvpTask.opponentPid);
     if (opponent) {
-      chat.record(`chat:pm:${hbPid}`, {
-        pid: 0, name: 'ARENA', channel: CHAT_CHANNEL.system,
-        text: `匹配成功，对手 ${opponent.name ?? '对手'}(#${opponent.id})，请发起挑战`,
-        at: Date.now(),
-      });
+      push.notify(hbPid, `匹配成功，对手 ${opponent.name ?? '对手'}(#${opponent.id})，请发起挑战`, { name: 'ARENA' });
     }
   }
 
@@ -509,8 +506,10 @@ export function handleHeartbeat(params = {}) {
   // ★ 这是**开发调试开关**，不是原版逻辑：原版 PvE 战斗完全在客户端
   //   （bi.java:4742 落点命中 ba → bp 节点 31 → ai.C → 状态 27），服务端不推送战斗。
   // ai.z(byte[],Vector) @ ai.java:4876 解析；aA=5 时 bi.b case 35 返回状态 28 → 21（战斗场景）。
-  const push = world.consumeBattleStart?.();
-  if (push) {
+  // ⚠ 12-13 复核：真客户端在 r=12 响应里只接受 head==12（ai.java:4438），
+  //   所以这个开关只能用于字节级校验（verify-response 一类），**不会真的开局**。
+  const battlePush = world.consumeBattleStart?.();
+  if (battlePush) {
     const pid = Number.parseInt(params.pid ?? '0', 10) || 0;
     const acc = accounts.findPlayer(pid) || {};
     const player = {
@@ -522,7 +521,7 @@ export function handleHeartbeat(params = {}) {
       hp: maxHpOf(acc), maxHp: maxHpOf(acc),
       mp: maxMpOf(acc), maxMp: maxMpOf(acc), ap: 0, j: 0,
     };
-    const rows = push.rows?.length ? push.rows : [
+    const rows = battlePush.rows?.length ? battlePush.rows : [
       player,
       { id: 9001, bj: 1, name: '荒野狼', bz: 1, bA: 0, by: 0,
         gender: 0, race: 0, klass: 0, a: 1, level: 5,
@@ -530,10 +529,10 @@ export function handleHeartbeat(params = {}) {
     ];
     return battleStartResponse({
       status: 1,
-      battleId: push.battleId ?? 1,
+      battleId: battlePush.battleId ?? 1,
       mode: 5,                  // aA=5 → 进入战斗场景状态（否则只是结算态 25）
-      l: push.l ?? 0,
-      seconds: push.seconds ?? 60,
+      l: battlePush.l ?? 0,
+      seconds: battlePush.seconds ?? 60,
       rows,
     });
   }
@@ -691,6 +690,9 @@ function chatSegmentFor(player) {
   if (!player) return u8(0);
   const pid = String(player.id ?? '');
   const since = Number(chatCursor.get(pid) || 0);
+  // ★ 定向推送（xalter 命令 / 私有通知）优先占位：它们是一次性的，且要趁
+  //   客户端还在主场景时送达（bi.b 的 xalteropenmail 要求状态 b==10，见 push.js）。
+  const pushes = push.drain(pid);
   const keys = ['chat:global', `chat:pm:${pid}`];
   if (player.nationId) keys.push(`chat:nation:${player.nationId}`);
   if (player.guildId) keys.push(`chat:guild:${player.guildId}`);
@@ -701,9 +703,9 @@ function chatSegmentFor(player) {
     }
   }
   rows.sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0));
-  const picked = rows.slice(-20);
+  const picked = [...pushes, ...rows.slice(-Math.max(0, 20 - pushes.length))];
   if (!picked.length) return u8(0);
-  chatCursor.set(pid, Date.now());
+  if (picked.length > pushes.length) chatCursor.set(pid, Date.now());
   const parts = [u8(picked.length)];
   for (const m of picked) {
     const bytes = packText(m.text ?? '');
@@ -2653,8 +2655,30 @@ export function handleAttributes(params = {}) {
 }
 
 // r=88/89 文本消息（ai.b/ai.c(byte[],StringBuffer) @ ai.java:4155/4170）
+//   载荷 `[u8 head][i16 status][readUTF 文本]`，bi.b case 88（bi.java:7785）把文本
+//   塞进标题为 av.d(7) 的弹窗。**这里是 readUTF，不是 av.c 打包流**——别搞混。
+// ★ 配合 bi.java:19270 的 `xalteropenmail <mailId>` 就成了服务端主动弹窗链路：
+//   客户端收到该推送后回发 `r=88&df=0&m1=5&m2=<mailId>`（ai.a(int,int,int) @ ai.java:1648-1652），
+//   我们把邮件正文回给它。只标已读、不发附件（附件仍走邮箱领取）。
 export function handleTextMessage(params = {}) {
   const r = Number.parseInt(params.r ?? '88', 10) || 88;
   const m = mapOf(params);
+  if (r === 88 && Number.parseInt(params.m1 ?? '-1', 10) === 5) {
+    const acc = accounts.findPlayer(String(params.pid ?? '0'));
+    const mail = acc ? mailbox.read(acc, params.m2 ?? '0') : null;
+    if (!mail) return textMessageResponse(88, '邮件不存在或已过期');
+    const attach = [];
+    if ((Number(mail.gold) || 0) > 0) attach.push(`金币 x${mail.gold}`);
+    for (const it of mail.items || []) {
+      const name = items.catalogDef?.(it.defId)?.name || `物品#${it.defId}`;
+      attach.push(`${name} x${it.count}`);
+    }
+    const text = [
+      `${mail.fromName || '系统'}：${mail.title || '(无标题)'}`,
+      mail.body || '',
+      attach.length ? `附件：${attach.join('、')}（请在邮箱领取）` : '',
+    ].filter(Boolean).join('\n');
+    return textMessageResponse(88, text);
+  }
   return textMessageResponse(r, r === 89 ? (m?.text89 ?? '') : (m?.text88 ?? ''));
 }
