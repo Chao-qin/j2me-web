@@ -127,3 +127,19 @@ test('r91 活动窗口返回任务+活动条目', () => {
   assert.equal(b.readInt16BE(1), 0);
   assert.ok(b[3] > 0, '条目数 > 0');
 });
+
+test('content:check 默认目标是作者内容包，不是 .data 运行时 dump', () => {
+  // 回归（12-13）：DEFAULT_FILE 曾指向 server/.data/world.json，那是服务端落盘的运行态，
+  // quests/activities 被运行期覆盖 → `npm run content:check` 报 stats.quests=0 的假绿灯。
+  const saved = process.env.EMPIRE_CONTENT_FILE;
+  delete process.env.EMPIRE_CONTENT_FILE;
+  try {
+    const r = loadContentPack();
+    assert.equal(path.basename(r.file), 'world.v2.json', `默认校验了 ${r.file}`);
+    assert.ok(r.ok, r.errors.join('\n'));
+    assert.ok(r.stats.quests >= 4, '默认目标必须看得见内容包里的任务');
+    assert.ok(r.stats.activities >= 2, '默认目标必须看得见内容包里的活动');
+  } finally {
+    if (saved != null) process.env.EMPIRE_CONTENT_FILE = saved;
+  }
+});

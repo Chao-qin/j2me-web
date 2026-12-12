@@ -1,6 +1,79 @@
 # 烬野 / Emberwild 逆向复活进度
 
-## 最新进展（2026-12-12 老客户端真实入口 + 长线系统）
+## 最新进展（2026-12-13 回归调研：修掉两个「假接通」）
+
+上一轮宣称「已接通」的动作链路，本轮逐条回到 `decompiled/` 字节码复核，
+证实并修掉两个**实际不生效**的实现。协议规格见 PROTOCOL.md §11。
+
+### 1. 聊天文本是乱码（P0，已修）
+
+- r13 `bit1024` 的布局一直是对的（`ai.n case 1024` → `ai.u`，ai.java:5336/4812），
+  但**内容段不是 UTF-8**：客户端读回后走 `new String(av.b(bytes), "UTF-8")`（ai.java:4824），
+  `av.b` 是「2 字节/字符」打包流（av.java:722，等价 UTF-16BE，`U+FEFF` 为填充、奇数长度丢尾字节）。
+  旧实现直接 `Buffer.from(text,'utf8')` → `'A','b'` 被解成 U+4162，中文整条废掉。
+- 新增 `protocol.packText()`（av.c 等价）+ `unpackText()`（av.b 复刻，测试对拍用）；
+  聊天段改为打包流，截断落在**偶数边界**（254 上限）。
+- 顺带补了**角色私有通知通道** `chat:pm:<pid>`：只有本人能收到，
+  服务端→客户端的定向提醒不用再蹭世界频道。
+
+### 2. 竞技场「心跳推 head=35」是死代码（P0，已修）
+
+- `ai.k(byte[])` @ ai.java:4432 第一行就是 `if (readByte() != 12) return 255;`
+  （ai.java:4438-4440）→ r=12 响应带任何非 12 的 head 都被整包丢弃，
+  上一版「配对成功后下一次心跳推 `head=35 mode=2`」客户端根本收不到。
+- 客户端开局是**主动**的：`ai.b(int tid, String d)` @ ai.java:2013-2022 构造
+  `r=35&pid=&tid=<目标>&map=&t=&b=`，触发点 bi.java:16196（选菜单项后本地切状态 35）。
+- 改为：`pvpPending` 保留，`handleBattleStart`（r=35）用**服务端配对结果覆盖客户端 tid**，
+  并通过 §1 的私有通知把对手 id 推给玩家，让他发出 r=35；心跳恢复恒定 `head=12`。
+- 过期配对（>120s）现在会被清掉，不再无限占位。
+
+### 3. 纠正了两条错误认知
+
+- **`ce type4` 不是攻击**：`case 4` 执行的是 `bx.b((byte)e, f)` @ bx.java:583-589，
+  只赋值 `bp/bq` 与像素位 `br/bs = *24` 后 `x()`，**不发请求、不开战**。
+  所以窗口行只要 `l`（实体 id）填 0/不存在就安全；「点了没反应」的真因是 §2。
+- **`ce` 命令记录是 12 字节定长**：ai.java:4510-4518 `av.a(dis,buf,0,12)` → `ce.b(byte[12])`；
+  字段 `e/f/g`=u8、`i/j/k`=i16、`l`=i32、`o`=type（ce.java:311-356），
+  服务端 `heartbeatBattleResponse()` 的 12 字节与此吻合（原实现没错，但此前无人核对）。
+
+### 4. 新发现：聊天段同时是「命令推送」通道（可用于补客户端入口）
+
+ai.java:4824 解出文本后先问 `bi.a(String)`（bi.java:19212），以 `xalter/xreset/xfullupdate/
+xenter/xnewtopic` 开头的**不显示**，直接进 `bi.b(String)`（bi.java:19231+）分词执行。
+已逐条定位：`xalterplayer pid attr value`（数值纠偏，正好治 §11.7 的金币回跳）、
+`xalteropenmail mailId`（弹邮件窗）、`xalter_store_id`（开商店）、`xalter_weather`、
+`xalternextmap`、`xalter_playername`。→ 公会科技/国家战争/拍卖这类「后端有、前端无入口」
+的系统，不必新造窗口，先用这些现成钩子。明细见 PROTOCOL.md §11.8。
+
+### 5. 内容校验的假绿灯（已修）
+
+`npm run content:check` 的 `DEFAULT_FILE` 指向 `server/.data/world.json`（服务端运行时 dump，
+gitignore、随进程落盘，quests/activities 会被运行期状态覆盖），而不是作者填写的
+`server/content/world.v2.json`。结果：内容包里明明有 4 任务/2 活动，check 却报
+`stats.quests=0, stats.activities=0` 且仍然 `OK` —— 校验的根本不是那份文件。
+现在默认目标改为 `content/world.v2.json`（`EMPIRE_CONTENT_FILE` 仍可覆盖），
+并在 `test/content.test.js` 加了一条断言钉住默认目标。
+
+### 6. 仍未闭环（别当已验证）
+
+- **NPC 菜单 `q/r` 语义与任务接取入口**（§11.5）：各 r 的窗口载荷是逐 r 各写一套，
+  没有统一行结构，尚未读到确切的 read 序列 → **当前状态视为未验证**。
+- **背包窗数据源**（§11.6）：`r20` 非 100 分支仍返回地图静态 `cfItems`，
+  条目结构与尾部字段未逐字节对齐。
+- **三币种**（§11.7）：客户端 type15 在本地扣伪槽 15/16/17/109（ce.java:1280-1299），
+  服务端只扣 gold → 同步必回跳，需要 `xalterplayer` 纠偏或补齐三币种。
+- PvE 反作弊仍只记录不拒绝；断线重连/多实例 Redis/支付/运行时 i18n 未做；
+  内容量仍是演示规模（2 图/5 怪/4 任务）。
+
+### 6. 验证
+
+- server：**423 单测（422 通过 + 1 条 PG 按需跳过）**，新增
+  `test/regression-audit.test.js` 12 项断言（含 av.b/av.c 对拍、UTF-8 反例、
+  r13 bit1024 必须是打包流、心跳必须 head=12、配对走 r=35 开局）。
+- 原 `client-loop.test.js` 里「下一次心跳推 head=35」这条断言本身就是错的
+  （它验证的是被客户端丢弃的行为），已改为断言 `head=12` + `r=35` 回 `head=35`。
+
+## 上一版（2026-12-12 老客户端真实入口 + 长线系统）
 
 这一版按反编译证据修正了客户端动作链路，并把之前“只有 /api”的长期系统接到游戏内。
 

@@ -30,6 +30,59 @@ export function utf(s) {
   return Buffer.concat([u16(data.length), data]);
 }
 
+/**
+ * 聊天/文本「裸字节段」的打包（对应客户端 av.c）。
+ *
+ * ★ 这不是 UTF-8。证据：
+ *   - av.java:722 `b(byte[])`：每 **2 字节**为一对 (n3,n4) 还原 UTF-8 ——
+ *       n3==0 && n4<=127 → 单字节 ASCII；
+ *       n3<7            → 2 字节 UTF-8，cp = ((n3&7)<<8)|n4；
+ *       否则            → 3 字节 UTF-8，cp = (n3<<8)|n4；
+ *       (n3,n4)==(0xFE,0xFF) 即 U+FEFF → 当填充跳过；长度为奇数时丢尾字节。
+ *   - av.java:753 `c(byte[])`：UTF-8 → 上述格式的逆变换（等价于 BMP 的 UTF-16BE）。
+ *   - 消费点：ai.java:4824（r13 聊天）、ai.java:4537（地图响应文本）、
+ *     ai.java:4424（ai.d）都是 `new String(av.b(bytes), "UTF-8")`。
+ *
+ * 所以服务端直接发 UTF-8 会被客户端当打包流解出乱码：'A'(0x41) 与下一个字节
+ * 组成 (0x41,0x42) → 走 3 字节分支 → U+4142。
+ * 非 BMP 字符（Java char 是 UTF-16，代理对）在 av.c 遇到 4 字节 UTF-8 引导会
+ * 直接 break 截断，这里同规则处理。
+ */
+export function packText(s) {
+  const text = String(s ?? '');
+  const out = Buffer.alloc(text.length * 2);
+  let n = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    // 代理对：av.c 无法编码（原版在此截断），后半段同样丢弃
+    if (c >= 0xd800 && c <= 0xdfff) {
+      if (c <= 0xdbff && i + 1 < text.length) {
+        const lo = text.charCodeAt(i + 1);
+        if (lo >= 0xdc00 && lo <= 0xdfff) i++;      // 整对跳过，与原版截断行为一致
+      }
+      break;
+    }
+    out.writeUInt16BE(c & 0xffff, n);
+    n += 2;
+  }
+  return out.subarray(0, n);
+}
+
+/** packText 的逆运算（复刻 av.b），仅用于测试断言与回归校验。 */
+export function unpackText(buf) {
+  const bytes = Buffer.isBuffer(buf) ? buf : Buffer.from(buf ?? []);
+  let n = bytes.length;
+  if ((n & 1) === 1) n ^= 1;                        // av.b: 奇数长度丢尾字节
+  const codes = [];
+  for (let i = 0; i < n; i += 2) {
+    const n3 = bytes[i] & 0xff;
+    const n4 = bytes[i + 1] & 0xff;
+    if (n3 === 0xfe && n4 === 0xff) continue;        // U+FEFF 填充
+    codes.push((n3 << 8) | n4);
+  }
+  return String.fromCharCode(...codes);
+}
+
 // 成功响应：statusCode >= 0
 export function ok(payload = Buffer.alloc(0), status = 0, head = 0) {
   return Buffer.concat([u8(head), i16(status), payload]);
