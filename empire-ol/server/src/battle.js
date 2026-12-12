@@ -29,7 +29,7 @@ import { battleRoundResponse, ceActionHeader, ceHit } from './protocol.js';
 import { derivedStatsOf } from './stats.js';
 import { resolveSkill, learnedOf, skillDef } from './skills.js';
 import { resolveAttack, lifeSteal, reflect } from './formulas.js';
-import { ID } from './powers.js';
+import { ID, ATTACK_TYPE } from './powers.js';
 import {
   STATUS, canAct, isChaotic, isSilenced, applyStatus, tickStatuses, statusBitOf,
 } from './status.js';
@@ -85,9 +85,40 @@ function rand(n) {
   return Math.floor(Math.random() * n);
 }
 
+/** 解析 monster/group 的 acts：兼容 [skillId] 与 [{id|skillId, level|value}]。 */
+function actsOf(raw) {
+  return (Array.isArray(raw) ? raw : [])
+    .map((a) => {
+      if (a == null) return null;
+      if (typeof a === 'number' || typeof a === 'string') {
+        const id = Number(a) || 0;
+        return id > 0 ? { id, level: 1 } : null;
+      }
+      const id = Number(a.id ?? a.skillId ?? a.skillID ?? a.bk ?? 0) || 0;
+      if (!id) return null;
+      const level = Math.max(1, Number(a.level ?? a.value ?? a.skillLevel ?? 1) || 1);
+      return { id, level };
+    })
+    .filter(Boolean);
+}
+
+/**
+ * 技能群攻半径：
+ *   - 显式 area（>0）优先；
+ *   - 魔法技能 hits>1 视为相邻群攻（至少覆盖 attackType=3）；
+ *   - 其余保持单目标（近战 hits>1 仍是多段单体）。
+ */
+function skillRadius(def) {
+  const area = Number(def?.area);
+  if (Number.isFinite(area) && area > 0) return Math.max(1, Math.floor(area));
+  if (Number(def?.hits) > 1 && Number(def?.attackType) === ATTACK_TYPE.MAGIC) return 1;
+  return 0;
+}
+
 function monsterStats(def = {}, slot = 20) {
   const level = Number(def.level ?? 1) || 1;
   const hp = Number(def.hp ?? 100) || 100;
+  const mp = Number(def.mp ?? 0) || 0;
   return {
     slot,
     defId: Number(def.id ?? 0) || 0,
@@ -95,6 +126,8 @@ function monsterStats(def = {}, slot = 20) {
     level,
     hp,
     maxHp: hp,
+    mp,
+    maxMp: mp,
     atk: 4 + level * 2,
     def: Math.floor(level / 2),
     crit: 0,
@@ -154,13 +187,21 @@ export class BattleStore {
       // ★ 敌方槽位 = 0..9（ab.a(int) 对 >=20 返回 null，脚本会被丢弃）。
       const flag = Number(mem.flag);
       const slot = flag >= 0 && flag <= 9 ? flag : i % 10;
-      return monsterStats(def, slot);
+      const m = monsterStats(def, slot);
+      // 内容字段：怪物/组级技能与掉落。没有配置时单位保持纯普攻。
+      const acts = actsOf(mem.acts ?? def.acts ?? group?.acts);
+      if (acts.length) m.skills = acts;
+      const drops = mem.drops ?? def.drops ?? group?.drops;
+      if (Array.isArray(drops) && drops.length) m.drops = drops;
+      return m;
     });
     if (monsters.length === 0) monsters.push(monsterStats({ id: 1, name: 'Monster', level: 1, hp: 60 }, 0));
 
     const ps = {
       ...derivedStatsOf(player),
       slot: 15,
+      // 技能等级与蓝耗按玩家已学技能结算（learnedOf 读 player.skills）
+      skills: learnedOf(player),
       buffs: [],
       // 出手速度（d.f142）：持久化字段优先，否则按等级给一个中性值
       speed: Number(player?.speed ?? (100 + Number(player?.level ?? 1) * 2)),
@@ -171,6 +212,7 @@ export class BattleStore {
       bid: Number((Date.now() / 1000) | 0) & 0x7fffffff,
       mapId: Number(map?.id ?? 1) || 1,
       groupId: Number(group?.id ?? groupId ?? 1) || 1,
+      groupDrops: Array.isArray(group?.drops) ? group.drops : [],
       round: 0,
       createdAt: Date.now(),
       lastActivityAt: Date.now(),
@@ -269,6 +311,55 @@ export class BattleStore {
     s.cooldowns[Number(skillId)] = cd;
   }
 
+  /** 已学技能等级（未学会/无记录时按 1 级）。 */
+  #skillLevelOf(unit, skillId) {
+    const learned = learnedOf(unit).find(x => Number(x.id) === Number(skillId));
+    return Math.max(1, Number(learned?.level) || 1);
+  }
+
+  /** 按 order.targetSlot 选敌方目标；槽位非法/已死则回退第一个存活目标。 */
+  #targetBySlot(s, targetSlot) {
+    const alive = this.aliveMonsters(s);
+    if (targetSlot !== null && targetSlot !== undefined && targetSlot !== '') {
+      const slot = Number(targetSlot);
+      if (Number.isFinite(slot)) {
+        const found = alive.find(m => Number(m.slot) === slot);
+        if (found) return found;
+      }
+    }
+    return alive[0] || null;
+  }
+
+  /**
+   * PvE 群攻展开：以主目标为中心，按敌方槽位相邻取 area 半径内的目标。
+   * 只有显式 area 或魔法 hits>1 才展开，其余保持单目标。
+   */
+  #pveTargets(s, primary, skillId) {
+    if (!primary) return [];
+    const radius = skillRadius(skillDef(skillId));
+    if (radius <= 0) return [primary];
+    const alive = this.aliveMonsters(s)
+      .slice()
+      .sort((a, b) => (Number(a.slot) || 0) - (Number(b.slot) || 0));
+    const idx = alive.findIndex(m => m === primary || Number(m.slot) === Number(primary.slot));
+    if (idx < 0) return [primary];
+    const start = Math.max(0, idx - radius);
+    const end = Math.min(alive.length, idx + radius + 1);
+    return alive.slice(start, end);
+  }
+
+  /** 回合末共用结算：buff 队列 + 状态（中毒/火烧/回复/倒计时）。 */
+  #settleRoundEffects(units, records) {
+    for (const unit of units) {
+      if (!unit) continue;
+      tickBuffs(unit, unit.buffs || []);
+      for (const ev of tickStatuses(unit)) {
+        if (ev.kind === 'dot') records.push(ceHit({ actor: unit.slot, target: unit.slot, action: 11, delta: ev.delta }));
+        else if (ev.kind === 'regen') records.push(ceHit({ actor: unit.slot, target: unit.slot, action: 21, delta: ev.delta }));
+      }
+    }
+  }
+
   /**
    * 把客户端 r=30 的 order 落到本回合：
    *   defend → 给自己挂「防御」状态（伤害 >>1，回合末过期）
@@ -303,7 +394,6 @@ export class BattleStore {
     s.lastActivityAt = Date.now();
     s.round += 1;
     const records = [];
-    const target = this.aliveMonsters(s)[0];
     const orderKind = this.#applyOrderState(s, s.player, order);
     if (orderKind === 'escape') {
       return battleRoundResponse({ round: s.round, bid: s.bid, seconds: 1, aA: RESULT.LOSE, records });
@@ -328,17 +418,24 @@ export class BattleStore {
       if (s.player.hp <= 0) break;
       const actor = entry.unit;
       if (actor === s.player) {
-        const target = this.aliveMonsters(s)[0];
+        // 目标由客户端指令的 targetSlot 决定，非法时回退第一个存活敌人
+        const target = this.#targetBySlot(s, order?.targetSlot);
         if (!target) break;
         this.#playerTurn(s, target, skillId, rng, records);
         continue;
       }
+      if (actor.hp <= 0) continue;
       if (!canAct(actor)) {
         records.push(ceActionHeader({ actor: actor.slot, target: actor.slot, g: 1, hits: 0 }));
         continue;
       }
-      records.push(...this.#attackRecords(actor, s.player, { rng }));
+      // 内容配置了 acts（怪物/组级技能）时用技能，否则保持普通攻击
+      const act = Array.isArray(actor.skills) && actor.skills.length ? this.#bestSkillOf(actor) : 0;
+      records.push(...this.#actorAction(s, actor, [s.player], act, rng));
     }
+
+    // 回合末：buff/状态结算（与 PvP 共用；PvE 之前漏了这一步）
+    this.#settleRoundEffects([s.player, ...s.monsters].filter(u => u.hp > 0), records);
 
     // 结果码严格按 GameBattle.e()：敌方全灭 2 / 我方全灭 1 / 都灭 3 / 30 回合 4 / 继续 5
     const enemiesDead = this.aliveMonsters(s).length === 0;
@@ -357,35 +454,8 @@ export class BattleStore {
 
   /** 玩家一次出手（技能/普攻/治疗），结果写进 records。 */
   #playerTurn(s, target, skillId, rng, records) {
-    const useSkill = Number(skillId) > 0 && !isSilenced(s.player) && this.#skillReady(s, skillId);
-    const outcome = useSkill
-      ? resolveSkill(asFighter(s.player), asFighter(target), { id: skillId, level: 1 }, rng)
-      : null;
-    if (!outcome || outcome.mpCost > s.player.mp) {
-      // 没技能 / 蓝不够 / 被封魔 → 普攻
-      records.push(...this.#attackRecords(s.player, target, { rng }));
-      return;
-    }
-    if (outcome.kind === 'heal') {
-      s.player.mp -= outcome.mpCost;
-      this.#markCooldown(s, skillId);
-      s.player.hp = Math.min(s.player.maxHp, s.player.hp + outcome.value);
-      records.push(ceActionHeader({ actor: s.player.slot, target: s.player.slot, g: 3, hits: 1 }));
-      records.push(ceHit({ actor: s.player.slot, target: s.player.slot, action: 22, delta: outcome.value }));
-      return;
-    }
-    s.player.mp -= outcome.mpCost;
-    this.#markCooldown(s, skillId);
-    // 命中失败也要走动画，只是伤害 0（原版 ab.a 的 miss 分支）
-    const dmg = outcome.missed ? 0 : outcome.value;
-    target.hp = Math.max(0, target.hp - dmg);
-    this.#applySkillStatuses(s.player, target, skillId);
-    records.push(ceActionHeader({ actor: s.player.slot, target: target.slot, g: 3, hits: outcome.hits, i: dmg }));
-    records.push(ceHit({
-      actor: s.player.slot, target: target.slot,
-      action: outcome.crit ? 13 : 11, crit: outcome.crit, delta: -dmg,
-    }));
-    s.skillsUsed = (s.skillsUsed || 0) + 1;
+    const targets = this.#pveTargets(s, target, skillId);
+    records.push(...this.#actorAction(s, s.player, targets, skillId, rng));
   }
 
   #roundPvp(s, { skillId = 0, heal = null, order = null, rng = rand } = {}) {
@@ -433,17 +503,11 @@ export class BattleStore {
       // 混乱：打自己（原版随机目标且避开自己，1v1 时等价于自伤）
       const target = isChaotic(actor) ? actor : foe;
       const act = isMe ? skillId : this.#bestSkillOf(actor);
-      records.push(...this.#actorAction(s, actor, target, act, rng));
+      records.push(...this.#actorAction(s, actor, [target], act, rng));
     }
 
-    // 回合末：buff 结算 + 状态结算
-    for (const unit of [s.me, s.foe]) tickBuffs(unit, unit.buffs || []);
-    for (const unit of [s.me, s.foe]) {
-      for (const ev of tickStatuses(unit)) {
-        if (ev.kind === 'dot') records.push(ceHit({ actor: unit.slot, target: unit.slot, action: 11, delta: ev.delta }));
-        else if (ev.kind === 'regen') records.push(ceHit({ actor: unit.slot, target: unit.slot, action: 21, delta: ev.delta }));
-      }
-    }
+    // 回合末：buff/状态结算（与 PvE 共用）
+    this.#settleRoundEffects([s.me, s.foe], records);
 
     const meDead = s.me.hp <= 0;
     const foeDead = s.foe.hp <= 0;
@@ -465,9 +529,11 @@ export class BattleStore {
 
   #bestSkillOf(actor) {
     const learned = learnedOf(actor);
+    const mp = Number(actor?.mp) || 0;
+    const fighter = asFighter(actor);
     const usable = learned
-      .map(l => ({ ...l, def: resolveSkill(actor, { def: 0 }, l, () => 0) }))
-      .filter(x => x.def.mpCost <= actor.mp);
+      .map(l => ({ ...l, def: resolveSkill(fighter, fighter, l, () => 0) }))
+      .filter(x => x.def.mpCost <= mp);
     if (!usable.length) return 0;
     usable.sort((a, b) => (b.def.value * b.def.hits) - (a.def.value * a.def.hits));
     return usable[0].id;
@@ -499,37 +565,53 @@ export class BattleStore {
     return records;
   }
 
-  /** 一次完整出手（技能或普攻），返回脚本记录。 */
-  #actorAction(s, actor, target, skillId, rng) {
+  /**
+   * 一次完整出手（技能或普攻），返回脚本记录。
+   * @param {object[]} targets 攻击目标列表；群攻技能会逐个结算，单体只传一个。
+   */
+  #actorAction(s, actor, targets, skillId, rng) {
+    const list = (Array.isArray(targets) ? targets : [targets])
+      .filter(t => t && Number(t.hp) > 0);
+    if (!list.length) return [];
+    const primary = list[0];
+
     // 封魔：技能不可用，退回普攻（GameBattle a.java:1263）
     const useSkill = Number(skillId) > 0 && !isSilenced(actor) && this.#skillReady(s, skillId);
-    if (!useSkill) return this.#attackRecords(actor, target, { rng });
+    if (!useSkill) return this.#attackRecords(actor, primary, { rng });
 
-    const outcome = resolveSkill(asFighter(actor), asFighter(target), { id: skillId, level: 1 }, rng);
-    if (outcome.mpCost > actor.mp) return this.#attackRecords(actor, target, { rng });
+    const level = this.#skillLevelOf(actor, skillId);
+    const first = resolveSkill(asFighter(actor), asFighter(primary), { id: skillId, level }, rng);
+    if (first.mpCost > (Number(actor.mp) || 0)) return this.#attackRecords(actor, primary, { rng });
 
-    if (outcome.kind === 'heal') {
-      actor.mp -= outcome.mpCost;
+    if (first.kind === 'heal') {
+      actor.mp = Math.max(0, (Number(actor.mp) || 0) - first.mpCost);
       this.#markCooldown(s, skillId);
-      actor.hp = Math.min(actor.maxHp, actor.hp + outcome.value);
+      actor.hp = Math.min(actor.maxHp, actor.hp + first.value);
       return [
         ceActionHeader({ actor: actor.slot, target: actor.slot, g: 3, hits: 1 }),
-        ceHit({ actor: actor.slot, target: actor.slot, action: 22, delta: outcome.value }),
+        ceHit({ actor: actor.slot, target: actor.slot, action: 22, delta: first.value }),
       ];
     }
 
-    actor.mp -= outcome.mpCost;
+    // 蓝耗只付一次；伤害/状态对每个目标分别结算
+    actor.mp = Math.max(0, (Number(actor.mp) || 0) - first.mpCost);
     this.#markCooldown(s, skillId);
-    const dmg = outcome.missed ? 0 : outcome.value;
-    target.hp = Math.max(0, target.hp - dmg);
-    this.#applySkillStatuses(actor, target, skillId);
-    return [
-      ceActionHeader({ actor: actor.slot, target: target.slot, g: 3, hits: outcome.hits, i: dmg }),
-      ceHit({
+    const records = [];
+    list.forEach((target, i) => {
+      const outcome = i === 0
+        ? first
+        : resolveSkill(asFighter(actor), asFighter(target), { id: skillId, level }, rng);
+      const dmg = outcome.missed ? 0 : outcome.value;
+      target.hp = Math.max(0, target.hp - dmg);
+      this.#applySkillStatuses(actor, target, skillId);
+      records.push(ceActionHeader({ actor: actor.slot, target: target.slot, g: 3, hits: outcome.hits, i: dmg }));
+      records.push(ceHit({
         actor: actor.slot, target: target.slot,
         action: outcome.crit ? 13 : 11, crit: outcome.crit, delta: -dmg,
-      }),
-    ];
+      }));
+    });
+    s.skillsUsed = (s.skillsUsed || 0) + 1;
+    return records;
   }
 
   /**
@@ -601,6 +683,7 @@ export class BattleStore {
       maxMp: s.player.maxMp,
       mapId: s.mapId,
       groupId: s.groupId,
+      groupDrops: s.groupDrops || [],
       monsters: s.monsters,
     };
   }

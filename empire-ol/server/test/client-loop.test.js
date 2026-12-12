@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { accounts, playerFor, handleMove, handleHeartbeat, handleMail } from '../src/handlers.js';
+import { world } from '../src/world.js';
+import { WorldStore } from '../src/world.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PACK = path.join(HERE, '..', 'content', 'world.v2.json');
+const map = world.getMap(1);
+
+function newPlayer(prefix) {
+  const un = `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const acc = accounts.findOrCreate(un, 'pw');
+  const p = accounts.createPlayer(acc.uid, `${prefix}${Date.now()}${Math.random().toString(36).slice(2, 4)}`).player;
+  accounts.updatePlayer(p.id, { gold: 100, level: 10 });
+  return { pid: String(p.id), player: playerFor(p.id, map) };
+}
+
+test('r47 是比武对手列表，不是邮件', () => {
+  const a = newPlayer('contest');
+  newPlayer('contest2');
+  const b = handleMail({ pid: a.pid, r: '47', map: String(map.id) });
+  assert.equal(b[0], 47);
+  assert.equal(b.readInt16BE(1), 0);
+  assert.ok(b[3] >= 1, '至少一个对手');
+});
+
+test('竞技场报名配对后，下一次心跳推 head=35 开局', () => {
+  const a = newPlayer('pvp-a');
+  const b = newPlayer('pvp-b');
+  handleMove({ pid: a.pid, map: String(map.id), cmd: 'xapplymatch' });
+  handleMove({ pid: b.pid, map: String(map.id), cmd: 'xapplymatch' });
+  const hb = handleHeartbeat({ pid: a.pid, map: String(map.id) });
+  assert.equal(hb[0], 35, 'head=35 战斗开始');
+  assert.equal(hb.readInt16BE(1), 1, 'status=1');
+});
+
+test('V2 的 npcs 摆放会生成 ba 实体（带对话/选项）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'empire-npc-ba-'));
+  fs.writeFileSync(path.join(dir, 'world.json'), fs.readFileSync(PACK));
+  const w = new WorldStore(dir);
+  const m = w.getMap(1);
+  assert.ok(m.bas.some(x => Number(x.kind) === 0), 'NPC 进入 ba 表');
+  const withShop = m.bas.find(x => x.shopId);
+  assert.ok(withShop, '商人 NPC 保留 shopId');
+  fs.rmSync(dir, { recursive: true, force: true });
+});

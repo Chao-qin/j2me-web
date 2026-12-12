@@ -329,6 +329,10 @@ export function validateWorldV2(input: unknown): ValidationResult {
   // ── 活动 ──
   for (const [ai, a] of cat.activities.entries()) {
     const ap = `catalogs.activities[${ai}]`;
+    // 客户端 ai.n(id) 用 10000 区分活动/普通条目（decompiled/ai.java:1692）
+    if (int(a.id) > 0 && int(a.id) < 10000) {
+      err(ap, `活动 id ${a.id} 必须 >= 10000（客户端 ai.n() 阈值）`);
+    }
     if (a.mapId != null && !mapIds.has(int(a.mapId))) warn(`${ap}.mapId`, `活动地图 ${a.mapId} 不存在`);
     if (a.startsAt != null && a.endsAt != null && int(a.startsAt) >= int(a.endsAt)) {
       err(`${ap}`, 'startsAt 必须早于 endsAt');

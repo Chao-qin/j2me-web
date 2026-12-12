@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accounts, playerFor, handleShop, handleCommandResult, handleTaskList, handleQuestOp, handleMail, handlePetDetail, handleAuction, handleGem, handleRank52 } from '../src/handlers.js';
+import { accounts, playerFor, handleShop, handleCommandResult, handleTaskList, handleQuestOp, handleMail, handleInventory, handlePetDetail, handleAuction, handleGem, handleRank52 } from '../src/handlers.js';
 import { world } from '../src/world.js';
 import { setDeps, requirePlayer } from '../src/middleware.js';
 import * as shop from '../src/shop.js';
@@ -117,10 +117,11 @@ test('邮件：附件金币/物品领取一次，列表可按协议下发', () =
   assert.equal(again.alreadyClaimed, true);
   assert.equal(goldOf(player), before + 100);
 
-  const r47 = handleMail({ pid, r: '47', map: '1' });
-  assert.equal(r47[0], 47);
-  assert.equal(r47.readInt16BE(1), 0);
-  assert.equal(r47[3], 1, '一封邮件');
+  // 邮件列表走 r20 type=100（客户端 ai.x → be 列表）；r47 是比武对手列表。
+  const inv = handleInventory({ pid, type: '100', map: '1' });
+  assert.equal(inv[0], 20);
+  assert.equal(inv.readInt16BE(1), 0);
+  assert.equal(inv[3], 1, '一封邮件');
 });
 
 test('好友/公会/国家：最小数据模型', () => {

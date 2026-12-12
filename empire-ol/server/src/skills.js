@@ -24,63 +24,63 @@ export const SKILL_KIND = { ATTACK: 'attack', HEAL: 'heal', BUFF: 'buff' };
 const BUILTIN = [
   {
     id: 1, name: '基础剑术', kind: SKILL_KIND.ATTACK, attackType: ATTACK_TYPE.MELEE,
-    useMP: 0, round: 1, maxLevel: 9, cooldown: 0, reqLevel: 1,
+    useMP: 0, round: 1, maxLevel: 9, cooldown: 0, reqLevel: 1, cost: 0,
     power1: SKILL_POWER.SKILL_ATK, powerValue1: 12,
     power2: 0, powerValue2: 0,
   },
   {
     id: 2, name: '烈火斩', kind: SKILL_KIND.ATTACK, attackType: ATTACK_TYPE.MELEE,
-    useMP: 12, round: 1, maxLevel: 9, cooldown: 2, reqLevel: 2,
+    useMP: 12, round: 1, maxLevel: 9, cooldown: 2, reqLevel: 2, cost: 1,
     power1: SKILL_POWER.SKILL_ATK, powerValue1: 26,
     power2: SKILL_POWER.SKILL_HIT, powerValue2: 8,
   },
   {
     id: 3, name: '疾风步', kind: SKILL_KIND.ATTACK, attackType: ATTACK_TYPE.RANGED,
-    useMP: 8, round: 1, maxLevel: 9, cooldown: 1, reqLevel: 1,
+    useMP: 8, round: 1, maxLevel: 9, cooldown: 1, reqLevel: 1, cost: 1,
     power1: SKILL_POWER.SKILL_ATK, powerValue1: 18,
     power2: SKILL_POWER.SKILL_HIT, powerValue2: 12,
   },
   {
     id: 4, name: '治疗术', kind: SKILL_KIND.HEAL, attackType: ATTACK_TYPE.MAGIC,
-    useMP: 15, round: 1, maxLevel: 9, cooldown: 3, reqLevel: 3,
+    useMP: 15, round: 1, maxLevel: 9, cooldown: 3, reqLevel: 3, cost: 2,
     power1: SKILL_POWER.SKILL_ATK, powerValue1: 20,
     power2: 0, powerValue2: 0,
   },
   {
     id: 5, name: '冰霜箭', kind: SKILL_KIND.ATTACK, attackType: ATTACK_TYPE.MAGIC,
-    useMP: 14, round: 1, maxLevel: 9, cooldown: 2, reqLevel: 4,
+    useMP: 14, round: 1, maxLevel: 9, cooldown: 2, reqLevel: 4, cost: 2,
     power1: SKILL_POWER.SKILL_ATK, powerValue1: 30,
     power2: SKILL_POWER.SKILL_HIT, powerValue2: 10,
     crit: 5,
   },
   {
     id: 6, name: '守护', kind: SKILL_KIND.BUFF, attackType: ATTACK_TYPE.MELEE,
-    useMP: 10, round: 1, maxLevel: 9, cooldown: 4, reqLevel: 5,
+    useMP: 10, round: 1, maxLevel: 9, cooldown: 4, reqLevel: 5, cost: 3,
     power1: 0, powerValue1: 0, power2: 0, powerValue2: 0,
   },
   {
     id: 7, name: '雷霆击', kind: SKILL_KIND.ATTACK, attackType: ATTACK_TYPE.MELEE,
-    useMP: 18, round: 2, maxLevel: 9, cooldown: 3, reqLevel: 6,
+    useMP: 18, round: 2, maxLevel: 9, cooldown: 3, reqLevel: 6, cost: 3,
     power1: SKILL_POWER.SKILL_ATK, powerValue1: 42,
     power2: SKILL_POWER.SKILL_HIT, powerValue2: 6,
     crit: 8,
   },
   {
     id: 8, name: '毒刃', kind: SKILL_KIND.ATTACK, attackType: ATTACK_TYPE.MELEE,
-    useMP: 9, round: 1, maxLevel: 9, cooldown: 1, reqLevel: 3,
+    useMP: 9, round: 1, maxLevel: 9, cooldown: 1, reqLevel: 3, cost: 2,
     power1: SKILL_POWER.SKILL_ATK, powerValue1: 16,
     power2: SKILL_POWER.SKILL_HIT, powerValue2: 14,
   },
   {
     id: 9, name: '疾风连斩', kind: SKILL_KIND.ATTACK, attackType: ATTACK_TYPE.MELEE,
-    useMP: 20, round: 2, maxLevel: 9, cooldown: 4, reqLevel: 7,
+    useMP: 20, round: 2, maxLevel: 9, cooldown: 4, reqLevel: 7, cost: 4,
     hits: 3,
     power1: SKILL_POWER.SKILL_ATK, powerValue1: 14,
     power2: SKILL_POWER.SKILL_HIT, powerValue2: 8,
   },
   {
     id: 10, name: '生命汲取', kind: SKILL_KIND.ATTACK, attackType: ATTACK_TYPE.MAGIC,
-    useMP: 16, round: 1, maxLevel: 9, cooldown: 3, reqLevel: 8,
+    useMP: 16, round: 1, maxLevel: 9, cooldown: 3, reqLevel: 8, cost: 4,
     power1: SKILL_POWER.SKILL_ATK, powerValue1: 24,
     power2: 0, powerValue2: 0,
   },
@@ -115,6 +115,22 @@ export function normalizeSkill(raw = {}) {
     powerValue1 = Math.round((Number(raw.power) || 1) * 100 / 10);
   }
   const hits = Math.max(1, Number(raw.hits ?? 1) || 1);
+  const reqLevel = Math.max(1, Number(raw.reqLevel ?? 1) || 1);
+  // cost = 学习消耗技能点；内容里可用 cost/sp 覆盖，缺省按需求等级给。
+  const rawCost = raw.cost ?? raw.sp;
+  const cost = rawCost == null
+    ? Math.max(1, Math.ceil(reqLevel / 2))
+    : Math.max(0, Math.trunc(Number(rawCost) || 0));
+  const rawUpgradeCost = raw.upgradeCost;
+  const upgradeCost = rawUpgradeCost == null
+    ? Math.max(1, cost || 1)
+    : Math.max(0, Math.trunc(Number(rawUpgradeCost) || 0));
+  const reqSkills = Array.isArray(raw.reqSkills)
+    ? raw.reqSkills.map(r => ({
+      id: Number(r?.id ?? r?.skillId ?? r ?? 0) || 0,
+      level: Math.max(1, Number(r?.level ?? r?.value ?? 1) || 1),
+    })).filter(r => r.id > 0)
+    : [];
   return {
     ...raw,
     id: Number(raw.id ?? raw.skillID ?? 0) || 0,
@@ -123,17 +139,22 @@ export function normalizeSkill(raw = {}) {
     attackType: Number(raw.attackType ?? raw.skillAttackType ?? ATTACK_TYPE.MELEE) || ATTACK_TYPE.MELEE,
     useMP,
     round: Number(raw.round ?? 1) || 1,
-    maxLevel: Number(raw.maxLevel ?? 9) || 9,
+    maxLevel: Math.max(1, Number(raw.maxLevel ?? 9) || 9),
     hits,
+    cost,
+    upgradeCost,
     power1, powerValue1,
     power2: Number(raw.power2 ?? 0) || 0,
     powerValue2: Number(raw.powerValue2 ?? 0) || 0,
     crit: Number(raw.crit ?? 0) || 0,
     cooldown: Math.max(0, Number(raw.cooldown ?? 0) || 0),
-    reqLevel: Math.max(1, Number(raw.reqLevel ?? 1) || 1),
+    reqLevel,
     reqJob: Math.max(0, Number(raw.reqJob ?? 0) || 0),
     reqRace: Math.max(0, Number(raw.reqRace ?? 0) || 0),
     reqSex: Math.max(0, Number(raw.reqSex ?? 0) || 0),
+    reqSkill: Math.max(0, Number(raw.reqSkill ?? raw.reqSkillId ?? raw.prevId ?? 0) || 0),
+    reqSkillLevel: Math.max(1, Number(raw.reqSkillLevel ?? 1) || 1),
+    reqSkills,
     icon: Number(raw.icon ?? 0) || 0,
     slotIndex: Number(raw.slotIndex ?? 0) || 0,
   };
@@ -164,6 +185,147 @@ export function learnedOf(player = {}) {
 
 export function knowsSkill(player, id) {
   return learnedOf(player).some(s => s.id === Number(id));
+}
+
+function playerLevelOf(player = {}) {
+  return Math.max(1, Math.floor(Number(player.level) || 1));
+}
+
+function playerJobOf(player = {}) {
+  return Number(player.job ?? player.klass ?? player.profession ?? 0) || 0;
+}
+
+function playerRaceOf(player = {}) {
+  return Number(player.race ?? player.raceId ?? 0) || 0;
+}
+
+function playerSexOf(player = {}) {
+  return Number(player.sex ?? player.gender ?? 0) || 0;
+}
+
+/**
+ * 技能点。字段缺失时按「新角色等级 × 1」惰性初始化；
+ * 已持久化的值原样使用（升级/学习只会扣减）。
+ */
+export function skillPointsOf(player = {}) {
+  if (!player || typeof player !== 'object') return 0;
+  const current = Number(player.skillPoints);
+  if (Number.isFinite(current)) return Math.max(0, Math.trunc(current));
+  const init = playerLevelOf(player);
+  player.skillPoints = init;
+  return init;
+}
+
+function learnedLevelOf(player = {}, id) {
+  const hit = learnedOf(player).find(s => s.id === Number(id));
+  return hit ? Math.max(1, Number(hit.level) || 1) : 0;
+}
+
+/** 写回已学技能，保持线上结构 {id, value}。 */
+function setLearnedLevel(player, id, level) {
+  const raw = player.skills;
+  if (Array.isArray(raw)) {
+    const hit = raw.find(s => Number(s?.id ?? s?.bk ?? 0) === Number(id));
+    if (hit) {
+      hit.value = level;
+      if ('level' in hit) hit.level = level;
+      return hit;
+    }
+    const row = { id: Number(id), value: level };
+    raw.push(row);
+    return row;
+  }
+  if (raw && typeof raw === 'object') {
+    raw[String(id)] = level;
+    return { id: Number(id), value: level };
+  }
+  player.skills = [{ id: Number(id), value: level }];
+  return player.skills[0];
+}
+
+/** 校验等级/职业/种族/性别/前置技能。 */
+function checkRequirements(player, def) {
+  const level = playerLevelOf(player);
+  if (level < def.reqLevel) {
+    return { ok: false, reason: 'level_too_low', level, required: def.reqLevel };
+  }
+  if (def.reqJob && playerJobOf(player) !== def.reqJob) {
+    return { ok: false, reason: 'job_mismatch', job: playerJobOf(player), required: def.reqJob };
+  }
+  if (def.reqRace && playerRaceOf(player) !== def.reqRace) {
+    return { ok: false, reason: 'race_mismatch', race: playerRaceOf(player), required: def.reqRace };
+  }
+  if (def.reqSex && playerSexOf(player) !== def.reqSex) {
+    return { ok: false, reason: 'sex_mismatch', sex: playerSexOf(player), required: def.reqSex };
+  }
+  const prereqs = [];
+  if (def.reqSkill) prereqs.push({ id: def.reqSkill, level: def.reqSkillLevel || 1 });
+  for (const r of def.reqSkills || []) prereqs.push(r);
+  for (const req of prereqs) {
+    const lv = learnedLevelOf(player, req.id);
+    if (lv < (req.level || 1)) {
+      return {
+        ok: false, reason: 'prerequisite',
+        prerequisite: req.id, requiredLevel: req.level || 1, level: lv,
+      };
+    }
+  }
+  return { ok: true };
+}
+
+/**
+ * 学习技能：校验等级/职业/种族/性别/前置，扣 skillPoints 后写入 {id, value:1}。
+ * 已学会时等价于 upgradeSkill（便于内容脚本/后台统一走 learnSkill）。
+ * @returns {{ok:boolean, reason?:string, id?:number, level?:number, cost?:number, skillPoints?:number}}
+ */
+export function learnSkill(player = {}, skillId) {
+  const id = Number(skillId) || 0;
+  const def = skillDef(id);
+  if (!def) return { ok: false, reason: 'not_found' };
+  if (learnedLevelOf(player, id) > 0) return upgradeSkill(player, id);
+
+  const req = checkRequirements(player, def);
+  if (!req.ok) return req;
+
+  const points = skillPointsOf(player);
+  const cost = Math.max(0, Math.trunc(Number(def.cost) || 0));
+  if (points < cost) {
+    return { ok: false, reason: 'insufficient_skill_points', needed: cost, skillPoints: points };
+  }
+  player.skillPoints = points - cost;
+  setLearnedLevel(player, id, 1);
+  return { ok: true, learned: true, id, level: 1, cost, skillPoints: player.skillPoints, def };
+}
+
+/**
+ * 升级已学技能：扣点、+1 级，不超过 maxLevel。
+ * @returns {{ok:boolean, reason?:string, id?:number, level?:number, cost?:number, skillPoints?:number}}
+ */
+export function upgradeSkill(player = {}, skillId) {
+  const id = Number(skillId) || 0;
+  const def = skillDef(id);
+  if (!def) return { ok: false, reason: 'not_found' };
+  const level = learnedLevelOf(player, id);
+  if (!level) return { ok: false, reason: 'not_learned' };
+  if (level >= def.maxLevel) {
+    return { ok: false, reason: 'max_level', id, level, maxLevel: def.maxLevel };
+  }
+
+  const req = checkRequirements(player, def);
+  if (!req.ok) return req;
+
+  const points = skillPointsOf(player);
+  const cost = Math.max(0, Math.trunc(Number(def.upgradeCost ?? def.cost ?? 1) || 0));
+  if (points < cost) {
+    return { ok: false, reason: 'insufficient_skill_points', needed: cost, skillPoints: points, level };
+  }
+  player.skillPoints = points - cost;
+  const next = level + 1;
+  setLearnedLevel(player, id, next);
+  return {
+    ok: true, learned: true, upgraded: true,
+    id, level: next, cost, skillPoints: player.skillPoints, def,
+  };
 }
 
 /** 技能等级倍率：每级 +8%（服务端约定，原版未在客户端暴露成长曲线）。 */
@@ -243,6 +405,11 @@ export function setSlot(player = {}, index, skillId = 0) {
   slots[i] = id;
   player.skillSlots = slots;
   return { ok: true, slots };
+}
+
+/** 清空指定技能栏槽位（等价于 setSlot(index, 0)）。 */
+export function clearSlot(player = {}, index) {
+  return setSlot(player, index, 0);
 }
 
 /** r=33 校验用：单次伤害的合理上限。 */

@@ -439,6 +439,28 @@ function denormalizeV2(content) {
         const d = byId(cat.npcs, p.npcId) || {};
         return { id: d.id ?? p.npcId, name: d.name ?? '', modelId: d.modelId ?? d.sprite ?? 0, x: p.x, y: p.y };
       });
+      // NPC 摆放也要进 ba 表，否则客户端只有贴图：对话/商店/任务/活动菜单全丢。
+      // 之前只有 placements.objects(kind=npc) 才生成 ba，V2 内容包默认走 placements.npcs。
+      const npcInObjects = new Set((pl.objects || [])
+        .filter(o => o.kind === 'npc')
+        .map(o => Number(o.refId)));
+      for (const p of pl.npcs || []) {
+        if (npcInObjects.has(Number(p.npcId))) continue;
+        const d = byId(cat.npcs, p.npcId);
+        if (!d) continue;
+        const options = [];
+        if (d.shopId) options.push({ id: Number(d.shopId), name: '商店', q: 1, r: 0 });
+        for (const qid of d.questIds || []) options.push({ id: Number(qid), name: '任务', q: 2, r: 0 });
+        for (const aid of d.activityIds || []) options.push({ id: Number(aid), name: '活动', q: 3, r: 0 });
+        map.bas.push({
+          id: Number(d.id) || Number(p.npcId), name: d.name ?? '', kind: 0,
+          type: d.type ?? 0, x: p.x, y: p.y, b: 0, J: true, F: true,
+          sprite: d.sprite ?? d.modelId ?? 0,
+          d: d.dialogue?.d ?? '', e: d.dialogue?.e ?? '', f: d.dialogue?.f ?? '', g: d.dialogue?.g ?? '',
+          shopId: d.shopId, questIds: d.questIds || [], activityIds: d.activityIds || [],
+          options, actions: [], extra: [],
+        });
+      }
       // ba 物件（NPC + 可复用交互物）
       for (const o of pl.objects || []) {
         if (o.kind === 'npc') {

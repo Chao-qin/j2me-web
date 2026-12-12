@@ -53,6 +53,8 @@ function ticketRow(t) {
 export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
   const { accounts, json, readJson, tokenOf, sessionTokens, requireAdmin } = deps;
   if (!pathname.startsWith('/api/')) return false;
+  // 拍卖领域层通过注入解析器获取玩家对象（退款/结算需要），避免依赖 accounts。
+  auction.setPlayerResolver(pid => accounts.findPlayer(pid));
   // 已由 httpApi 处理的路径不再进入（auth / me / presence / admin/players / admin/broadcast）
   const handled = [
     '/api/auth/login', '/api/auth/logout', '/api/me', '/api/presence',
@@ -581,6 +583,117 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
     });
   }
 
+  // ── 公会科技 / 捐献 / 仓库 / 公告 / 成员管理 ─────────────────────
+  if (method === 'GET' && pathname === '/api/guilds/info') {
+    const r = ownPlayer(q.get('pid'));
+    if (r.error) return send(r);
+    const res = social.guildInfo(r.player);
+    return res.ok ? ok({ guild: res.guild }) : fail(400, res.reason || '未加入公会');
+  }
+
+  if (method === 'GET' && pathname === '/api/guilds/tech') {
+    return ok({ tech: social.guildTechDefs() });
+  }
+
+  if (method === 'GET' && pathname === '/api/guilds/contributions') {
+    const r = ownPlayer(q.get('pid'));
+    if (r.error) return send(r);
+    const res = social.contributionRank(r.player, q.get('limit'));
+    return res.ok ? ok({ rows: res.rows }) : fail(400, res.reason || '未加入公会');
+  }
+
+  if (method === 'POST' && pathname === '/api/guilds/research') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const res = social.researchTech(r.player, body.key, body.levels);
+      return res.ok ? ok({ result: res }) : fail(400, res.reason || '研究失败', res);
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/guilds/donate') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const res = social.donate(r.player, body.gold);
+      savePlayer(accounts, r.player);
+      return res.ok ? ok({ result: res }) : fail(400, res.reason || '捐献失败', res);
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/guilds/warehouse/deposit') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const p = playerFor(r.pid, mapOf(body));
+      if (!p) return fail(404, '角色不存在');
+      const defId = Number(body.defId) || 0;
+      const count = Math.max(1, Math.trunc(Number(body.count) || 1));
+      const row = items.findInBagByDefId(p, defId);
+      if (!row || Number(row.count) < count) return fail(400, '物品不足');
+      if (!items.removeItem(p, row.uid, count)) return fail(400, '扣除物品失败');
+      items.syncPlayerRows(p);
+      const res = social.warehouseDeposit(p, defId, count);
+      if (!res.ok) {
+        items.addItem(p, defId, count);
+        items.syncPlayerRows(p);
+      }
+      savePlayer(accounts, p);
+      return res.ok ? ok({ result: res }) : fail(400, res.reason || '存入失败');
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/guilds/warehouse/withdraw') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const p = playerFor(r.pid, mapOf(body));
+      if (!p) return fail(404, '角色不存在');
+      const res = social.warehouseWithdraw(p, body.defId, body.count);
+      if (res.ok) {
+        items.addItem(p, res.defId, res.count);
+        items.syncPlayerRows(p);
+      }
+      savePlayer(accounts, p);
+      return res.ok ? ok({ result: res }) : fail(400, res.reason || '取出失败', res);
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/guilds/announcement') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const res = social.setAnnouncement(r.player, body.text);
+      return res.ok ? ok({ announcement: res.announcement }) : fail(400, res.reason || '设置失败');
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/guilds/kick') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const target = accounts.findPlayer(body.targetPid);
+      if (!target) return fail(404, '目标角色不存在');
+      const res = social.kickMember(r.player, target.id);
+      if (res.ok) {
+        target.guildId = null;
+        savePlayer(accounts, target);
+      }
+      return res.ok ? ok({ kicked: res.kicked, members: res.members }) : fail(400, res.reason || '踢人失败');
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/guilds/transfer') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const target = accounts.findPlayer(body.targetPid);
+      if (!target) return fail(404, '目标角色不存在');
+      const res = social.transferGuild(r.player, target.id);
+      return res.ok ? ok({ leaderPid: res.leaderPid, memberRanks: res.memberRanks }) : fail(400, res.reason || '转让失败');
+    });
+  }
+
   if (method === 'POST' && pathname === '/api/nations/create') {
     return bodyOr(body => {
       const r = ownPlayer(body.pid);
@@ -643,6 +756,106 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
       if (r.error) return send(r);
       const res = social.setNationTax(r.player, body.rate);
       return res.ok ? ok({ taxRate: res.taxRate }) : fail(400, res.reason || '设置失败');
+    });
+  }
+
+  // ── 国家：国库 / 官职 / 外交 / 战争 ─────────────────────────────
+  if (method === 'GET' && pathname === '/api/nations/info') {
+    const r = ownPlayer(q.get('pid'));
+    if (r.error) return send(r);
+    const res = social.nationInfo(r.player);
+    return res.ok ? ok({ nation: res.nation }) : fail(400, res.reason || '未加入国家');
+  }
+
+  if (method === 'GET' && pathname === '/api/nations/treasury') {
+    const nationId = q.get('nationId');
+    let id = nationId;
+    if (!id) {
+      const r = ownPlayer(q.get('pid'));
+      if (r.error) return send(r);
+      const n = social.nationOf(r.player);
+      if (!n) return fail(400, '未加入国家');
+      id = n.id;
+    }
+    const res = social.treasuryInfo(id);
+    return res.ok ? ok({ treasury: res.treasury, taxRate: res.taxRate, ledger: res.ledger }) : fail(404, '国家不存在');
+  }
+
+  if (method === 'POST' && pathname === '/api/nations/treasury/grant') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const target = accounts.findPlayer(body.targetPid ?? body.pid);
+      if (!target) return fail(404, '目标角色不存在');
+      const res = social.grantTreasury(r.player, target, body.amount, { reason: body.reason ?? 'nation_grant' });
+      savePlayer(accounts, target);
+      return res.ok ? ok({ result: res }) : fail(400, res.reason || '发放失败', res);
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/nations/officers/appoint') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const res = social.appointOfficer(r.player, body.targetPid, body.role);
+      return res.ok ? ok({ officers: res.officers }) : fail(400, res.reason || '任命失败');
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/nations/officers/remove') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const res = social.removeOfficer(r.player, body.targetPid);
+      return res.ok ? ok({ officers: res.officers }) : fail(400, res.reason || '免职失败');
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/nations/relation') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const res = social.setRelation(r.player, body.targetNationId, body.relation);
+      return res.ok ? ok({ relation: res.relation, from: res.from, to: res.to }) : fail(400, res.reason || '设置失败');
+    });
+  }
+
+  if (method === 'GET' && pathname === '/api/nations/wars') {
+    return ok({ wars: social.warList({ now: Number(q.get('now')) || Date.now() }) });
+  }
+
+  if (method === 'GET' && pathname === '/api/nations/war') {
+    const war = social.warInfo(q.get('id'), { now: Number(q.get('now')) || Date.now() });
+    return war ? ok({ war }) : fail(404, '战争不存在');
+  }
+
+  if (method === 'POST' && pathname === '/api/nations/war/declare') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const res = social.declareWar(r.player, body.targetNationId, body.reserveGold, {
+        now: Number(body.now) || Date.now(),
+      });
+      return res.ok ? ok({ war: res.war, treasury: res.treasury }) : fail(400, res.reason || '宣战失败', res);
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/nations/war/settle') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const war = social.warInfo(body.warId, { now: Number(body.now) || Date.now() });
+      if (!war) return fail(404, '战争不存在');
+      const mine = social.nationOf(r.player);
+      if (!mine || ![String(war.attackerNationId), String(war.defenderNationId)].includes(String(mine.id))) {
+        return fail(403, '无权结算该战争');
+      }
+      const rank = social.nationRank(r.player);
+      if (rank !== 'leader' && rank !== 'general' && r.rec?.role !== 'admin') {
+        return fail(403, '需要国王或将军权限');
+      }
+      const res = social.settleWar(body.warId, body.winnerNationId, { now: Number(body.now) || Date.now() });
+      return res.ok ? ok({ war: res.war, payout: res.payout }) : fail(400, res.reason || '结算失败', res);
     });
   }
 
@@ -732,7 +945,11 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
       const r = ownPlayer(body.pid);
       if (r.error) return send(r);
       const p = playerFor(r.pid, mapOf(body));
-      const res = auction.sell(p, { defId: body.defId, count: body.count, price: body.price });
+      const res = auction.sell(p, {
+        defId: body.defId, count: body.count, price: body.price,
+        mode: body.mode, startPrice: body.startPrice, buyoutPrice: body.buyoutPrice,
+        minIncrement: body.minIncrement, endAt: body.endAt, durationMs: body.durationMs,
+      });
       savePlayer(accounts, p);
       return res.ok ? ok({ listing: res.listing }) : fail(400, res.reason || '上架失败');
     });
@@ -761,6 +978,68 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
       const res = auction.cancel(p, body.listingId);
       savePlayer(accounts, p);
       return res.ok ? ok({ listing: res.listing }) : fail(400, res.reason || '撤单失败');
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/auction/bid') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const buyer = playerFor(r.pid, mapOf(body));
+      if (!buyer) return fail(404, '角色不存在');
+      const listing = auction.list({ status: 'all' }).find(a => String(a.id) === String(body.listingId));
+      if (!listing) return fail(404, '挂单不存在');
+      const res = auction.bid(buyer, body.listingId, body.amount, { now: Number(body.now) || Date.now() });
+      savePlayer(accounts, buyer);
+      const seller = accounts.findPlayer(listing.sellerPid);
+      if (seller) savePlayer(accounts, seller);
+      if (res.refundedPid) {
+        const prev = accounts.findPlayer(res.refundedPid);
+        if (prev) savePlayer(accounts, prev);
+      }
+      return res.ok ? ok({ result: res, gold: goldOf(buyer) }) : fail(400, res.reason || '出价失败', res);
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/auction/buyout') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const buyer = playerFor(r.pid, mapOf(body));
+      if (!buyer) return fail(404, '角色不存在');
+      const listing = auction.list({ status: 'all' }).find(a => String(a.id) === String(body.listingId));
+      if (!listing) return fail(404, '挂单不存在');
+      const res = auction.buyout(buyer, body.listingId, { now: Number(body.now) || Date.now() });
+      savePlayer(accounts, buyer);
+      const seller = accounts.findPlayer(listing.sellerPid);
+      if (seller) savePlayer(accounts, seller);
+      if (res.refundedPid) {
+        const prev = accounts.findPlayer(res.refundedPid);
+        if (prev) savePlayer(accounts, prev);
+      }
+      return res.ok ? ok({ result: res, gold: goldOf(buyer) }) : fail(400, res.reason || '一口价失败', res);
+    });
+  }
+
+  if (method === 'GET' && pathname === '/api/auction/history') {
+    return ok({ bids: auction.bidHistory(q.get('listingId')) });
+  }
+
+  if (method === 'POST' && pathname === '/api/auction/settle-expired') {
+    return bodyOr(body => {
+      const r = ownPlayer(body.pid);
+      if (r.error) return send(r);
+      const res = auction.settleExpired(Number(body.now) || Date.now());
+      const pids = new Set();
+      for (const row of res.settled) {
+        if (row.sellerPid) pids.add(String(row.sellerPid));
+        if (row.buyerPid) pids.add(String(row.buyerPid));
+      }
+      for (const pid of pids) {
+        const p = accounts.findPlayer(pid);
+        if (p) savePlayer(accounts, p);
+      }
+      return ok({ settled: res.settled });
     });
   }
 

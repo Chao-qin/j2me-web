@@ -27,8 +27,10 @@ export class AccountStore {
     this.repo = null;
     this.dirtyAccounts = new Set();
     this.dirtyPlayers = new Set();
+    // 已从内存删除、尚未同步到 PG 的角色 id（写后缓存不能只删内存）。
+    this.deletedPlayers = new Set();
     this.flushTimer = null;
-    this.flushLog = { runs: 0, accounts: 0, players: 0, errors: 0, lastMs: 0 };
+    this.flushLog = { runs: 0, accounts: 0, players: 0, deleted: 0, errors: 0, lastMs: 0 };
   }
 
   /** 注入 PostgreSQL 仓储，并把库里已有的数据读回内存（库为空则把内存灌进去） */
@@ -43,6 +45,10 @@ export class AccountStore {
         nextUid: snap.nextUid,
         nextPlayerId: snap.nextPlayerId,
       };
+      // 库是权威：接库前的内存脏标记/待删标记都不再适用。
+      this.dirtyAccounts = new Set();
+      this.dirtyPlayers = new Set();
+      this.deletedPlayers = new Set();
     } else {
       // 首次接库：把 JSON 里的历史数据迁进去
       this.dirtyAccounts = new Set(Object.keys(this.state.accounts));
@@ -101,10 +107,14 @@ export class AccountStore {
     if (this.flushTimer) { clearTimeout(this.flushTimer); this.flushTimer = null; }
     const accNames = [...this.dirtyAccounts];
     const pids = [...this.dirtyPlayers];
-    if (!accNames.length && !pids.length) return { accounts: 0, players: 0 };
+    const deleted = [...this.deletedPlayers];
+    if (!accNames.length && !pids.length && !deleted.length) {
+      return { accounts: 0, players: 0, deleted: 0 };
+    }
 
     this.dirtyAccounts = new Set();
     this.dirtyPlayers = new Set();
+    this.deletedPlayers = new Set();
     const accounts = accNames
       .map(un => ({ un, ...(this.state.accounts[un] || {}) }))
       .filter(a => a.uid);
@@ -115,16 +125,22 @@ export class AccountStore {
     try {
       if (accounts.length) await this.repo.saveAccounts(accounts);
       if (players.length) await this.repo.savePlayers(players);
+      if (deleted.length) await this.repo.deletePlayers(deleted);
       this.flushLog.runs += 1;
       this.flushLog.accounts += accounts.length;
       this.flushLog.players += players.length;
+      this.flushLog.deleted = (this.flushLog.deleted || 0) + deleted.length;
       this.flushLog.lastMs = Date.now() - started;
-      return { accounts: accounts.length, players: players.length, ms: this.flushLog.lastMs };
+      return {
+        accounts: accounts.length, players: players.length,
+        deleted: deleted.length, ms: this.flushLog.lastMs,
+      };
     } catch (e) {
       this.flushLog.errors += 1;
-      // 失败就把脏标记放回去，等下一轮 tick 重试（不丢数据）
+      // 失败就把脏标记/待删标记放回去，等下一轮 tick 重试（不丢数据）
       for (const un of accNames) this.dirtyAccounts.add(un);
       for (const id of pids) this.dirtyPlayers.add(id);
+      for (const id of deleted) this.deletedPlayers.add(id);
       throw e;
     }
   }
@@ -271,7 +287,11 @@ export class AccountStore {
     const i = this.state.players.findIndex(p => String(p.id) === String(id));
     if (i < 0) return null;
     const [p] = this.state.players.splice(i, 1);
-    this.dirtyPlayers.delete(String(id));
+    const key = String(id);
+    this.dirtyPlayers.delete(key);
+    // 内存删掉了还不够：有 PG 时必须把 DELETE 排进下一次 flush；JSON 模式
+    // #save() 会直接把删后的 state 写盘。
+    this.deletedPlayers.add(key);
     this.#save();
     return p;
   }
@@ -338,7 +358,11 @@ export class AccountStore {
       players: this.state.players.length,
       file: this.file,
       backend: this.repo ? 'postgres' : 'json',
-      dirty: { accounts: this.dirtyAccounts.size, players: this.dirtyPlayers.size },
+      dirty: {
+        accounts: this.dirtyAccounts.size,
+        players: this.dirtyPlayers.size,
+        deleted: this.deletedPlayers.size,
+      },
       flush: { ...this.flushLog },
     };
   }

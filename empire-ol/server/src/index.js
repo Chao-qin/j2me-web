@@ -18,9 +18,13 @@ import * as items from './items.js';
 import * as skills from './skills.js';
 import * as quests from './quests.js';
 import * as activities from './activities.js';
+import * as auction from './auction.js';
+import * as mailbox from './mail.js';
+import * as social from './social.js';
 import { setDeps, setGuardMode, setAuthMode } from './middleware.js';
 import { createDb } from './db/pg.js';
 import { PlayerRepository } from './db/repository.js';
+import { RateLimiter } from './rateLimit.js';
 import { liveops } from './liveopsStore.js';
 import { startTick } from './tick.js';
 import { positions } from './positions.js';
@@ -156,6 +160,46 @@ register('r50', handleMarriage);      // 婚姻/结婚信息（ai.f/h/g @ ai.jav
 
 export { clientIp } from './net.js';
 
+// ── /m/h 入口防护（body 上限 + 令牌桶限流）────────────────────────────
+// 只作用于游戏协议入口 /m/h；/healthz、/readyz、/api/*、jar/静态资源都在
+// 前面提前 return，不受影响。
+const DEFAULT_MAX_BODY = 64 * 1024;                     // 64KB
+const DEFAULT_RATE_LIMIT = { max: 120, windowMs: 10_000 }; // 120 次 / 10 秒
+
+/** EMPIRE_MAX_BODY：字节数；非法值回落 64KB。 */
+export function parseBodyLimit(raw) {
+  if (raw == null || raw === '') return DEFAULT_MAX_BODY;
+  const n = Number.parseInt(String(raw), 10);
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_MAX_BODY;
+}
+
+/**
+ * EMPIRE_RATE_LIMIT：'次数' 或 '次数/窗口秒数'，例如 '120/10'、'30'。
+ * 非法值回落 120 次 / 10 秒。
+ */
+export function parseRateLimit(raw) {
+  if (raw == null || raw === '') return { ...DEFAULT_RATE_LIMIT };
+  const m = String(raw).trim().match(/^(\d+)\s*(?:\/\s*(\d+(?:\.\d+)?))?$/);
+  if (!m) return { ...DEFAULT_RATE_LIMIT };
+  const max = Number.parseInt(m[1], 10);
+  if (!Number.isFinite(max) || max <= 0) return { ...DEFAULT_RATE_LIMIT };
+  const sec = m[2] == null ? DEFAULT_RATE_LIMIT.windowMs / 1000 : Number(m[2]);
+  if (!Number.isFinite(sec) || sec <= 0) return { ...DEFAULT_RATE_LIMIT };
+  return { max, windowMs: Math.round(sec * 1000) };
+}
+
+function sendGuardError(req, res, config, status, text, headers = {}) {
+  const body = Buffer.from(text);
+  res.writeHead(status, {
+    ...corsHeaders(req, config),
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Content-Length': body.length,
+    'Cache-Control': 'no-store',
+    ...headers,
+  });
+  res.end(body);
+}
+
 // GM 控制台静态页（单文件，无构建）。只暴露 /gm 与 /gm/。
 const GM_HTML = (() => {
   try { return fs.readFileSync(new URL('../public/gm.html', import.meta.url)); }
@@ -164,6 +208,10 @@ const GM_HTML = (() => {
 
 export function createServer(config = loadConfig()) {
   const capture = makeCapture(config);
+  const maxBody = parseBodyLimit(config.maxBody ?? process.env.EMPIRE_MAX_BODY);
+  const rateCfg = parseRateLimit(config.rateLimit ?? process.env.EMPIRE_RATE_LIMIT);
+  // 每个 server 实例一份桶：测试/多端口监听互不串额度。
+  const gameLimiter = new RateLimiter({ windowMs: rateCfg.windowMs, max: rateCfg.max });
 
   const server = http.createServer((req, res) => {
     // ── JAR 下载端点：站点用 ?jar=http://<host>:<port>/empire.jar 直接加载 ──
@@ -243,9 +291,42 @@ export function createServer(config = loadConfig()) {
       return;
     }
 
+    // ── 游戏协议入口防护（只针对 /m/h）──────────────────────────────
+    // 顺序：先限流（便宜、防刷），再按 Content-Length 预检 body，最后流式兜底。
+    const isGameRequest = pathname === '/m/h';
+    if (isGameRequest) {
+      const rl = gameLimiter.hit(`${clientIp(req, config)}:${pathname}`);
+      if (!rl.ok) {
+        sendGuardError(req, res, config, 429, 'too many requests', {
+          'Retry-After': String(Math.max(1, Math.ceil(rl.retryAfterMs / 1000))),
+        });
+        return;
+      }
+      const declared = Number(req.headers['content-length'] || 0);
+      if (Number.isFinite(declared) && declared > maxBody) {
+        sendGuardError(req, res, config, 413, 'payload too large', { Connection: 'close' });
+        req.resume();
+        return;
+      }
+    }
+
     const chunks = [];
-    req.on('data', c => chunks.push(c));
+    let total = 0;
+    let tooLarge = false;
+    req.on('data', c => {
+      if (tooLarge) return;
+      total += c.length;
+      if (isGameRequest && total > maxBody) {
+        // 不能 destroy：要先把 413 写回客户端。停止累积并继续 drain。
+        tooLarge = true;
+        chunks.length = 0;
+        sendGuardError(req, res, config, 413, 'payload too large', { Connection: 'close' });
+        return;
+      }
+      chunks.push(c);
+    });
     req.on('end', () => {
+      if (tooLarge) return;
       const body = Buffer.concat(chunks);
       capture(req, body);
 
@@ -334,8 +415,15 @@ if (isMain) {
     process.on('SIGTERM', graceful);
     process.on('beforeExit', () => { accounts.flushNow().catch(() => {}); });
     // tick：战斗超时 / 会话清理 / 写后缓存刷盘 / 在线位置落库
+    // 拍卖到期结算需要按 pid 找回买卖双方（退金币/发货），注入账号查询。
+    auction.setPlayerResolver?.(id => accounts.findPlayer(id));
+    mailbox.setPlayerResolver?.(id => accounts.findPlayer(id));
     ticker = startTick({
-      deps: { battles, sessions, accounts, positions, repo },
+      deps: {
+        battles, sessions, accounts, positions, repo,
+        settleAuctions: now => auction.settleExpired(now),
+        advanceWars: now => social.advanceWars(now),
+      },
       onError: e => console.warn('[tick]', String(e.message || e)),
     });
     console.log(`[tick] started, interval=${process.env.EMPIRE_TICK_MS || 1000}ms`);

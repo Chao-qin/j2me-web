@@ -65,7 +65,8 @@ export function startTick({
 } = {}) {
   let timer = null;
   let running = false;
-  const stats = { ticks: 0, errors: 0, lastMs: 0, expired: 0, flushedPlayers: 0 };
+  let lastAuctionSettle = 0;
+  const stats = { ticks: 0, errors: 0, lastMs: 0, expired: 0, flushedPlayers: 0, auctionSettled: 0 };
 
   const run = async () => {
     if (running) return null;      // 上一轮没跑完就跳过，避免堆积
@@ -75,6 +76,20 @@ export function startTick({
       const r = tickOnce({ ...deps, now: t0 });
       stats.ticks += 1;
       stats.expired += r.battlesExpired.length;
+
+      // 国家战争状态机：pending → prep → battle（时间驱动，幂等）。
+      if (typeof deps.advanceWars === 'function') {
+        try { deps.advanceWars(t0); } catch { /* 下一轮重试 */ }
+      }
+
+      // 拍卖到期结算：30s 一次（一口价直接成交、竞价到期成交/流拍退回）。
+      if (typeof deps.settleAuctions === 'function' && t0 - lastAuctionSettle >= 30_000) {
+        lastAuctionSettle = t0;
+        try {
+          const settled = deps.settleAuctions(t0) || [];
+          stats.auctionSettled += Array.isArray(settled) ? settled.length : 0;
+        } catch { /* 结算失败下一轮重试 */ }
+      }
 
       // 刷盘：账号/角色（写后缓存）
       if (deps.accounts?.flushNow) {

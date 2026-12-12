@@ -5,6 +5,7 @@
 //     reward:{ exp, gold, items:[{defId,count}] } }
 // 玩家状态存在 player.quests: { [id]: { state:'active'|'done'|'claimed', progress, acceptedAt } }
 import * as items from './items.js';
+import * as skills from './skills.js';
 import { applyExp } from './level.js';
 import { grantGold, findLedgerByRef, goldOf } from './economy.js';
 
@@ -78,9 +79,37 @@ export function accept(player, id) {
   const def = questDef(id);
   if (!def) return { ok: false, reason: 'unknown_quest' };
   const s = states(player);
-  const cur = s[String(def.id)];
-  if (cur && cur.state !== 'available') return { ok: false, reason: 'already_taken', state: cur.state };
-  s[String(def.id)] = { state: 'active', progress: 0, acceptedAt: Date.now() };
+  const key = String(def.id);
+  const cur = s[key];
+
+  // 等级门槛
+  const level = Math.max(1, Number(player?.level ?? 1) || 1);
+  const minLevel = Math.max(1, Number(def.minLevel ?? 1) || 1);
+  if (level < minLevel) return { ok: false, reason: 'level_too_low', level, minLevel };
+
+  // 前置任务必须先领取（done 未领仍算未满足）
+  const missing = (Array.isArray(def.prerequisites) ? def.prerequisites : [])
+    .map(Number)
+    .filter(n => n > 0)
+    .filter(pid => s[String(pid)]?.state !== 'claimed');
+  if (missing.length) {
+    return { ok: false, reason: 'prerequisites_not_met', prerequisites: missing };
+  }
+
+  if (cur) {
+    // 进行中 / 待领取：重复接取
+    if (cur.state === 'active' || cur.state === 'done') {
+      return { ok: false, reason: 'already_taken', state: cur.state };
+    }
+    // 已领取：只有 repeatable 才能重新接
+    if (cur.state === 'claimed' && !def.repeatable) {
+      return { ok: false, reason: 'already_taken', state: cur.state };
+    }
+  }
+
+  // repeatable 重接时保留累计领取次数（用于奖励幂等 ref）
+  const claims = Math.max(0, Number(cur?.claims) || 0);
+  s[key] = { state: 'active', progress: 0, acceptedAt: Date.now(), claims };
   return { ok: true, quest: { ...def, state: 'active', progress: 0 } };
 }
 
@@ -116,7 +145,7 @@ export function onItemGain(player, defId, count = 1) {
   const changed = [];
   for (const def of allQuestDefs()) {
     if (def.type !== 'collect') continue;
-    if (!def.targetDefIds.includes(Number(defId))) continue;
+    if (!(def.targetDefIds || []).map(Number).includes(Number(defId))) continue;
     const st = s[String(def.id)];
     if (!st || st.state !== 'active') continue;
     st.progress = Math.min(def.count, (Number(st.progress) || 0) + Math.max(1, Number(count) || 1));
@@ -124,6 +153,63 @@ export function onItemGain(player, defId, count = 1) {
     changed.push({ id: def.id, progress: st.progress, state: st.state });
   }
   return changed;
+}
+
+/** 与 NPC 对话时推进 talk 任务（按 targetDefIds 里的 npc id 匹配）。 */
+export function onTalk(player, npcId) {
+  const id = Number(npcId) || 0;
+  if (!id) return [];
+  const s = states(player);
+  const changed = [];
+  for (const def of allQuestDefs()) {
+    if (def.type !== 'talk') continue;
+    if (!(def.targetDefIds || []).map(Number).includes(id)) continue;
+    const st = s[String(def.id)];
+    if (!st || st.state !== 'active') continue;
+    st.progress = Math.min(def.count, (Number(st.progress) || 0) + 1);
+    if (st.progress >= def.count) st.state = 'done';
+    changed.push({ id: def.id, progress: st.progress, state: st.state });
+  }
+  return changed;
+}
+
+/** 进入地图时推进 visit 任务（按 targetDefIds 里的 map id 匹配）。 */
+export function onVisit(player, mapId) {
+  const id = Number(mapId) || 0;
+  if (!id) return [];
+  const s = states(player);
+  const changed = [];
+  for (const def of allQuestDefs()) {
+    if (def.type !== 'visit') continue;
+    if (!(def.targetDefIds || []).map(Number).includes(id)) continue;
+    const st = s[String(def.id)];
+    if (!st || st.state !== 'active') continue;
+    st.progress = Math.min(def.count, (Number(st.progress) || 0) + 1);
+    if (st.progress >= def.count) st.state = 'done';
+    changed.push({ id: def.id, progress: st.progress, state: st.state });
+  }
+  return changed;
+}
+
+/** 自动学会 reward.skills（兼容 id 与 {id} 两种写法，已学会不重复）。 */
+function grantSkillRewards(player, reward = {}) {
+  const learned = skills.learnedOf(player);
+  let changed = false;
+  for (const raw of reward.skills || []) {
+    const sid = Number(raw && typeof raw === 'object' ? (raw.id ?? raw.skillId) : raw) || 0;
+    if (!sid || learned.some(x => x.id === sid)) continue;
+    learned.push({ id: sid, value: 1 });
+    changed = true;
+  }
+  if (changed) player.skills = learned;
+  return changed;
+}
+
+/** claim 成功后自动接续 chainNextId（接不上不影响本次领奖）。 */
+function acceptChain(player, chainNextId) {
+  const id = Number(chainNextId) || 0;
+  if (!id) return null;
+  return { id, ...accept(player, id) };
 }
 
 /**
@@ -139,11 +225,17 @@ export function claim(player, id) {
   if (st.state === 'claimed') return { ok: false, reason: 'already_claimed' };
   if (st.state !== 'done') return { ok: false, reason: 'not_complete', progress: st.progress, count: def.count };
 
-  const ref = `quest:${def.id}`;
+  // repeatable 每次接取/领取用不同的 ref，允许重复发奖
+  const claims = Math.max(0, Number(st.claims) || 0);
+  const ref = def.repeatable ? `quest:${def.id}:${claims}` : `quest:${def.id}`;
   if (findLedgerByRef(player, ref)) {
+    grantSkillRewards(player, def.reward);
+    items.syncPlayerRows(player);
     st.state = 'claimed';
     st.claimedAt = Date.now();
-    return { ok: true, duplicate: true, reward: def.reward };
+    st.claims = claims + 1;
+    const chain = acceptChain(player, def.chainNextId);
+    return { ok: true, duplicate: true, reward: def.reward, ...(chain ? { chain } : {}) };
   }
 
   const reward = def.reward || {};
@@ -157,14 +249,18 @@ export function claim(player, id) {
   for (const it of reward.items || []) {
     items.addItem(player, it.defId, it.count);
   }
+  grantSkillRewards(player, reward);
   items.syncPlayerRows(player);
   st.state = 'claimed';
   st.claimedAt = Date.now();
+  st.claims = claims + 1;
+  const chain = acceptChain(player, def.chainNextId);
   return {
     ok: true,
     reward,
     level: lv.level,
     exp: lv.exp,
     gold: goldOf(player),
+    ...(chain ? { chain } : {}),
   };
 }

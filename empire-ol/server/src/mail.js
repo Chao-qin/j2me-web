@@ -10,6 +10,16 @@ import { grantGold, findLedgerByRef, goldOf } from './economy.js';
 
 const DEFAULT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
+// 发件人解析器由上层注入（mail 不反向依赖 accounts，避免循环依赖）。
+// 注入后过期邮件附件会退回发件人；未注入时退回邮件标记 systemReturned。
+let playerResolver = null;
+
+/** @param {(pid:string|number)=>(object|null)} fn */
+export function setPlayerResolver(fn) {
+  playerResolver = typeof fn === 'function' ? fn : null;
+  return playerResolver;
+}
+
 let seq = 0;
 function nextId() {
   seq = (seq + 1) % 1_000_000;
@@ -30,12 +40,77 @@ export function isExpired(m, now = Date.now()) {
   return m?.expiresAt != null && Number(m.expiresAt) > 0 && now > Number(m.expiresAt);
 }
 
-/** 清掉过期邮件；返回清掉的条数。 */
+function hasAttachments(m) {
+  return (m?.items?.length || 0) > 0 || Number(m?.gold) > 0;
+}
+
+/** 无法退回发件人时，把过期附件归档，标记 systemReturned（不静默丢弃）。 */
+function archiveReturned(player, m) {
+  if (!Array.isArray(player.mailReturned)) player.mailReturned = [];
+  player.mailReturned.push({
+    ...m,
+    items: (m.items || []).map(x => ({ ...x })),
+    systemReturned: true,
+    returnedAt: m.returnedAt ?? Date.now(),
+  });
+  const overflow = player.mailReturned.length - 100;
+  if (overflow > 0) player.mailReturned.splice(0, overflow);
+}
+
+/**
+ * 清掉过期邮件；返回清掉的条数。
+ * 有未领取附件时：能解析到发件人就退回发件人，否则标记 systemReturned 并归档。
+ */
 export function purgeExpired(player, now = Date.now()) {
   const list = box(player);
   const before = list.length;
-  player.mail = list.filter(m => !isExpired(m, now));
-  return before - player.mail.length;
+  const kept = [];
+  const returns = [];
+
+  for (const m of list) {
+    if (!isExpired(m, now)) {
+      kept.push(m);
+      continue;
+    }
+    // 已领取/无附件的过期邮件可以直接清掉
+    if (!hasAttachments(m) || m.claimedAt) continue;
+
+    m.systemReturned = true;
+    m.returnedAt = now;
+    const senderPid = m.fromPid == null ? null : String(m.fromPid);
+    const sender = senderPid && playerResolver ? playerResolver(senderPid) : null;
+    if (sender && typeof sender === 'object') {
+      returns.push({
+        sender,
+        payload: {
+          fromPid: null,
+          fromName: '系统',
+          title: `附件退回：${m.title || ''}`,
+          body: `原邮件已过期，附件已退回。${m.body || ''}`,
+          attachments: m.items || [],
+          gold: Number(m.gold) || 0,
+          at: now,
+        },
+        returnedFrom: senderPid,
+        originalId: m.id,
+      });
+    } else {
+      archiveReturned(player, m);
+    }
+  }
+
+  const removed = before - kept.length;
+  player.mail = kept;
+  // 发件人可能就是当前玩家：等 mail 赋值后再投递，避免被覆盖
+  for (const r of returns) {
+    const ret = send(r.sender, r.payload);
+    if (ret) {
+      ret.systemReturned = true;
+      ret.returnedFrom = r.returnedFrom;
+      ret.returnedMailId = r.originalId;
+    }
+  }
+  return removed;
 }
 
 export function send(player, {
@@ -88,6 +163,24 @@ export function read(player, id) {
   if (isExpired(m)) return null;
   if (!m.readAt) m.readAt = Date.now();
   return m;
+}
+
+/** 全部标为已读（先清过期）；返回本次新标已读的条数。 */
+export function readAll(player, now = Date.now()) {
+  purgeExpired(player, now);
+  let count = 0;
+  for (const m of box(player)) {
+    if (m.readAt) continue;
+    m.readAt = now;
+    count += 1;
+  }
+  return count;
+}
+
+/** 是否有未读邮件（过期邮件不算）。 */
+export function hasUnread(player, now = Date.now()) {
+  purgeExpired(player, now);
+  return box(player).some(m => !m.readAt);
 }
 
 /** 领取附件（金币 + 物品），幂等。 */
