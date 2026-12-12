@@ -1,6 +1,81 @@
 # 烬野 / Emberwild 逆向复活进度
 
-## 最新进展（2026-12-13 回归调研：修掉两个「假接通」）
+## 最新进展（2026-12-13 续：推送通道接入 + NPC 菜单打通）
+
+承接上午的回归调研，这一轮把「后端有、客户端没入口」的系统真正接上，并破解了 NPC 菜单。
+
+### 1. A 线：xalter 推送通道（`server/src/push.js`）
+
+- 新增**定向推送队列**（每人上限 20、15s 去重、90s TTL、消费即丢），随 r13 bit1024 下发，
+  分两类：`notice`（聊天泡泡文本）与 `control`（`xalter*` 命令，客户端不显示、直接执行）。
+- **弹窗闭环**：`xalteropenmail <mailId>` → 客户端回头发 `r=88&df=0&m1=5&m2=<id>`
+  （bi.java:19270-19279 → ai.java:1648-1652）→ 服务端回邮件正文
+  （`handleTextMessage` 新增 m1=5 分支，`ai.b(byte[],StringBuffer)` @ ai.java:4155 是 **readUTF**）。
+  于是 GM 补发、拍卖成交这类事件能**当场弹给玩家**，不再只躺在邮箱里。
+- 接线：`mail.send(..., {popup:true})`、`gm.sendMail`（带金币/附件默认弹窗）、
+  拍卖（被超价退款 / 有人出价 / 成交到账）与公会科技、国战结算 → 定向通知。
+  客户端不在主场景（`b != 10`）时会忽略开信命令，所以重要事件同时落邮件兜底。
+- ★ **纠正上一轮的错误结论**：`xalterplayer` 改不了金币——`bx.a(byte,int)`
+  （bx.java:980-998）只认 attr 30(`bn` 状态位)/32(`bB` 换装位图)/113(`bC`)，
+  其它 `return false`。数值纠偏只能重新下发窗口，`push.setAttr` 已按白名单拒绝。
+
+### 2. 邮件 id 必须是 i32（查出的真缺陷）
+
+`mail.js` 过去用 `mail_<base36时间>_<seq>` 字符串 id，协议侧再 `replace(/\D/g,'')` 剥数字；
+base36 时间戳本身含数字 → 数字 id 会撞（点 A 读到 B），且客户端
+`xread_mail`/`xalteropenmail` 都是按整数解析的。改为持久化单调整数
+（`liveops.state.mailSeq`），`numericId()` + `sameId()` 兼容历史字符串存档。
+
+### 3. B 线：NPC 菜单文法破解（PROTOCOL.md §12）
+
+- 拿到 `ba` 实体的逐字段线上格式（`ba.a(dis,1)` @ ba.java:137-240）并写了 JS 复刻解析器，
+  对拍要求「字节恰好消费完」——结论：**服务端 `baSegment` 一直是对的**，菜单不是格式坏掉。
+- 三组条目的真实语义（bp.java:835-935）：
+  `options(o/p/q/r)` = **type-31 节点**，选中执行 `ai.C(p)`，**p 是怪物组 id**；
+  `extra(s/t/u/v)` = **type-40 节点**，选中执行 `bi.a(t)` 打开**客户端内置窗口**；
+  `actions(i/j/k/l/m/n)` = type-9 节点。
+- **病根**：旧实现把 `q` 当「语义标记」填 1/2/3，而闸门是 `q==0 ? 可见 : az.h(q)==r`
+  （bp.java:1394 / az.java:426 读客户端任务状态位图）→ 条目被闸门吞掉；
+  同时把商店/任务 id 塞进 `p` → 点下去会拿商店 id 去开战。
+  现在 `world.npcMenuRows()` 统一生成：`q` 恒为 0、`p` 只放本图怪物组 id，
+  并补上了 `placements.objects(kind=npc)` 分支（此前那条分支完全不生成菜单，
+  而同一 NPC 若同时出现在 npcs 与 objects 里，走的正是 objects）。
+- 内置窗口代号表（bi.java:5605+）：49=家园仓库、50=温泉、44=婚礼列表、
+  45/52=婚礼日记、20/33/34/32=各内置窗、40/41/43=r46/r45/r47 请求。
+  → 老客户端的入口不用新造 UI，NPC 挂 `windows:[{name,code}]` 即可。
+- 内容：`monsterGroups[1]` 补名「荒野狼群」，守林人加 `attackGroupIds:[1]`，
+  内置图守林人加「野猪林·挑战」。
+
+### 4. 又挖出一个静默覆盖（这次是真因）
+
+改了上面所有东西后，r13 里**仍然看不到菜单条目**——原因是运行内容的优先级：
+`EMPIRE_CONTENT_FILE` > `.data/world.json` > 内置默认，且**连着 PG 时启动会被
+`world.applyDbMaps()` 用库里的旧地图整体覆盖**（创作台写入路径）。
+两处都是静默生效，谁都不报错。现在：
+- `WorldStore.driftWarning()`：内容包比运行文件新 → 启动告警（实测抓到 132h 的旧 dump）；
+- 新增 `EMPIRE_WORLD_SOURCE=content` 显式忽略库内地图（不删数据），默认模式下
+  启动会打 `[world] 运行内容以 PG 的 N 张图为准…`；`.env.example` 已注明。
+- 用 `EMPIRE_WORLD_SOURCE=content` 重启后，真响应字节里确认出现
+  内置图的 `野猪林·挑战` 与内容包的 `荒野狼群`。
+
+### 5. 验证
+
+- server：**440 单测（439 通过 + 1 条 PG 按需跳过）**，新增
+  `test/push-notify.test.js`（9 项：定向隔离/一次性/TTL/打包流/attr 白名单/
+  邮件弹窗闭环/拍卖与公会事件）与 `test/npc-menu.test.js`（7 项：ba 逐字节对拍、
+  内容包与内置图菜单约束、窗口代号 round-trip、编码不混用、内容漂移告警）。
+- `tools/verify-http-flow.mjs` 增加聊天编码 + 竞技场 head 两组断言，全部通过；
+  `verify-ws-flow.mjs` 全通；studio typecheck + 21 测试通过；`content:check` 通过。
+
+### 6. 仍未闭环
+
+- 任务承接还没有客户端入口（`p` 被怪物组占用）：需要走 `ba.c`（bit14 的 az 交互表）
+  或 r91/r107 + `chat:pm` 引导，二选一后再实现。
+- 背包窗数据源（`r20` 非 100 分支返回静态 `cfItems`）与三币种账本。
+- `bi.a(short)` 代号表只核实了常用一部分（23/25/26/36/37/42 未展开），用前需自读。
+- PvE 反作弊仍只记录；断线重连/多实例 Redis/支付/运行时 i18n 未做。
+
+## 上一版（2026-12-13 回归调研：修掉两个「假接通」）
 
 上一轮宣称「已接通」的动作链路，本轮逐条回到 `decompiled/` 字节码复核，
 证实并修掉两个**实际不生效**的实现。协议规格见 PROTOCOL.md §11。

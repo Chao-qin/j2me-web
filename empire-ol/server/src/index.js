@@ -83,6 +83,11 @@ export function bootstrapContent() {
   return world.contentStats();
 }
 bootstrapContent();
+// 运行内容 vs 作者内容包漂移提示（详见 WorldStore.driftWarning）
+try {
+  const drift = world.driftWarning?.();
+  if (drift) console.warn(`[content] ⚠ ${drift}`);
+} catch { /* 检测失败不阻塞启动 */ }
 
 
 // 注册已实现的协议 handler（证据见 handlers.js 注释）
@@ -402,9 +407,20 @@ if (isMain) {
     // 世界地图：PG 有数据就以 PG 为准（创作台写入），否则把本地 world.json 播种进去。
     // 这样"进游戏没地图"不会再因为文件缺失/被重置而复现。
     const dbMaps = await repo.loadWorldMaps();
-    if (dbMaps.length) {
+    // ★ 但「PG 优先」会静默压住 content/world.v2.json 与内置默认的改动（12-13 实测踩过：
+    //   改了 NPC 菜单条目，r13 里始终看不到，因为库里是几天前的地图）。
+    //   给一个显式出口：EMPIRE_WORLD_SOURCE=content 时忽略库里的地图。
+    const preferContent = /^(1|true|content|file)$/i.test(String(process.env.EMPIRE_WORLD_SOURCE ?? ''));
+    if (dbMaps.length && preferContent) {
+      console.warn(`[world] EMPIRE_WORLD_SOURCE=content → 忽略 PG 里的 ${dbMaps.length} 张图，`
+        + '以本地内容包/内置默认为准（库里地图不会被删除）');
+    } else if (dbMaps.length) {
       const n = world.applyDbMaps(dbMaps);
       console.log(`[db] world maps loaded: ${n}`);
+      console.warn(`[world] 运行内容以 **PG 的 ${n} 张图** 为准（创作台写入）；`
+        + '改动 content/world.v2.json 或内置默认不会生效。'
+        + '需要以内容包为准时设 EMPIRE_WORLD_SOURCE=content 启动。'
+        + (world.driftWarning?.() ? ` （${world.driftWarning()}）` : ''));
     } else {
       const n = await repo.saveWorldMaps(world.snapshotMaps());
       console.log(`[db] world maps seeded: ${n}`);

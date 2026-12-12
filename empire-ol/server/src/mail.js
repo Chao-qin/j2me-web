@@ -7,6 +7,8 @@
 // 领取走 economy/gold 与 items，ref 幂等；附件领取后清空。
 import * as items from './items.js';
 import { grantGold, findLedgerByRef, goldOf } from './economy.js';
+import * as push from './push.js';
+import { liveops } from './liveopsStore.js';
 
 const DEFAULT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -21,9 +23,37 @@ export function setPlayerResolver(fn) {
 }
 
 let seq = 0;
+/**
+ * ★ 邮件 id 必须是 **i32 正整数**，不能用字符串：
+ *   - 协议行 `a` 字段是 i32（见 toProtocolRow）；
+ *   - 客户端在邮件窗里发 `xread_mail <id>`（bi.java:9957），
+ *     `xalteropenmail <id>` 也用 `av.a(object[1], 0)` 按整数解析（bi.java:19276）。
+ *   旧的 `mail_<base36时间>_<seq>` 形态被 `replace(/\D/g,'')` 剥数字后
+ *   只剩零散数字（base36 时间戳里本来就带数字），会撞号 → 「点 A 读到 B」。
+ *   现在用一个持久化单调序号（liveops.state.mailSeq），重启不回绕。
+ */
 function nextId() {
-  seq = (seq + 1) % 1_000_000;
-  return `mail_${Date.now().toString(36)}_${seq.toString(36)}`;
+  const st = liveops.state;
+  seq = (seq + 1) % 1_000;                       // 保留：仅用于可读性/兼容旧引用
+  const seed = Math.floor(Date.now() / 1000) % 2_000_000_000;
+  const prev = Math.max(Number(st.mailSeq) || 0, seed);
+  st.mailSeq = prev >= 2_000_000_000 ? seed : prev + 1;
+  return st.mailSeq;
+}
+
+/** 邮件在协议/命令里暴露的数字 id（兼容历史字符串 id 的旧存档）。 */
+export function numericId(m = {}) {
+  const n = Number(m.id);
+  if (Number.isFinite(n) && n > 0) return Math.trunc(n) % 2_147_483_647;
+  return (Number.parseInt(String(m.id).replace(/\D/g, ''), 10) || 0) % 2_147_483_647;
+}
+
+/** 内部字符串 id 与客户端数字 id 都能命中。 */
+function sameId(m, id) {
+  if (m == null || id == null || id === '') return false;
+  if (String(m.id) === String(id)) return true;
+  const n = Number.parseInt(String(id), 10);
+  return Number.isFinite(n) && numericId(m) === n;
 }
 
 function box(player) {
@@ -115,7 +145,7 @@ export function purgeExpired(player, now = Date.now()) {
 
 export function send(player, {
   fromPid = null, fromName = '', title = '', body = '',
-  attachments = [], gold = 0, at = Date.now(), expiresInMs = null,
+  attachments = [], gold = 0, at = Date.now(), expiresInMs = null, popup = false,
 } = {}) {
   if (!player) return null;
   const list = box(player);
@@ -137,6 +167,12 @@ export function send(player, {
   };
   list.unshift(mail);
   if (list.length > 100) list.splice(100);
+  // ★ popup=true 才会驱动客户端弹窗：推送 `xalteropenmail <id>` 后客户端回头请求
+  //   `r=88&df=0&m1=5&m2=<id>`（bi.java:19270-19279 + ai.java:1648-1652），
+  //   我们在那条 handler 里回正文（handlers.handleTextMessage）。
+  //   客户端不在主场景（b!=10）时会直接忽略这条命令，所以弹窗是「尽力而为」，
+  //   邮件本身仍然留在邮箱里，不影响离线补发。
+  if (popup) push.openMail(player.id, mail.id);
   return mail;
 }
 
@@ -158,7 +194,7 @@ export function list(player, now = Date.now()) {
 }
 
 export function read(player, id) {
-  const m = box(player).find(x => String(x.id) === String(id));
+  const m = box(player).find(x => sameId(x, id));
   if (!m) return null;
   if (isExpired(m)) return null;
   if (!m.readAt) m.readAt = Date.now();
@@ -185,7 +221,7 @@ export function hasUnread(player, now = Date.now()) {
 
 /** 领取附件（金币 + 物品），幂等。 */
 export function claim(player, id) {
-  const m = box(player).find(x => String(x.id) === String(id));
+  const m = box(player).find(x => sameId(x, id));
   if (!m) return { ok: false, reason: 'not_found' };
   if (isExpired(m)) return { ok: false, reason: 'expired' };
   if (m.claimedAt) return { ok: true, alreadyClaimed: true, gold: 0, items: [] };
@@ -227,7 +263,7 @@ export function claimAll(player) {
 
 export function remove(player, id) {
   const list = box(player);
-  const i = list.findIndex(x => String(x.id) === String(id));
+  const i = list.findIndex(x => sameId(x, id));
   if (i < 0) return false;
   list.splice(i, 1);
   return true;
@@ -235,11 +271,10 @@ export function remove(player, id) {
 
 /** 映射到 r=47 mailListResponse 的字段。 */
 export function toProtocolRow(m = {}) {
-  // 协议里 id/时间都是 i32：id 取数字部分的稳定哈希，时间转秒。
-  const numericId = (Number.parseInt(String(m.id).replace(/\D/g, ''), 10) || 0) % 2147483647;
+  // 协议里 id 是 i32（客户端会拿它回 `xread_mail <id>`），时间转秒。
   const claimed = m.claimed ?? !!m.claimedAt;
   return {
-    a: numericId,
+    a: numericId(m),
     b: claimed ? 1 : 0,
     c: m.title || '',
     d: m.fromName ?? m.from ?? '',

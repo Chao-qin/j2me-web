@@ -75,11 +75,13 @@ export function grant(pid, { gold = 0, items: itemList = [], reason = 'gm_grant'
   return { ok: true, before, after: goldOf(p) };
 }
 
-export function sendMail(pid, { title, body, gold = 0, items: itemList = [], fromName = '客服' } = {}, actor = 'gm') {
+export function sendMail(pid, { title, body, gold = 0, items: itemList = [], fromName = '客服', popup = null } = {}, actor = 'gm') {
   const p = accounts.findPlayer(pid);
   if (!p) return { ok: false, reason: 'player_missing' };
   const m = mail.send(p, {
     fromName, title, body, gold, attachments: itemList,
+    // 带金币/附件的补发默认弹窗（客户端在线时会立刻看到；不在线则只留在邮箱）。
+    popup: popup ?? ((Number(gold) || 0) > 0 || (itemList?.length || 0) > 0),
   });
   accounts.updatePlayer(pid, { mail: p.mail });
   liveops.audit({ actor, action: 'mail', pid, detail: { mailId: m.id, title, gold } });
