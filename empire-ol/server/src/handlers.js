@@ -1176,12 +1176,24 @@ export function handleMove(params) {
         });
       }
     }
-    // ── &cmd= / &msg= 通道（原客户端按钮的真实入口）──────────────
+    // ── ce 命令队列 + &cmd= / &msg=（原客户端按钮的真实入口）────────
+    // ★ r=15 的 d 是 ce.c（ai.java:1957 `ce.a(ce.c, true)`），背包/商店/技能/
+    //   活动等大量按钮都塞在这里；旧实现只解移动，其余全丢。
+    //   r=12 的 d 是 ce.a（ai.java:5964），两条都要分发。
     let xResult = null;
     let chatResult = null;
-    if (!pidMismatch && (params.cmd || params.msg)) {
+    let actResults = [];
+    if (!pidMismatch) {
       const xp = playerFor(mpid, map);
       if (xp) {
+        if (decoded.commands?.length) {
+          noteBattleHandshake(mpid, map.id, decoded.commands);
+          actResults = activities.dispatchCommands(xp, decoded.commands, {
+            resolvePlayer: id => accounts.findPlayer(id),
+            persist: p => persistItems(p),
+            map,
+          });
+        }
         if (params.cmd) {
           xResult = xcommands.dispatchXCommand(xp, params.cmd, {
             resolvePlayer: id => accounts.findPlayer(id),
@@ -1211,7 +1223,7 @@ export function handleMove(params) {
       },
       moved,
       pidMismatch,
-      xResult, chatResult,
+      xResult, chatResult, actResults,
       up: params.up, a: params.a, b: params.b, t: params.t,
       teleport: params.teleport, type: params.type, cmd: params.cmd,
       at: Date.now(),
