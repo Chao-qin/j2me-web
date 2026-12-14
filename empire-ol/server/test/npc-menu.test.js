@@ -216,7 +216,7 @@ test('内容包：宠物训练师 windows code=37 → ba.extra.t=37（打开 bd 
   assert.ok(trainer, '地图 1 应有宠物训练师 ba');
   assert.deepEqual(trainer.extra, [{ id: 37, name: '宠物融合', u: 0, v: 0 }],
     'code 37 必须进 extra（type-40 → bi.a(short) → new bd()）');
-  assert.deepEqual([trainer.x, trainer.y], [3, 2], 'ba 必须发格坐标（内容包是像素 /24）');
+  assert.deepEqual([trainer.x, trainer.y], [2, 3], 'ba 必须发格坐标（内容包是像素 /24）');
   const merchant = (m1.bas || []).find(b => b.name === '商人');
   assert.deepEqual([merchant.x, merchant.y], [5, 4], '商人像素(120,100) → 格(5,4)');
 

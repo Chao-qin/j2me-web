@@ -437,6 +437,13 @@ export function dispatchXCommand(player, raw, deps = {}) {
     case 'xenter':
       result = deps.enterMap ? deps.enterMap(player, num(args[0])) : { ok: false, reason: 'unsupported' };
       break;
+    case 'xpetadopt': {
+      // 调试/新手入口：`xpetadopt 9001` 领养并设为出战（客户端宠物窗 r=43 可见）
+      const r = pets.adopt(player, num(args[0]) || 9001, args.slice(1).join(' '));
+      if (r.ok && !player.activePetId) pets.setActive(player, r.pet.id);
+      result = r.ok ? { ...r, activePetId: player.activePetId } : r;
+      break;
+    }
     case 'xpetlearn': {
       // 聊天框学习宠物技能：`xpetlearn <skillId>`（窗口 58 菜单数据未接，先用聊天入口）
       result = pets.learnSkill(player, num(args[0]));
