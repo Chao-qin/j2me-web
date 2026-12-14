@@ -33,6 +33,7 @@ deploy/backups/
 # 创作台（依赖与构建产物可再生）
 studio/node_modules/
 studio/web/dist/
+studio/.art/
 
 # 下载的安装包/本地编辑器配置（不入库）
 *.apk
@@ -40,3 +41,6 @@ base.apk.1
 .vscode/
 
 base.apk*
+
+# Python 缓存（品牌重涂脚本）
+__pycache__/

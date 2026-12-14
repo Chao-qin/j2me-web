@@ -7,7 +7,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-JAR="${1:-/Users/huangqinchao/work/project/xiaochao-bawang/games/jar/emberwild-local.jar}"
+JAR="${1:-/Users/huangqinchao/work/project/xiaochao-bawang/games/jar/kingsempire-local.jar}"
 CACHE="${TMPDIR:-/tmp}/empire-asm"
 VER=9.6
 mkdir -p "$CACHE"
