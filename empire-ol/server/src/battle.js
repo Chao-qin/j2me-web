@@ -231,7 +231,7 @@ export class BattleStore {
   }
 
   // ── PvE ─────────────────────────────────────────────────────────────
-  start({ pid, map, player, groupId, mercenaries = [] }) {
+  start({ pid, map, player, groupId }) {
     const key = String(pid);
     const groups = map?.monsterGroups || [];
     const group = groups.find(g => Number(g.id) === Number(groupId)) || groups[0];
@@ -261,13 +261,9 @@ export class BattleStore {
       // 出手速度（d.f142）：持久化字段优先，否则按等级给一个中性值
       speed: Number(player?.speed ?? (100 + Number(player?.level ?? 1) * 2)),
     };
-    const allies = (Array.isArray(mercenaries) ? mercenaries : [])
-      .filter(Boolean)
-      .map(a => ({ ...a, slot: 15 }));       // 用玩家槽位，客户端才能播放伤害
     const session = {
       kind: 'pve',
       pid: key,
-      allies,
       bid: Number((Date.now() / 1000) | 0) & 0x7fffffff,
       mapId: Number(map?.id ?? 1) || 1,
       groupId: Number(group?.id ?? groupId ?? 1) || 1,
@@ -482,15 +478,8 @@ export class BattleStore {
       if (actor === s.player) {
         // 目标由客户端指令的 targetSlot 决定，非法时回退第一个存活敌人
         const target = this.#targetBySlot(s, order?.targetSlot);
-          if (!target) break;
+        if (!target) break;
         this.#playerTurn(s, target, skillId, rng, records);
-        // ★ 出战佣兵：玩家出手后各追加一次普攻（服务端权威结算；客户端按槽位 15 播放）
-        for (const ally of (s.allies || [])) {
-          if (s.player.hp <= 0) break;
-          const t = this.aliveMonsters(s)[0];
-          if (!t) break;
-          records.push(...this.#actorAction(s, ally, [t], 0, rng));
-        }
         continue;
       }
       if (actor.hp <= 0) continue;

@@ -70,12 +70,6 @@ export const STARTER_POTIONS = [
 
 /** 客户端 type → 槽位。未覆盖的装备 type 按 accessory 处理。 */
 const SLOT_BY_TYPE = {
-  // ★ 客户端装备槽不是按 12..17 排的：`w.e[]`（w.java:13）把界面格映射到
-  //   `am.g(slot)`，`am.d[]`（am.java:7）才是「type → 槽」的真值：
-  //   8 → 项链、9 → 耳环、12 → 武器、13/14/16/17 → 饰品（-3）。
-  //   外观类（时装/坐骑）用 8 = 项链，客户端的「项链」格才会列出它。
-  8: 'necklace',
-  9: 'necklace',
   12: 'weapon',
   13: 'armor',
   14: 'helmet',
@@ -543,16 +537,9 @@ export function bagRowsOf(player) {
     const enhanceLevel = Math.max(0, Math.trunc(Number(row.enhanceLevel) || 0));
     const st = statsOf(def, enhanceLevel);
     const count = Number(row.count) || 1;
-    // ★ 装备类必须带耐久：客户端 bu 的 durability=0 会显示「已损坏」并拒绝穿戴
-    //   （12-14：商城买的时装在背包里是「时装·赤焰 (已损坏)」）。
-    const equip = kindOf(def) === KIND.EQUIP;
-    const maxDur = equip ? maxDurabilityOf(def) : undefined;
     return {
       id: def.id,
-      // ★ 背包槽从 **20** 起（`am.b[]` 的下标区间是 20..h，am.java:850）。
-      //   不要用物品定义里的 slot：商店会给商品塞 `slot=20+i`，合并进目录后
-      //   多件商品会挤在同一槽；也不能用 0..5（<20 的行客户端永不显示）。
-      slot: Number.isFinite(Number(row.slot)) ? Number(row.slot) : 20 + i,
+      slot: Number.isFinite(Number(def.slot)) ? Number(def.slot) : i,
       name: def.name,
       desc: def.desc,
       type: def.type,
@@ -566,13 +553,9 @@ export function bagRowsOf(player) {
       worn: isWorn(player, row.uid),
       bound: Boolean(row.bound),
       enhanceLevel,
-      durability: row.durability == null ? maxDur : row.durability,
-      maxDurability: row.maxDurability == null ? maxDur : row.maxDurability,
+      durability: row.durability == null ? undefined : row.durability,
+      maxDurability: row.maxDurability,
       gemSlots: Array.isArray(row.gemSlots) ? [...row.gemSlots] : [],
-      // 附魔字段（bu ag/ah/ai）：客户端 w 窗口/物品详情直接显示
-      enchantId: Number(row.enchantId) || 0,
-      enchantValue: Number(row.enchantValue) || 0,
-      enchantExtra: Number(row.enchantExtra) || 0,
     };
   });
 }

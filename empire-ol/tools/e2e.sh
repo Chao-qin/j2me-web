@@ -23,7 +23,7 @@ cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 HOST="${1:-host.docker.internal}"
 PORT="${EMPIRE_SERVER_PORT:-18790}"
-BRAND_ID="$(node -e "process.stdout.write(require('./branding/branding.json').id)" 2>/dev/null || echo emberwild)"
+BRAND_ID="$(node -e "process.stdout.write(require('./branding/branding.json').id)" 2>/dev/null || echo kingsempire)"
 BRAND_MIDLET="$(node -e "process.stdout.write(require('./branding/branding.json').client.midletName)" 2>/dev/null || echo EmberwildHandlerUI)"
 SITE_JAR_DIR="/Users/huangqinchao/work/project/xiaochao-bawang/games/jar"
 # 优先用汉化版 JAR（/t4 /t5 字符串表已是中文，见 build/empire-zh-local.jar）。
@@ -100,8 +100,9 @@ cp "$TMP2" "$OUT_JAR"
 rm -f "$TMP2" "$TMP_BRAND"
 # 清掉同系列的旧版本，避免 /__jars 里堆一长串
 find "$SITE_JAR_DIR" -maxdepth 1 -name "${BRAND_ID}-local*.jar" ! -name "${BRAND_ID}-local-$HASH.jar" -delete 2>/dev/null || true
-# 旧品牌文件名（帝国OL-local-*.jar）也必须清掉，否则库里还能选到未替换品牌/旧端口的包。
-find "$SITE_JAR_DIR" -maxdepth 1 -name '帝国OL-local*.jar' -delete 2>/dev/null || true
+# 旧品牌文件名（帝国OL-local-*.jar / emberwild-local-*.jar）也必须清掉，
+# 否则库里还能选到未替换品牌/旧端口的包。
+find "$SITE_JAR_DIR" -maxdepth 1 \( -name '帝国OL-local*.jar' -o -name 'emberwild-local*.jar' \) -delete 2>/dev/null || true
 echo "部署: $(basename "$OUT_JAR")  (sha256:$HASH)"
 
 echo

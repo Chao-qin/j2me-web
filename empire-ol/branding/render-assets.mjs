@@ -70,7 +70,7 @@ for (const t of TARGETS) {
     '--force-device-scale-factor=1',
     '--virtual-time-budget=1500',
     `--window-size=${t.width},${t.height}`,
-    `--default-background-color=${t.transparent ? '00000000' : '0f1116ff'}`,
+    `--default-background-color=${t.transparent ? '00000000' : '12100eff'}`,
     `--screenshot=${out}`,
     pathToFileURL(src).href,
   ];

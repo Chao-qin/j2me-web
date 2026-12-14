@@ -19,8 +19,6 @@ import * as economy from './economy.js';
 import * as team from './team.js';
 import * as farm from './farm.js';
 import * as items from './items.js';
-import * as achievements from './achievements.js';
-import * as mercenary from './mercenary.js';
 import { homeOf, SPA_ITEMS, claimSpaItem } from './home.js';
 import * as push from './push.js';
 
@@ -310,39 +308,13 @@ export function dispatchXCommand(player, raw, deps = {}) {
       result = pets.removeFusion(player, String(args[0] ?? ''), num(args[1]));
       break;
 
-    // ── 佣兵：租用/解雇（bi.java:11589/11572）──
-    case 'xrentplayer': {
-      const target = deps.resolvePlayer ? deps.resolvePlayer(num(args[0])) : null;
-      result = mercenary.rent(player, target, args);
-      break;
-    }
-    case 'xsoldierjoin': {
-      result = mercenary.setActive(player, args[0], true);
-      break;
-    }
-    case 'xsoldierkick': {
-      result = mercenary.setActive(player, args[0], false);
-      break;
-    }
-    case 'xremovesoldier': {
-      result = mercenary.remove(player, args[0]);
-      break;
-    }
-
-    // ── 成就/任务领奖：11829 `xachievereward <id> <level>`
-    // ★ 成就 id 与任务 id 可能重叠，先按成就定义匹配（有 <level> 参数时更明确）。
+    // ── 成就/任务领奖：11829 `xachievereward <id> <state>`
     case 'xachievereward': {
       const id = num(args[0]);
-      const level = args.length > 1 ? num(args[1]) : null;
-      const ach = achievements.claim(player, id, level, { addItem: items.addItem });
-      if (!ach.ok && ach.reason === 'unknown_achievement') {
-        const q = quests.questDef(id);
-        if (q) result = quests.claim(player, id);
-        else if (activities.activityDef(id)) result = activities.claim(player, id);
-        else result = { ok: false, reason: 'unknown_reward', id };
-      } else {
-        result = ach;
-      }
+      const q = quests.questDef(id);
+      if (q) result = quests.claim(player, id);
+      else if (activities.activityDef(id)) result = activities.claim(player, id);
+      else result = { ok: false, reason: 'unknown_reward', id };
       break;
     }
 
@@ -375,20 +347,10 @@ export function dispatchXCommand(player, raw, deps = {}) {
     case 'xhome_upgrade2': {
       const h = homeOf(player);
       if (!h) { result = { ok: false, reason: 'no_player' }; break; }
-      // 窗口 222 显示的「Development costs: Gold N」来自 r=51 的 f 字段，
-      // 服务端必须同样扣费，否则客户端显示扣钱、实际白升一级。
-      const level = name === 'xhome_upgrade1'
-        ? Number(h.warehouseLevel || 1) : Number(h.spaLevel || 1);
-      const cost = 1000 * Math.max(1, level);
-      const paid = economy.spendGold(player, cost, { reason: name === 'xhome_upgrade1' ? 'home_warehouse' : 'home_spa' });
-      if (!paid.ok) {
-        result = { ok: false, reason: paid.reason || 'insufficient_gold', cost };
-        break;
-      }
-      if (name === 'xhome_upgrade1') h.warehouseLevel = level + 1;
-      else h.spaLevel = level + 1;
+      if (name === 'xhome_upgrade1') h.warehouseLevel = Number(h.warehouseLevel || 1) + 1;
+      else h.spaLevel = Number(h.spaLevel || 1) + 1;
       result = {
-        ok: true, cost, gold: paid.balance,
+        ok: true,
         warehouseLevel: h.warehouseLevel, spaLevel: h.spaLevel,
       };
       break;
@@ -408,56 +370,19 @@ export function dispatchXCommand(player, raw, deps = {}) {
         : { ok: true, matched: false, queued: arena.queued(player.id) };
       break;
     }
-    case 'xjoinworldwar': {
-      // 客户端 ad(127)「参战」确认框 → `xjoinworldwar <国家数字id> <争夺日期>`
-      // （bi.java:1086 `p.a` + `p.a()`）。第二个参数是日期字符串，不是储备金。
-      // 旧调用（/api 或测试）传金额时仍按储备金处理。
-      const numId = num(args[0]);
-      const arg2 = String(args[1] ?? '').trim();
-      const reserve = /^\d+$/.test(arg2) && arg2.length <= 8 ? Number(arg2) : 0;
-      const target = social.nationByNumId(numId);
-      if (!target) {
-        result = { ok: false, reason: 'target_not_found', nationNumId: numId };
-        break;
-      }
-      result = social.declareWar(player, target.id, reserve);
+    case 'xjoinworldwar':
+      // 原版「参战」；当前用 declareWar 作为服务端侧入口（目标国 + 储备金）。
+      result = callIf(social.declareWar, player, num(args[0]), num(args[1]));
       break;
-    }
 
     // ── 其它按钮
     case 'xsettitle':
-      if (/^\d+$/.test(String(args[0] ?? ''))) {
-        // 客户端称号窗：`xsettitle <称号id> <level>` / `xsettitle 0 0` 清空
-        result = achievements.setTitle(player, num(args[0]));
-      } else {
-        player.title = args.join(' ').slice(0, 20);
-        result = { ok: true, title: player.title };
-      }
+      player.title = args.join(' ').slice(0, 20);
+      result = { ok: true, title: player.title };
       break;
     case 'xenter':
       result = deps.enterMap ? deps.enterMap(player, num(args[0])) : { ok: false, reason: 'unsupported' };
       break;
-    case 'xpetadopt': {
-      // 调试/新手入口：`xpetadopt 9001` 领养并设为出战（客户端宠物窗 r=43 可见）
-      const r = pets.adopt(player, num(args[0]) || 9001, args.slice(1).join(' '));
-      if (r.ok && !player.activePetId) pets.setActive(player, r.pet.id);
-      result = r.ok ? { ...r, activePetId: player.activePetId } : r;
-      break;
-    }
-    case 'xpetlearn': {
-      // 聊天框学习宠物技能：`xpetlearn <skillId>`（窗口 58 菜单数据未接，先用聊天入口）
-      result = pets.learnSkill(player, num(args[0]));
-      break;
-    }
-    case 'xpetforget': {
-      const pet = pets.activeOf(player);
-      const id = num(args[0]);
-      if (!pet) { result = { ok: false, reason: 'no_active_pet' }; break; }
-      const list = pets.skillsOf(pet).filter(x => Number(x.id) !== id);
-      pet.skills = list;
-      result = { ok: true, petId: pet.id, removed: id, skills: list };
-      break;
-    }
     case 'xpetname': {
       const pet = pets.activeOf(player);
       const petName = args.join(' ').slice(0, 16);

@@ -19,10 +19,6 @@ import * as shop from './shop.js';
 import * as push from './push.js';
 import * as social from './social.js';
 import * as skills from './skills.js';
-import * as forge from './forge.js';
-import * as stall from './stall.js';
-import * as enchant from './enchant.js';
-import * as pets from './pets.js';
 import * as attr from './attr.js';
 import { ID as ATTR_ID } from './powers.js';
 
@@ -218,18 +214,6 @@ export function dispatchCommands(player, commands = [], deps = {}) {
       const target = Number(f.m ?? 0) || 0;
       const gx = Number(f.e ?? 0) || 0;
       const gy = Number(f.f ?? 0) || 0;
-      // ★ NPC 原生菜单动作：bp 的 type-9 节点选中 → `ce.b(ba.k, ba.l, pid, ba.j)`
-      //   = ce type4 e=ba.k f=ba.l m=ba.j（bp.java case 9）。内容里宠物训练师的
-      //   技能条目用 e=99/f=1/m=技能id 表示「学习宠物技能」。
-      if (gx === 99 && gy === 1 && target) {
-        result = pets.learnSkill(player, target);
-        if (result?.ok) {
-          try { push.notify(player.id, `宠物学会：${result.name}`, { name: '宠物' }); } catch { /* ignore */ }
-          if (deps.persist) deps.persist(player);
-        }
-        results.push({ type, ...(result || { ok: false }) });
-        continue;
-      }
       // 「Enter event map」= ce type4：(e,f)=格坐标、m=目标地图 id
       // （cq.java:151 / bi.java:16714；执行时 bx.b(e,f) 设 bp/bq）。
       // 先按地图解析；不是地图时才回落到活动/任务目标 id。
@@ -247,51 +231,10 @@ export function dispatchCommands(player, commands = [], deps = {}) {
         result = legacyAction(player, Number(f.e), Number(f.f ?? f.j ?? 0), deps);
       }
     } else if (type === 15) {
+      // ★ 客户端在发这条之前已经本地扣了三币、本地加了物品（ce.java:1446-1471），
+      //   所以整个处理放进静默作用域：只落服务端账本，不回推 xalter_money* / ce type14，
+      //   否则会双扣 + 双加一件。
       const code = Number(f.e);
-      // ★ 锻造（e=7）不在静默作用域：客户端只做「材料是否够」的本地判断，
-      //   真正的扣材料/扣钱/产出都由服务端做，必须把增量推回客户端。
-      //   证据：bi.java:17682 `ce.b((byte)7, 0, ai.u, ai.M, n2, pid)`。
-      if (code === 7) {
-        result = forge.craft(player, Number(f.j ?? 0));
-        if (result?.ok) {
-          items.syncPlayerRows(player);
-          if (deps.persist) deps.persist(player);
-        }
-        results.push({ type, ...result });
-        continue;
-      }
-      // ★ 合成：ce type15 e=6，i=窗口码 4000..4499、j=配方下标（bi.java:17700）
-      if (code === 6 && Number(f.i) >= 4000 && Number(f.i) < 4500 && Number(f.f) === 0) {
-        result = forge.craftSynth(player, Number(f.j ?? 0));
-        if (result?.ok) {
-          items.syncPlayerRows(player);
-          if (deps.persist) deps.persist(player);
-        }
-        results.push({ type, ...result });
-        continue;
-      }
-      // ★ 玩家摊位：e=1 买入（i=摊主 pid、j=货架下标）、e=2 卖出（i=摊主 pid、j=defId）
-      //   同样不走静默作用域：双方都要收到物品/三币增量（cg j=10 客户端不做本地加减）。
-      if (code === 1 || code === 2) {
-        const sellerPid = Number(f.i ?? 0) || 0;
-        const seller = sellerPid && deps.resolvePlayer ? deps.resolvePlayer(sellerPid) : null;
-        if (seller && String(seller.id) !== String(player.id) && seller.stall?.items?.length) {
-          result = code === 1
-            ? stall.buy(player, seller, Number(f.j ?? 0), Number(f.f ?? 1))
-            : stall.sellToStall(player, seller, Number(f.j ?? 0), Number(f.f ?? 1));
-          if (result?.ok) {
-            items.syncPlayerRows(player);
-            items.syncPlayerRows(seller);
-            stall.notifyBuy(player, seller, result);
-            if (deps.persist) { deps.persist(player); deps.persist(seller); }
-          }
-          results.push({ type, ...result });
-          continue;
-        }
-      }
-      // ★ 其余 type15：客户端在发这条之前已经本地扣了三币、本地加了物品
-      //   （ce.java:1446-1471），所以放进静默作用域：只落服务端账本，
-      //   不回推 xalter_money* / ce type14，否则会双扣 + 双加一件。
       const id = Number(f.j ?? 0) || 0;
       const amount = Math.max(1, Number(f.f) || 1);
       result = push.inSilence(player.id, () => {
@@ -299,8 +242,7 @@ export function dispatchCommands(player, commands = [], deps = {}) {
         if (code === 3) return learnSkill(player, id, amount);
         // e=6 按商店定义买（ai.d(id) 的 as/at/au 三段价，ce.java:1416-1470）
         if (code === 6) {
-          // 商城等「不在当前图」的商店：按 defId 反查商品所在图
-          const map = (deps.shopMap && deps.shopMap({ defId: id })) || deps.map || null;
+          const map = deps.map || null;
           return map ? shop.buy(player, map, { defId: id, count: amount })
             : { ok: false, reason: 'no_map' };
         }
@@ -310,18 +252,10 @@ export function dispatchCommands(player, commands = [], deps = {}) {
         //   e=1 f=1 g=1 i=1001 j=2 → 买 shop 1001 货架第 3 件（交易卡 46581）。
         //   老样本（j 直接是 defId）保留兜底。
         if (code === 1) {
-          const shopId = Number(f.i ?? 0) || 0;
-          // 商城分类 1..6 在家园图 121 上；玩家在别的地图时按 shop id 反查
-          let map = deps.map || null;
-          if (shopId && (!map || !(map.shopItems || []).some(r => Number(r.shopId) === shopId))) {
-            map = (deps.shopMap && deps.shopMap({ shopId })) || map;
-          }
+          const map = deps.map || null;
           if (!map) return { ok: false, reason: 'no_map' };
-          // 货架下标 j 只在该商店自己的行里有效；老内容没有 shopId → 不过滤。
-          const all = Array.isArray(map.shopItems) ? map.shopItems : [];
-          const rows = shopId && all.some(r => Number(r.shopId) === shopId)
-            ? all.filter(r => Number(r.shopId) === shopId)
-            : all;
+          const rows = Array.isArray(map.shopItems) ? map.shopItems : [];
+          const shopId = Number(f.i ?? 0) || 0;
           const idx = Number(f.j ?? 0);
           let defId = 0;
           if (shopId && Number.isInteger(idx) && idx >= 0 && idx < rows.length) {
@@ -364,22 +298,6 @@ export function dispatchCommands(player, commands = [], deps = {}) {
         if (mask & 2) result = quests.accept(player, id);
         else if (mask & 8) result = quests.claim(player, id);
       }
-    } else if (type === 20) {
-      // ★ 附魔（type20）：客户端只发命令，不改本地；服务端改 bag 行并推增量。
-      //   e=5 `ce.a((byte)5, 装备槽, 卷轴槽, 装备id, 卷轴id, pid)`
-      //   e=6 `ce.a((byte)6, 卷轴槽, 装备槽, 卷轴id, 装备id, pid)`（bi.java:14515/17200）
-      const code20 = Number(f.e) || 0;
-      if (code20 === 5) {
-        result = enchant.apply(player, f.f, f.g, f.i, f.j);
-      } else if (code20 === 6) {
-        result = enchant.remove(player, f.f, f.g, f.i, f.j);
-      }
-      if (result?.ok) {
-        items.syncPlayerRows(player);
-        if (deps.persist) deps.persist(player);
-      }
-      results.push({ type, ...(result || { ok: false, reason: 'bad_action' }) });
-      continue;
     } else if (type === 14) {
       // 同理：type14 是客户端本地背包变更的事后上报
       result = push.inSilence(player.id, () => syncItemCommand(player, f));
@@ -458,32 +376,6 @@ function syncItemCommand(player, f = {}) {
       return { ok: false, reason: 'not_enough_items' };
     }
   }
-  // ★ e=2 带 m（物品 defId）是**装备**，不是丢弃：
-  //   w.java:17049 `ce.b((byte)2,(byte)0,(byte)slot,pid,itemId)` 走
-  //   ce.b(byte,byte,byte,int,int) → o=14（ce.java:570），字段 e=2/g=槽/m=defId。
-  //   以前一律当 drop，客户端一穿装备服务端就把物品删了（12-14 真机：时装消失）。
-  if (code === 2 && defId > 0) {
-    const row = (player.bag || []).find(r => Number(r.defId) === defId)
-      || (player.bag || [])[slot >= 20 ? slot - 20 : slot];
-    if (!row) return { ok: false, reason: 'not_in_bag' };
-    const r = items.equip(player, row.uid);
-    items.syncPlayerRows(player);
-    return r.ok
-      ? { ok: true, kind: 'item_equip', defId: Number(row.defId), slot: r.slot }
-      : { ok: false, reason: r.reason };
-  }
-  // e=3 带 m：卸下（ce.b((byte)3,...) 同一构造，bi.java:17084）
-  if (code === 3 && defId > 0) {
-    const row = (player.bag || []).find(r => Number(r.defId) === defId)
-      || (player.bag || [])[slot >= 20 ? slot - 20 : slot];
-    if (!row) return { ok: false, reason: 'not_in_bag' };
-    const r = items.unequip(player, { uid: row.uid });
-    items.syncPlayerRows(player);
-    return r.ok
-      ? { ok: true, kind: 'item_unequip', defId: Number(row.defId), slot: r.slot }
-      : { ok: false, reason: r.reason };
-  }
-  // 老语义（m=0）：按槽位移除/丢弃，保留给旧客户端/测试
   if (code === 2) {
     const row = (player.bag || [])[slot];
     if (row && items.removeItem(player, row.uid, Number(row.count) || 1)) {

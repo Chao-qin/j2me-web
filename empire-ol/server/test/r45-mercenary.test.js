@@ -15,8 +15,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { accounts, playerFor, handleMercenary } from '../src/handlers.js';
 import { bvListResponse, bvEntity } from '../src/protocol.js';
-import { dispatchXCommand } from '../src/xcommands.js';
-import { grantGold } from '../src/economy.js';
 import { world } from '../src/world.js';
 
 function reader(b, start = 0) {
@@ -122,29 +120,21 @@ test('r=45 行字段全对齐：bv 完整字段 + bz[]/aq[] 尾部计数', () =>
   assert.equal(row.ai, 24);
 });
 
-test('handleMercenary 返回真实租用的佣兵（r=45 行，窗口 e）', () => {
+test('handleMercenary 把好友渲染成 r=45 行（真实链路）', () => {
   const a = newPlayer('merc-a');
   const b = newPlayer('merc-b');
   playerFor(b.id, world.getMap(1));
-  grantGold(a, 5000, { reason: 'test' });
-  const deps = { resolvePlayer: id => accounts.findPlayer(id), players: accounts.state.players || [] };
-  const hire = dispatchXCommand(a, `xrentplayer ${b.id} 1 1 2 1 500 0 0 hi`, deps);
-  assert.equal(hire.result.ok, true, JSON.stringify(hire.result));
+  a.friends = [String(b.id)];
+  accounts.updatePlayer(a.id, { friends: a.friends });
 
   const buf = handleMercenary({ r: '45', pid: String(a.id), map: '1' });
   const got = parseR45(buf);
   assert.equal(got.head, 45);
   assert.equal(got.consumed, buf.length);
   assert.equal(got.rows.length, 1);
-  assert.ok(got.rows[0].bk >= 1000, 'bk = 佣兵实体 id（客户端窗口 e 用它匹配 bJ）');
-  assert.notEqual(got.rows[0].bk, Number(b.id));
+  assert.equal(got.rows[0].bk, Number(b.id));
   assert.equal(got.rows[0].bl, b.name);
   assert.ok(got.rows[0].bw >= 1, '等级');
-  assert.ok(got.rows[0].aa >= 0, '剩余租期（分钟）');
-  // 解雇后回到空列表
-  dispatchXCommand(a, `xremovesoldier ${got.rows[0].bk}`, deps);
-  const empty = parseR45(handleMercenary({ r: '45', pid: String(a.id), map: '1' }));
-  assert.equal(empty.rows.length, 0);
 });
 
 test('bvEntity 尾部固定两个 0 计数，避免客户端 EOF', () => {

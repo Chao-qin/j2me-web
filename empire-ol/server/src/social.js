@@ -856,41 +856,6 @@ function warReportStore() {
   return liveops.state.warReports;
 }
 
-/**
- * 据点归属：`liveops.state.strongholdOwners[seatNationId] = ownerNationId`。
- * 每个国家有一个「王城据点」（seat）；默认归属自己，国战胜方可夺取败方王城。
- * 客户端 `r=27 type=3`（信息库：据点/国家名/坐标）直接读这里。
- */
-export function strongholdOwnerOf(nationId) {
-  const seat = String(nationId);
-  const owners = liveops.state.strongholdOwners;
-  const owner = owners && typeof owners === 'object' ? owners[seat] : null;
-  return owner && liveops.state.nations[String(owner)] ? String(owner) : seat;
-}
-
-/** 胜利方夺取败方王城据点（一次国战一座），返回归属变化。 */
-function captureStronghold(winnerNationId, loserNationId) {
-  const winner = String(winnerNationId);
-  const loser = String(loserNationId);
-  const wn = liveops.state.nations[winner];
-  const ln = liveops.state.nations[loser];
-  if (!wn || !ln || winner === loser) return null;
-  if (!liveops.state.strongholdOwners || typeof liveops.state.strongholdOwners !== 'object') {
-    liveops.state.strongholdOwners = {};
-  }
-  const from = strongholdOwnerOf(loser);
-  if (from === winner) return null;          // 已经占领过，不重复记
-  liveops.state.strongholdOwners[loser] = winner;
-  return {
-    seatNationId: loser,
-    seatNationName: ln.name || '',
-    fromNationId: from,
-    fromNationName: liveops.state.nations[from]?.name || '',
-    toNationId: winner,
-    toNationName: wn.name || '',
-  };
-}
-
 function syncNationWar(war) {
   const a = liveops.state.nations[war.attackerNationId];
   const d = liveops.state.nations[war.defenderNationId];
@@ -905,83 +870,9 @@ function syncNationWar(war) {
   }
 }
 
-function warPower(nationId) {
-  const n = liveops.state.nations[String(nationId)];
-  if (!n) return 0;
-  syncNation(n);
-  // 国力 = 国库 + 成员数×100（客户端不投入兵力时也有确定胜负）
-  return Math.max(0, Number(n.treasury) || 0) + (n.members || []).length * 100;
-}
-
-/** 内部结算：发奖/扣款/写 warReports，不再触发 advanceWars（避免递归）。 */
-function settleWarNow(war, winnerNationId, at) {
-  if (!war || war.state === 'settled') return { ok: false, reason: 'already_settled', war: war ? { ...war } : null };
-  const winner = String(winnerNationId);
-  if (winner !== String(war.attackerNationId) && winner !== String(war.defenderNationId)) {
-    return { ok: false, reason: 'bad_winner' };
-  }
-  const loser = winner === String(war.attackerNationId) ? war.defenderNationId : war.attackerNationId;
-  const wn = liveops.state.nations[winner];
-  const ln = liveops.state.nations[String(loser)];
-  if (!wn) return { ok: false, reason: 'winner_not_found' };
-  syncNation(wn);
-  if (ln) syncNation(ln);
-  const reserve = Math.max(0, Math.trunc(Number(war.reserveGold) || 0));
-  // 战利品：败方国库 20%（不超过其国库），与储备金一起给胜方
-  const spoils = ln ? Math.min(Math.max(0, Number(ln.treasury) || 0),
-    Math.max(0, Math.trunc((Number(ln.treasury) || 0) * 0.2))) : 0;
-  const payout = reserve + spoils;
-  wn.treasury += payout;
-  recordTreasury(wn, { delta: payout, reason: 'war_settle', actor: 'system', ref: `war:${war.id}` });
-  if (ln && spoils > 0) {
-    ln.treasury = Math.max(0, (Number(ln.treasury) || 0) - spoils);
-    recordTreasury(ln, { delta: -spoils, reason: 'war_spoils', actor: 'system', ref: `war:${war.id}` });
-  }
-  // 据点占领：胜方夺取败方王城，客户端信息库（r=27 type=3）随之改归属。
-  const captured = captureStronghold(winner, loser);
-  war.state = 'settled';
-  war.winnerNationId = winner;
-  war.settledAt = at;
-  war.report = {
-    warId: war.id,
-    attackerNationId: war.attackerNationId,
-    defenderNationId: war.defenderNationId,
-    winnerNationId: winner,
-    loserNationId: String(loser),
-    winnerNationName: wn.name || '',
-    loserNationName: ln?.name || '',
-    reserveGold: reserve,
-    spoils,
-    payout,
-    createdAt: war.createdAt,
-    settledAt: at,
-    durationMs: Math.max(0, at - Number(war.createdAt || at)),
-    captured: captured || null,
-  };
-  const reports = warReportStore();
-  reports.push({ ...war.report });
-  if (reports.length > 200) reports.splice(0, reports.length - 200);
-  syncNationWar(war);
-  announce(wn.members, `国战 #${war.id} 获胜，储备金 ${reserve} + 战利品 ${spoils} 金币并入国库`, '国战');
-  if (captured) {
-    announce(wn.members, `国战 #${war.id} 夺取「${captured.seatNationName}据点」`, '国战');
-  }
-  if (ln) {
-    announce(ln.members, `国战 #${war.id} 失利，国库被夺 ${spoils} 金币`
-      + (captured ? `，「${captured.seatNationName}据点」被${captured.toNationName}占领` : ''), '国战');
-  }
-  liveops.audit({
-    actor: 'system', action: 'nation_settle_war', pid: null,
-    detail: { warId: war.id, winner, loser, reserve, spoils, payout },
-  });
-  liveops.save();
-  return { ok: true, war: { ...war }, payout, spoils, treasury: wn.treasury };
-}
-
 /**
- * 推进战争时间线（可注入 now）：pending → prep → battle → **自动结算**。
- * battle 结束（battleEndsAt）后按国力（国库+成员数×100）判胜负，平局防守方胜；
- * 结算奖励 = 储备金 + 败方国库 20% 战利品，均并入胜方国库并推送双方成员。
+ * 推进战争时间线（可注入 now）：pending → prep → battle。
+ * 结算必须显式调用 settleWar；宣战后没有取消入口。
  */
 export function advanceWars(now = Date.now()) {
   const at = Number(now) || Date.now();
@@ -994,13 +885,6 @@ export function advanceWars(now = Date.now()) {
     if (war.state === 'prep' && at >= Number(war.prepEndsAt || 0)) {
       war.state = 'battle';
       war.battleStartedAt ??= Number(war.prepEndsAt || at);
-    }
-    if (war.state === 'battle' && at > Number(war.battleEndsAt || 0)) {
-      const attacker = warPower(war.attackerNationId);
-      const defender = warPower(war.defenderNationId);
-      const winner = defender >= attacker ? war.defenderNationId : war.attackerNationId;
-      settleWarNow(war, winner, at);
-      continue;
     }
     syncNationWar(war);
   }
@@ -1017,12 +901,9 @@ export function declareWar(actor, targetNationId, reserveGold, { now = Date.now(
   if (!d) return { ok: false, reason: 'target_not_found' };
   if (String(d.id) === String(a.id)) return { ok: false, reason: 'same_nation' };
   syncNation(d);
-  // ★ 客户端「参战」只发 `xjoinworldwar <国家数字id> <日期>`，没有金额参数，
-  //   所以 reserve=0 是合法值（不冻结国库）；旧的 /api 调用仍可传储备金。
   const reserve = Math.max(0, Math.trunc(Number(reserveGold) || 0));
-  if (reserve > 0 && a.treasury < reserve) {
-    return { ok: false, reason: 'insufficient_treasury', treasury: a.treasury };
-  }
+  if (!reserve) return { ok: false, reason: 'bad_reserve' };
+  if (a.treasury < reserve) return { ok: false, reason: 'insufficient_treasury', treasury: a.treasury };
   const active = warStore().find(w => w.state !== 'settled' && (
     (String(w.attackerNationId) === String(a.id) && String(w.defenderNationId) === String(d.id))
     || (String(w.attackerNationId) === String(d.id) && String(w.defenderNationId) === String(a.id))
@@ -1060,7 +941,48 @@ export function settleWar(warId, winnerNationId, { now = Date.now() } = {}) {
   const at = Number(now) || Date.now();
   const war = warStore().find(w => String(w.id) === String(warId));
   if (!war) return { ok: false, reason: 'not_found' };
-  return settleWarNow(war, winnerNationId, at);
+  if (war.state === 'settled') return { ok: false, reason: 'already_settled', war: { ...war } };
+  const winner = String(winnerNationId);
+  if (winner !== String(war.attackerNationId) && winner !== String(war.defenderNationId)) {
+    return { ok: false, reason: 'bad_winner' };
+  }
+  const loser = winner === String(war.attackerNationId) ? war.defenderNationId : war.attackerNationId;
+  const wn = liveops.state.nations[winner];
+  if (!wn) return { ok: false, reason: 'winner_not_found' };
+  syncNation(wn);
+  advanceWars(at);
+  const payout = Math.max(0, Math.trunc(Number(war.reserveGold) || 0));
+  wn.treasury += payout;
+  recordTreasury(wn, { delta: payout, reason: 'war_settle', actor: 'system', ref: `war:${war.id}` });
+  war.state = 'settled';
+  war.winnerNationId = winner;
+  war.settledAt = at;
+  war.report = {
+    warId: war.id,
+    attackerNationId: war.attackerNationId,
+    defenderNationId: war.defenderNationId,
+    winnerNationId: winner,
+    loserNationId: String(loser),
+    reserveGold: payout,
+    createdAt: war.createdAt,
+    settledAt: at,
+    durationMs: Math.max(0, at - Number(war.createdAt || at)),
+  };
+  const reports = warReportStore();
+  reports.push({ ...war.report });
+  if (reports.length > 200) reports.splice(0, reports.length - 200);
+  syncNationWar(war);
+  // ★ 结果落到游戏内：原版没有国战窗口，先用 r13 定向通知把胜/负送到两端，
+  //   详细战报仍可从 /api 或 r83/r84/r85 取。
+  announce(wn.members, `国战 #${war.id} 获胜，${payout} 金币并入国库`, '国战');
+  announce(liveops.state.nations[String(loser)]?.members,
+    `国战 #${war.id} 失利，储备金 ${payout} 金币被对方夺取`, '国战');
+  liveops.audit({
+    actor: 'system', action: 'nation_settle_war', pid: null,
+    detail: { warId: war.id, winner, loser, payout },
+  });
+  liveops.save();
+  return { ok: true, war: { ...war }, payout, treasury: wn.treasury };
 }
 
 export function warList({ now = Date.now() } = {}) {
@@ -1092,84 +1014,6 @@ export function warRows({ now = Date.now() } = {}) {
         warId: w.id,
         state: w.state,
       });
-    }
-  }
-  return rows;
-}
-
-/** 「国战时间」文本：`MM-DD HH:mm`（客户端只显示字符串，不解析）。 */
-function warTimeText(ts) {
-  const d = new Date(Number(ts) || Date.now());
-  const p2 = x => String(x).padStart(2, '0');
-  return `${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
-}
-
-/**
- * r=26 世界大战窗口（ad）的国家行。字段语义按客户端读取顺序：
- *   ad.java:20-29  列表两列 = `p.d`（时间）/ `p.b + av.d(895)`（战区）
- *   bi.java:1015-1031 详情 = 国战时间 p.d、国家战场 p.h、进攻方 p.i、
- *                            防守方 p.e、备战费用 p.a(false)=j/k/l + m/n/o
- *   a=数字国家 id（xjoinworldwar 回传）、c=争夺时间毫秒（big64）
- *   h 由调用方用地图名补（`battlefieldOf`），social 不依赖 world。
- */
-export function warNationRows(player, { now = Date.now(), battlefieldOf = null } = {}) {
-  advanceWars(now);
-  const mine = player ? nationOf(player) : null;
-  const all = Object.values(liveops.state.nations);
-  const activeWars = warStore().filter(w => w.state !== 'settled');
-  return all
-    .filter(n => !mine || String(n.id) !== String(mine.id))
-    .map(n => {
-      syncNation(n);
-      const war = activeWars.find(w =>
-        String(w.attackerNationId) === String(n.id) || String(w.defenderNationId) === String(n.id));
-      const attacker = war ? liveops.state.nations[String(war.attackerNationId)] : mine;
-      const defender = war ? liveops.state.nations[String(war.defenderNationId)] : n;
-      const numId = nationNumId(n);
-      return {
-        a: numId,
-        // 列表第二列 = `b + "战斗"`：交战时显示「正在战斗」
-        b: war ? '正在' : '',
-        c: war ? Number(war.battleStartedAt || war.prepEndsAt || war.createdAt || now) : now + WAR_PREP_MS,
-        d: warTimeText(war ? (war.battleStartedAt || war.prepEndsAt || war.createdAt) : now + WAR_PREP_MS),
-        e: defender?.name || '',
-        f: 1,
-        g: 99,
-        h: battlefieldOf ? battlefieldOf(n) : '',
-        i: attacker?.name || '',
-        // 备战费用：已交的战争储备放在「金」
-        j: war ? Math.max(0, Math.trunc(Number(war.reserveGold) || 0)) : 0,
-        k: 0, l: 0,
-        m: 0, n: 0, o: 0,
-        p: Math.max(0, all.length - 1),
-        q: war ? 1 : 0,
-      };
-    });
-}
-
-/** r=27 type=2「观战」行：[国家名, 状态, 军力]（3×UTF）。 */
-export function warSideRows({ now = Date.now() } = {}) {
-  advanceWars(now);
-  const rows = [];
-  for (const w of warStore()) {
-    if (w.state === 'settled') {
-      const rep = w.report || {};
-      rows.push([
-        rep.winnerNationName || '',
-        `${rep.winnerNationName || ''} 胜 ${rep.loserNationName || ''}`,
-        `+${Math.max(0, Number(rep.payout) || 0)}`,
-      ]);
-      continue;
-    }
-    for (const id of [w.attackerNationId, w.defenderNationId]) {
-      const n = liveops.state.nations[String(id)];
-      if (!n) continue;
-      syncNation(n);
-      rows.push([
-        n.name || '',
-        w.state === 'battle' ? '交战中' : '备战中',
-        String(Math.max(0, Number(w.reserveGold) || 0)),
-      ]);
     }
   }
   return rows;

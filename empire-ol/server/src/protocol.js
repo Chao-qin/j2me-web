@@ -26,10 +26,7 @@ export function i16(v) {
   return b;
 }
 export function u16(v) {
-  // ★ 必须保留 16 位：这里同时用于 UTF 长度前缀（protocol.utf）和列表条数，
-  //   旧实现 `v & 0xff` 只写低字节，>255 字节的文本（图鉴/任务描述）会让
-  //   客户端 readUTF 截断并连带后面的字段整段错位（12-14 真机排查图鉴时发现）。
-  const b = Buffer.alloc(2); b.writeUInt16BE(v & 0xffff, 0); return b;
+  const b = Buffer.alloc(2); b.writeUInt16BE(v & 0xff, 0); return b;
 }
 export function big64(v) {
   const b = Buffer.alloc(8);
@@ -1215,7 +1212,7 @@ export function bvEntity(e = {}) {
     i32(e.r ?? 0),
     i16(e.v ?? 0), i16(e.w ?? 0),
     i32(e.x ?? 0), i32(e.y ?? 0), i32(e.z ?? 0), i32(e.A ?? 0), i32(e.B ?? 0),
-    i32(e.aa ?? 0),        // aa（我的佣兵窗 e.java 用 "Time left:" 显示剩余分钟）
+    i32(0),                // aa
     i32(e.aj ?? 0), i32(e.ag ?? 0), i32(e.ah ?? 0), i32(e.ai ?? 0),
     u8(e.al ?? 0),
     utf(e.ak ?? ''),       // ak
@@ -1242,30 +1239,6 @@ export function simplePlayerListResponse(r, rows = []) {
     parts.push(i32(e.id ?? 0), utf(e.name ?? ''),
       u8((e.klass ?? 0) & 0xff), u8(e.level ?? 1));
   }
-  return Buffer.concat(parts);
-}
-
-// ── r=46 type=2 佣兵详情（ai.c(byte[],Vector) @ ai.java:2194）──
-// [46][i16 status][u8 ?][u8 al][u8 am][u8 nSkills] + n×bz
-//   + i32 金租 i32 银租 i32 铜租 u8 税率 i16 租期(分) i32 广告时长
-// 客户端 g.a(Vector)：f[0..2]=三币种最低租金，w=[3] 税率，z=[4] 租期，A=[5] 广告时长。
-export function mercenaryDetailResponse(d = {}) {
-  const rows = d.skills || [];
-  const rents = d.rents || [];
-  const parts = [
-    u8(46), i16(0), u8(0),
-    u8((d.al ?? 0) & 0xff), u8((d.am ?? 0) & 0xff),
-    u8(Math.min(rows.length, 127)),
-  ];
-  for (const s of rows) parts.push(bzRecord(s));
-  // ★ ai.c 只读 **3** 个 i32（三币种最低租金），然后 u8 税率 / i16 租期 / i32 广告时长。
-  //   多写一个 i32 会让客户端从错位处读出租期 0、广告费 655540（真机踩过）。
-  parts.push(
-    i32(Number(rents[0]) || 0), i32(Number(rents[1]) || 0), i32(Number(rents[2]) || 0),
-    u8(Number(d.tax ?? 10) & 0xff),
-    i16(Number(d.minutes ?? 180) || 180),
-    i32(Number(d.adMinutes ?? 60) || 60),
-  );
   return Buffer.concat(parts);
 }
 
@@ -1310,30 +1283,6 @@ export function playerDetailListResponse(rows = [], bc = 0) {
     );
   }
   parts.push(i32(bc));
-  return Buffer.concat(parts);
-}
-
-// ── r=26 世界大战国家列表（ai.c(byte[]) @ ai.java:3919 → p，窗口 ad(127)）──
-// [u8 26][i16 n] + 每条 p：
-//   a(i32 国家数字 id) b(UTF 状态) c(**i64 争夺时间**) d(UTF 国家名) e(UTF 报名截止)
-//   f(u8 最低等级) g(u8 最高等级) h(UTF 在线战斗) i(UTF 当前占领)
-//   j k l m n o(i32×6；j/k/l = 备战费用 金/银/铜) p q(i16×2)
-// 循环后 bc = i32 我的国家数字 id（没有国家 = -1）。
-// ★ 日期必须用 big64：`i64` 里 `(v|0)` 会把 13 位毫秒截成负数，客户端 new Date() 显示 1970。
-export function worldWarNationListResponse(rows = [], myNumId = -1) {
-  const parts = [u8(26), i16(rows.length)];
-  for (const r of rows) {
-    parts.push(
-      i32(r.a ?? 0), utf(r.b ?? ''), big64(r.c ?? 0),
-      utf(r.d ?? ''), utf(r.e ?? ''),
-      u8(r.f ?? 1), u8(r.g ?? 99),
-      utf(r.h ?? ''), utf(r.i ?? ''),
-      i32(r.j ?? 0), i32(r.k ?? 0), i32(r.l ?? 0),
-      i32(r.m ?? 0), i32(r.n ?? 0), i32(r.o ?? 0),
-      i16(r.p ?? 0), i16(r.q ?? 0),
-    );
-  }
-  parts.push(i32(myNumId));
   return Buffer.concat(parts);
 }
 

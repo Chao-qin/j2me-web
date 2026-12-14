@@ -3,7 +3,6 @@
 // player.pets: [{ id, defId, name, level, exp, hp, maxHp, mp, maxMp, atk, def, speed }]
 // player.activePetId
 import { spendGold, goldOf } from './economy.js';
-import { skillDef } from './skills.js';
 
 const PET_DEFS = [
   { defId: 9001, name: '荒野幼狼', baseHp: 60, baseMp: 10, atk: 8, def: 3, speed: 100 },
@@ -90,31 +89,6 @@ export function feed(player, petId, { gold = 20 } = {}) {
     pet.atk += 2; pet.def += 1;
   }
   return { ok: true, pet: { ...pet }, gold: goldOf(player) };
-}
-
-/**
- * 宠物技能学习（聊天命令 `xpetlearn <skillId>`）。
- * 客户端窗口 58 的菜单数据依赖 NPC 的 ba 菜单数组，本内容包里没有；
- * 这里提供一条客户端内可执行的入口：聊天框发送 `xpetlearn 3`。
- * 规则：出战宠物、最多 4 个技能、每个 300 金；重复学习返回 already_learned。
- */
-export function learnSkill(player, skillId, { gold = 300 } = {}) {
-  const pet = activeOf(player);
-  if (!pet) return { ok: false, reason: 'no_active_pet' };
-  const id = Number(skillId) || 0;
-  const def = id ? skillDef(id) : null;
-  if (!def) return { ok: false, reason: 'unknown_skill', skillId: id };
-  const list = skillsOf(pet).map(x => ({ ...x }));
-  if (list.some(x => Number(x.id) === id)) {
-    return { ok: false, reason: 'already_learned', skillId: id, name: def.name };
-  }
-  if (list.length >= 4) return { ok: false, reason: 'skill_full', max: 4 };
-  const cost = Math.max(1, Math.trunc(Number(gold) || 300));
-  const pay = spendGold(player, cost, { reason: 'pet_learn_skill', ref: `pet_skill:${pet.id}:${id}:${Date.now()}` });
-  if (!pay.ok) return { ok: false, reason: pay.reason, cost };
-  list.push({ id, level: 1 });
-  pet.skills = list;
-  return { ok: true, petId: pet.id, skillId: id, name: def.name, cost, gold: goldOf(player), skills: list };
 }
 
 // ── 宠物融合（r=44 预览 + xcombinepet 提交 + xdeletecombinepet 拆解）──

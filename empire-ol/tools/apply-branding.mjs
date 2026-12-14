@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import {
   readEntries, writeJar, parseTable, buildTable, parseArray, buildArray,
 } from './localize.mjs';
-import { branding, applyBrandText, REPO_ROOT } from '../server/src/branding.js';
+import { branding, applyBrandText, stripBrandText, REPO_ROOT } from '../server/src/branding.js';
 
 const [, , inArg, outArg] = process.argv;
 if (!inArg || !outArg) {
@@ -180,8 +180,11 @@ function checkResidualBrand() {
   const hits = [];
   const check = (where, text) => {
     if (text == null) return;
+    // 先剥掉当前品牌词：否则「王者帝国」里的“帝国”、“King's Empire”里的
+    // “Empire” 会被误判成原作残留。剥掉之后仍能命中，才是真的没换干净。
+    const stripped = stripBrandText(String(text));
     for (const [label, re] of FORBIDDEN) {
-      if (re.test(String(text))) hits.push(`${where}: ${label}`);
+      if (re.test(stripped)) hits.push(`${where}: ${label}`);
     }
   };
   const manifest = byName.get('META-INF/MANIFEST.MF');
@@ -202,7 +205,7 @@ function checkResidualBrand() {
     if (hits.length > 40) console.error(`  ... 还有 ${hits.length - 40} 处`);
     return false;
   }
-  console.log('品牌残留检查：通过（无 lakoo / 拉阔 / Empire / 帝国 / dzebb / 旧支付域名）');
+  console.log('品牌残留检查：通过（除当前品牌词外，无 lakoo / 拉阔 / 帝国 / Empire / dzebb / 旧支付域名残留）');
   return true;
 }
 

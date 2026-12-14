@@ -1,6 +1,6 @@
 // 协议 handler 实现。每个 handler 的证据写在注释里，指向 decompiled/*.java 行号。
 // 原则：只返回源码证据支持的字节结构，不猜字段值。
-import { loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, petFusionResponse, bvListResponse, simplePlayerListResponse, searchListResponse, playerDetailListResponse, worldWarNationListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, rankRowsResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationBuildingResponse, nationInfoResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, mercenaryDetailResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse, packText, packFaceCoords, questFlagSegment, questListSegment, missionSegment, ceMissionCommand, ceMissionProgress, ceBagAdd, ceHandshakeCommand, cePositionCommand, heartbeatCommands, ceTeamInviteCommand, ceNationInviteCommand } from './protocol.js';
+import { loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, petFusionResponse, bvListResponse, simplePlayerListResponse, searchListResponse, playerDetailListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, rankRowsResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationBuildingResponse, nationInfoResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse, packText, packFaceCoords, questFlagSegment, questListSegment, missionSegment, ceMissionCommand, ceMissionProgress, ceBagAdd, ceHandshakeCommand, cePositionCommand, heartbeatCommands, ceTeamInviteCommand, ceNationInviteCommand } from './protocol.js';
 import gameStrings from './game-strings.json' with { type: 'json' };
 import { branding, applyBrandText } from './branding.js';
 import { AccountStore } from './accounts.js';
@@ -19,11 +19,6 @@ import { battleSeed } from './rng.js';
 import { replayBattle, verifySettlement, verifyBattleClaim } from './clientReplay.js';
 import { fighterOf } from './stats.js';
 import * as skills from './skills.js';
-import * as bestiary from './bestiary.js';
-import * as achievements from './achievements.js';
-import * as mercenary from './mercenary.js';
-import * as forge from './forge.js';
-import * as stall from './stall.js';
 import { battlePermits, battlePermitMode } from './battlePermit.js';
 import { pvpPending } from './pvpPending.js';
 import { sessionBindings } from './sessionBinding.js';
@@ -264,33 +259,13 @@ export function handleMainLogin(params, ctx = {}) {
   return ok(Buffer.alloc(0), 0, 65);
 }
 
-// p 列表（r=25 玩家搜索，证据 ai.q(byte[],Vector) @ ai.java:3869）
+// p 列表（r=25/26，证据 ai.q(byte[],Vector) @ ai.java:3869）
+// 空列表即可：客户端 this.b(vector) 拿到空 vector 不会崩
 export function handlePList(params) {
+  // r=25 玩家搜索（ai.q @3869）/ r=26 玩家详情列表（ai.c @3919）
   const m = world.getMap(1);
+  if (params.r === '26') return playerDetailListResponse(m?.playerDetails || [], m?.playerDetailTail ?? 0);
   return searchListResponse(m?.playerSearch || []);
-}
-
-// r=26 世界大战国家列表（ai.c(byte[]) @ ai.java:3919 → p；窗口 ad(127)）
-// 客户端 bi.java:13160 主菜单「世界大战」→ `ai.u()` = r=26；
-// bi.java:7010 case 26 → new ad()，列表选中后：
-//   `ai.a((byte)1, p.a, p.a())` = r=27 type=1（已参战国家列表）、
-//   `xjoinworldwar <p.a> <p.a()>`（参战）。
-export function handleWorldWarList(params = {}) {
-  const pid = String(params.pid ?? '0');
-  const p = accounts.findPlayer(pid);
-  const mine = p ? social.nationOf(p) : null;
-  // 国家战场名：与 r=27 type=3 的据点映射同一套（国家序号 → 地图），
-  // 客户端详情窗「国家战场」读 p.h（bi.java:1016）。
-  const maps = (world.allMaps?.() || []).filter(m => Number(m.id) > 0);
-  const nations = social.listNations();
-  const battlefieldOf = nation => {
-    const idx = nations.findIndex(x => String(x.id) === String(nation.id));
-    const map = maps[idx % Math.max(1, maps.length)] || {};
-    return `${map.name || '王城'}据点`;
-  };
-  const rows = social.warNationRows(p, { battlefieldOf });
-  const myNumId = mine ? social.nationNumId(mine) : -1;
-  return worldWarNationListResponse(rows, myNumId);
 }
 
 // 通用响应类型映射（证据 bi.b(byte[]) @ bi.java:6811 的 case 列表）
@@ -418,14 +393,6 @@ function activityDeps(map) {
     enterMap: (p, id, gx, gy) => enterMapFromGrid(p, id, gx, gy),
     // ce type4 m=0x20000000|pid：进入农场（bi.java:19201，e/f=10/10 固定落点）。
     enterFarm: (p, owner) => enterMapFor(p.id, farm.farmMapId(owner), { x: 10 * TILE_PX, y: 10 * TILE_PX }),
-    // 商城/商店可能不在当前地图（如家园图 121 上的商城分类 1..6），
-    // 购买时按 shop id 或物品 id 反查所在图。
-    shopMap: ({ shopId = 0, defId = 0 } = {}) => {
-      const sid = Number(shopId) || 0;
-      const did = Number(defId) || 0;
-      return (world.allMaps?.() || []).find(m => (m.shopItems || []).some(it =>
-        (sid && Number(it.shopId) === sid) || (did && Number(it.id ?? it.defId) === did))) || null;
-    },
   };
 }
 
@@ -715,9 +682,6 @@ export function questWireRow(def = {}, st = null) {
 const posSynced = new Map();
 
 export function handleHeartbeat(params = {}) {
-  // 国战自动结算：battleEndsAt 到点后按国力判胜负并发放奖励。
-  // 每次心跳推进一次（warRows/r=26 也会推进，这里保证没人看战报也会结算）。
-  try { social.advanceWars(); } catch { /* 结算失败不影响心跳 */ }
   // ── 竞技场配对：心跳里**不能**推 head=35（12-13 回归调研修正）────────
   // ★ 证据：r=12 的响应解析器是 ai.k(byte[]) @ ai.java:4432，第一行
   //     `int n2 = readByte(); if (n2 != 12) return 255;`（ai.java:4438-4440）
@@ -1219,23 +1183,11 @@ function mapSegmentPayload(type, mapId = 1, pid = 1) {
         list.push({
           id: Number(p.id) || 1, gender: p.gender, race: p.race, klass: p.klass, face: p.face,
           bz: items.applyPartCode(p.bz, items.partCodeOf(p)),
-          // bx.bn = 3 → 客户端玩家菜单出现「交易」(bi.java:16148)
-          bn: Number(p.bn) || 0,
           // bx.bF = 队长 pid（-1 未组队），客户端用它在 bit8 里组装队伍
           bF: team.bFOf(p),
           x: Math.floor((self.x ?? 48) / TILE_PX),
           y: Math.floor((self.y ?? 48) / TILE_PX),
         });
-        // ★ 出战中的佣兵：以独立 bx 实体下发，bF=主人 pid。
-        //   客户端 ai.g() @ ai.java:686 会把 bF=主人 的实体收进主人的 bJ，
-        //   窗口 e 的 e.b(bv) 再按 bk==bv.bk 显示 "Play"（e.java:88）。
-        //   只发给主人自己，别人看不到我的佣兵。
-        list.push(...mercenary.entityRows(p, {
-          x: Math.floor((self.x ?? 48) / TILE_PX),
-          y: Math.floor((self.y ?? 48) / TILE_PX),
-          width: m?.width ?? 16,
-          height: m?.height ?? 12,
-        }, sid => accounts.findPlayer(sid)));
       }
       // ★ 怪物不再走 bit8；bit8 只给「其他玩家」。
       //   同地图在线玩家的位置来自各自会话（r12/r13 的 d 队列落地时记录）。
@@ -1245,7 +1197,6 @@ function mapSegmentPayload(type, mapId = 1, pid = 1) {
           id: Number(s.pid) || 1,
           gender: op.gender, race: op.race, klass: op.klass, face: op.face,
           bz: items.applyPartCode(op.bz, items.partCodeOf(op)),
-          bn: Number(op.bn) || 0,
           bF: team.bFOf(op),
           x: s.x, y: s.y,
         });
@@ -1260,16 +1211,6 @@ function mapSegmentPayload(type, mapId = 1, pid = 1) {
         id: Number(p.id) || 1, name: p.name ?? '', title: p.title ?? '',
         level: p.level ?? 1, bG: p.bG ?? 0, bH: p.bH ?? '', bI: p.bI ?? 0, bo: p.bo ?? 0,
       });
-      // bit9 也要带佣兵名字/等级，否则实体只有模型没有名字
-      if (p) {
-        const selfPos = playerPosition(pid, world.getMap(mapId));
-        for (const me of mercenary.entityRows(p, {
-          x: Math.floor((selfPos.x ?? 48) / TILE_PX),
-          y: Math.floor((selfPos.y ?? 48) / TILE_PX),
-        }, sid => accounts.findPlayer(sid))) {
-          list.push({ id: me.id, name: me.name, title: '', level: me.level, bG: 0, bH: '', bI: 0, bo: 0 });
-        }
-      }
       // 同地图其他玩家：名字/等级（bit9 在 bit8 之后合并）
       for (const s of sessions.others(mapId, pid)) {
         const op = accounts.findPlayer(s.pid) || {};
@@ -1369,18 +1310,12 @@ function mapSegmentPayload(type, mapId = 1, pid = 1) {
       //   训练师融合窗的“主宠/副宠”列表只有“返回”。这里把玩家宠物
       //   转成 bu 行一起下发；宠物 id 放在 bu.e，使 `bu.v()`（d<<24|c<<16|e）
       //   恰好等于 defId，xcombinepet/r=44 都按 defId 匹配。
-      // ★ 必须发**角色自己的背包**（bagRowsOf），不能发地图模板：
-      //   模板只有初始 6 件，买到的/任务给的物品在背包窗里永远看不见
-      //   （商城里买完时装、重登后背包没有它 —— 12-14 真机踩过）。
-      //   新角色首次登录时 playerFor 已把模板迁进 bag，所以这里直接用 bag。
+      const template = world.getMap(mapId)?.inventory || [];
       const p = accounts.findPlayer(pid);
-      const isCard = r => { const id = Number(r.id ?? r.defId); return id >= 46581 && id <= 46584; };
-      // 交易卡单独由 cardBagRows 排槽，避免和背包行重复下发
-      const bagRows = (p ? items.bagRowsOf(p) : []).filter(r => !isCard(r));
-      const usedSlots = bagRows.map(it => Number(it.slot ?? it.i)).filter(Number.isFinite);
+      const usedSlots = template.map(it => Number(it.slot ?? it.i)).filter(Number.isFinite);
       const pets = petBagRows(p, usedSlots);
       const cards = cardBagRows(p, [...usedSlots, ...pets.map(x => Number(x.slot))]);
-      const rows = [...bagRows, ...pets, ...cards];
+      const rows = [...template, ...pets, ...cards];
       return rows.length ? inventorySegment(rows) : u8(0);
     }
     case 'stats': {
@@ -1716,11 +1651,6 @@ export function handleServerList(params, ctx = {}) {
 // 结构：[r][i32 status][u8 u][u8 n] + 每条 bu+aj/ak/al/am/an/ao/ap/aq/ar/as/at/au
 export function handleMerchant(params = {}) {
   const r = Number.parseInt(params.r ?? '76', 10) || 76;
-  // NPC 窗口码 4000..4499（ai.k(s2)==5）→ r=76 合成列表（cc(135)，bi.java:5809）
-  const shopCode = Number.parseInt(params.shop ?? '0', 10) || 0;
-  if (r === 76 && shopCode >= 4000 && shopCode < 4500) {
-    return merchantListResponse(76, forge.synthRows());
-  }
   const m = mapOf(params);
   // ★ 商店条目 `cb`（ai.java:4027-4062）的尾部是 **三段价 `as/at/au`（金/银/铜）**，
   //   客户端购买时直接按它们逐个扣（ce.java:1419-1445），材料按 aj/al 等扣。
@@ -1970,9 +1900,6 @@ export function handleMove(params) {
           skills: xp.skills, level: xp.level, exp: xp.exp, expMax: xp.expMax,
           inventory: xp.inventory, equipment: xp.equipment,
           pets: xp.pets, activePetId: xp.activePetId,
-          achievements: xp.achievements ?? null,
-          bestiary: xp.bestiary ?? null,
-          mercenaries: xp.mercenaries ?? null,
           farm: xp.farm ?? null,
         });
       }
@@ -2134,35 +2061,21 @@ export function handleAttack(params) {
   return combatCommandResponse([]);
 }
 
-// r=23/24 图鉴列表/详情（ai.s @ ai.java:4080 / ai.t @ ai.java:4109）
-// 客户端证据：bi.java:13551-13570（图鉴子菜单发 r=23）、br.java:29-140（列表渲染）、
-// l.java:31-58（detail 字段按 by3 分支）。
+// r=23/24 列表（ai.q/t 解析器）
 export function handleList23(params) {
-  const pid = String(params.pid ?? '0');
-  const p = accounts.findPlayer(pid);
-  const type = Number.parseInt(params.type ?? '0', 10) || 0;
+  // r=23/24 列表（ai.s @ ai.java:4080 / ai.t @ ai.java:4109）
+  const m = world.getMap(1);
   if (params.r === '24') {
-    const d = bestiary.detail({ type, bookid: params.bookid, player: p, world });
-    return list24Response(d.by3, d.row);
+    const by3 = Number.parseInt(params.type ?? m?.list24Type ?? '0', 10) || 0;
+    return list24Response(by3, (m?.list24 || [])[0] || {});
   }
-  const res = bestiary.list({
-    type, page: params.page, stype: params.stype, value: params.value,
-    player: p, world,
-  });
-  return list23Response(res.rows, res.by3, res.head);
+  return list23Response(m?.list23 || [], m?.list23Type ?? 0, m?.list23Head || [0, 0, 0]);
 }
 
 // 最近一次解码出的战斗日志（pid → {at, count, orders}），排障/校验用
 const lastBattleLog = new Map();
 export function battleLogOf(pid) {
   return lastBattleLog.get(String(pid)) || null;
-}
-
-// r=108 锻造列表（ai.d(byte[]) @ ai.java:4027 → cc(169)「锻造物品」）
-// 客户端：NPC 窗口码 4800..4899 → ai.x(code) = r=108&shop=<code>（bi.java:5816/7232）。
-// 行 = bu(成品) + 3 组材料(aj/ak/al …) + 三币价格 as/at/au；状态必须 >0 才开窗。
-export function handleForgeList() {
-  return merchantListResponse(108, forge.recipeRows());
 }
 
 // r=27 战报（ai.r() @ ai.java:3961）
@@ -2178,37 +2091,19 @@ export function handleBattleReport(params = {}) {
   // 以前把 r=33 的战利品塞进 mode1（国家名位置显示物品名）是错的。
   const type = Number.parseInt(params.type ?? '1', 10) || 1;
   if (type === 2) {
-    // 观战：每行 [国家名, 状态, 军力]（bi.java:6962 三列表头 国家名/分享/军力）。
-    const rows = social.warSideRows();
-    return battleReportResponse(rows, 2);
+    // 战况：用已结算的战争报告（攻击方 / 胜方 / 储备金）；没有报告就空列表，
+    // 客户端 `size<=0` 时不弹窗（bi.java:6962）。
+    return battleReportResponse([], 2);
   }
   if (type === 3) {
-    // 信息库（据点/坐标）：每个国家一行 `[据点名, 国家名, "x,y"]`。
-    // 客户端表头 = 据点 / 国家名 / 坐标（bi.java:6975-6985）；据点取国家排序对应的地图。
-    const maps = (world.allMaps?.() || []).filter(m => Number(m.id) > 0);
-    const nations = social.listNations();
-    const rows = nations.map((n, i) => {
-      const map = maps[i % Math.max(1, maps.length)] || {};
-      const entry = map.entry || map.spawn || { x: 48, y: 48 };
-      // 归属读 social 的 strongholdOwners：被国战夺取后显示占领国名称。
-      const owner = social.strongholdOwnerOf(n.id);
-      const ownerName = social.listNations().find(x => String(x.id) === owner)?.name || n.name || '';
-      return [
-        `${map.name || '王城'}据点`,
-        ownerName,
-        `${Math.floor((Number(entry.x) || 48) / 24)},${Math.floor((Number(entry.y) || 48) / 24)}`,
-      ];
-    });
-    return battleReportResponse(rows, 3);
+    // 资料库（据点/坐标）：内容里没有据点表，返回空列表。
+    return battleReportResponse([], 3);
   }
-  // ★ 客户端读取顺序（bi.java:6947-6954）：
-  //   列 = [382 国家名, 383 国力, 920 军力]，row[1]=bf.i、row[2]=bf.c。
-  //   所以 i=国力（国库）、c=军力（战争储备）；旧实现写反，窗口里两列互换。
   const rows = social.warRows().map(r => ({
     a: r.nationId,
     b: r.name,
-    c: Math.max(0, Math.min(32767, Math.trunc(r.troops))),        // 军力（战争储备）
-    i: Math.max(0, Math.min(32767, Math.trunc(r.treasury))),      // 国力（国库）
+    c: Math.max(0, Math.min(32767, Math.trunc(r.treasury))),      // 国力（国库）
+    i: Math.max(0, Math.min(32767, Math.trunc(r.troops))),        // 兵力（战争储备）
   }));
   return battleReportResponse(rows, 1);
 }
@@ -2247,16 +2142,6 @@ export function handleTaskList(params = {}) {
   const type = Number.parseInt(params.type ?? '1', 10);
   const acc = accounts.findPlayer(String(params.pid ?? '0'));
   if (!acc) return taskListResponse(m?.tasks || [], type === 1 ? 1 : 0);
-
-  // ★ r=107 的 type 不是任务筛选，而是窗口选择（bi.java:13475-13490）：
-  //   type=1 → 成就窗（bl，富行）；type=2 → 称号窗（c(Vector)，短行）。
-  //   任务窗（ch）不走 r=107。旧的「type=1 返回任务」会让成就窗显示任务列表。
-  if (type === 1) {
-    return taskListResponse(achievements.listRows(acc, params.page), 1);
-  }
-  if (type === 2) {
-    return taskListResponse(achievements.titleRows(acc), 0);
-  }
 
   const rows = quests.listQuests(acc).map(q => {
     const state = q.state === 'claimed' ? 3 : q.state === 'done' ? 2 : q.state === 'active' ? 1 : 0;
@@ -2415,27 +2300,27 @@ export function handleMail(params = {}) {
 
 // r=45/46 雇佣兵列表/操作（case 45 → ai.e @2262；case 46 → ai.d/ai.c @2235）
 // 原版「雇佣兵」在单人游戏里就是可召唤的伙伴；这里映射为好友列表。
-// r=45 我的佣兵（ai.e @ ai.java:2262 → bv 行）/ r=46 候选与详情（ai.d/ai.c）
-// 客户端证据：bi.java:13124（主菜单 Mercenary → r=45 type=1）、5772/5779
-//（NPC 窗口码 40/41 → r=46 type=1 / r=45 type=4）、11515（选中角色 → r=46 type=2）。
 export function handleMercenary(params = {}) {
+  const m = mapOf(params);
   const r = Number.parseInt(params.r ?? '45', 10);
-  const type = Number.parseInt(params.type ?? '1', 10) || 1;
   const acc = accounts.findPlayer(String(params.pid ?? '0'));
-  if (r === 46) {
-    if (type === 2) {
-      // type=2：sid 指定要租用的角色，回技能 + 租金（ai.c @ ai.java:2194）
-      const target = accounts.findPlayer(String(params.sid ?? '0'));
-      const d = mercenary.detail(acc, target);
-      if (!d) return mercenaryDetailResponse({});
-      return mercenaryDetailResponse(d);
-    }
-    // type=1：可租用角色列表（ai.d @ ai.java:2235）
-    const rows = mercenary.listCandidates(acc, accounts.state.players || []);
-    return simplePlayerListResponse(46, rows);
+  let rows = m?.mercenaries || [];
+  if (acc) {
+    rows = social.listFriends(acc)
+      .map(id => accounts.findPlayer(id))
+      .filter(Boolean)
+      .map(f => ({
+        id: Number(f.id) || 0, name: f.name ?? '',
+        level: Number(f.level ?? 1), race: Number(f.race ?? 0),
+        klass: Number(f.klass ?? 0), gender: Number(f.gender ?? 0),
+        hp: Number(f.hp ?? 100), maxHp: maxHpOf(f),
+        mp: Number(f.mp ?? 0), maxMp: maxMpOf(f),
+      }));
   }
-  // r=45：type=1 我的佣兵；type=4 回收列表（同样展示已租用佣兵）
-  return bvListResponse(45, acc ? mercenary.listHired(acc) : []);
+  if (r === 46) {
+    return simplePlayerListResponse(46, rows.map(f => ({ id: f.id, name: f.name, klass: f.klass, level: f.level })));
+  }
+  return bvListResponse(r, rows);
 }
 
 // ── 第六批：分发器剩余可解析命令（12-05 续）───────────────────────
@@ -2801,20 +2686,6 @@ export function handleMapUpdate(params = {}) {
   return mapUpdateResponse(mapOf(params)?.mapUpdates || []);
 }
 
-// r=77 摆摊发布（ai.l(byte[]) @ ai.java:4586，请求 sl=hex，每件 12 字节）
-// 成功：状态 0 + 行(slot,count,三币) → 客户端 am 标记 Z、ai.g.bn=3。
-export function handleStall(params = {}) {
-  const pid = String(params.pid ?? '0');
-  const p = accounts.findPlayer(pid);
-  if (!p) return stall.openResponse([]);
-  const res = stall.open(p, params.sl ?? '');
-  accounts.updatePlayer(p.id, {
-    stall: p.stall ?? null, bn: Number(p.bn) || 0,
-    bag: p.bag, worn: p.worn,
-  });
-  return stall.openResponse(res.rows || []);
-}
-
 // r=81 物品使用结果（ai.u(byte[],Vector) @4185，count 在 status 位置）
 // 请求：pid、item（av.b(nArray) → 物品 id 列表，兼容 , | : 空格 分隔）
 // 语义：真正消耗背包里的药品并回血/回蓝，再把剩余物品行回给客户端刷新面板。
@@ -2991,9 +2862,7 @@ export function handleHomeInfo(params = {}) {
     c: type === 1 ? 30 : 60,          // 升级时长（分钟）
     d: type === 1 ? 0 : SPA_ITEMS[0].id,
     j: type === 1 ? '' : SPA_ITEMS[0].name,
-    // f = 下一级花费（窗口 222 的 "Development costs: Gold N"）。
-    // 默认 1 级 → 1000，2 级 → 2000，与 xhome_upgrade* 的扣费一致。
-    e: 0, f: 1000 * Math.max(1, Number(level) || 1), g: 0, h: 0,
+    e: 0, f: 1000, g: 0, h: 0,
     i: 0,                              // >0 = 正在升级
   });
 }
@@ -3217,10 +3086,6 @@ export function handleBattleEnd(params = {}) {
       // 回包只带本次新增的物品行（客户端据此弹"获得物品"）
       lootRows = items.bagRowsOf(me).filter(r => touched.includes(Number(r.id)));
     }
-    // 图鉴：击杀怪物组 → 记录 bestiary（r=23 怪物图鉴完成度）
-    try {
-      bestiary.recordKill(acc, { groups: map?.monsterGroups || [] }, effectiveGroupId);
-    } catch { /* 图鉴记录失败不影响结算 */ }
   }
 
   // ── 战斗种子校验（ai.aF）──────────────────────────────────────────
@@ -3328,7 +3193,6 @@ export function handleBattleEnd(params = {}) {
       gold: goldOf(acc),
       goldLedger: acc.goldLedger,
       quests: acc.quests,
-      bestiary: acc.bestiary ?? null,
     };
     if (questChanges.length) patch.questChanges = questChanges;
     patch.level = lv.level;
@@ -3442,7 +3306,7 @@ export function handleBattleAction(params = {}) {
   if (!resp) {
     // 没有会话（重连/直接进战斗）：用当前地图的怪物组补开一场
     const gid = Number(params.mgid ?? (map?.monsterGroups?.[0]?.id ?? 1)) || 1;
-    battles.start({ pid, map, player: accounts.findPlayer(pid) || {}, groupId: gid, mercenaries: mercenary.battleAllies(accounts.findPlayer(pid)) });
+    battles.start({ pid, map, player: accounts.findPlayer(pid) || {}, groupId: gid });
     resp = battles.round(pid, { skillId, heal, order });
   }
   const reqHead = Number.parseInt(params.r ?? '30', 10) === 36 ? 36 : 30;
@@ -3863,12 +3727,6 @@ export function handleShop(params = {}) {
   // r=80 的 `shop` 是 NPC 菜单里下发的商店 id（不是当前地图 id）。
   // NPC 可能站在别的图，客户端请求却不带 map → 按 shopId 反查地图。
   const shopId = Number.parseInt(params.shop ?? '0', 10) || 0;
-  // ★ 玩家摊位：shop = 摊主 pid（bi.java:16148 交易 → ai.p(pid)），
-  //   行 = 摊位物品（bu + 三币价 V/W/X），客户端 cg 10/13 直接渲染。
-  const seller = shopId > 0 ? accounts.findPlayer(shopId) : null;
-  if (seller && seller.stall?.items?.length) {
-    return shopListResponse(stall.shopRows(seller), 0);
-  }
   let m = mapOf(params);
   if (shopId > 0) {
     const hit = (world.allMaps?.() || [])
@@ -3878,12 +3736,6 @@ export function handleShop(params = {}) {
   const u = Number.parseInt(params.u ?? params.type ?? '0', 10) || 0;
   const acc = playerFor(String(params.pid ?? '0'), m);
   if (!acc) return shopListResponse(m?.shopItems || [], u & 0xff);
-  // 一张图有多个商店时，只回请求的那个 shop（否则商城 6 个分类会混在一起）。
-  // 老内容（内置默认/无 shopId 的商店）没有 shopId 字段 → 保持原样，不过滤。
-  if (shopId > 0 && Array.isArray(m.shopItems)) {
-    const hasShopId = m.shopItems.some(it => Number(it.shopId) === shopId);
-    if (hasShopId) m = { ...m, shopItems: m.shopItems.filter(it => Number(it.shopId) === shopId) };
-  }
   const rows = shop.listShop(m, acc).map(r => ({
     ...(r.raw || {}),
     id: r.defId,

@@ -20,7 +20,7 @@ test('默认地图结构完整', () => {
 
 test('瓦片目录含全部实测地面瓦片', () => {
   const ids = TILE_CATALOG.map(t => t.id);
-  for (const id of [362, 399, 401, 407, 447, 491, 492, 516, 517]) {
+  for (const id of [362, 398, 399, 401, 407, 447, 491, 492, 516, 517, 601]) {
     assert.ok(ids.includes(id), `缺瓦片 ${id}`);
   }
   assert.ok(PROP_CATALOG.some(p => p.kind === 'gate' && p.files.length === 4)); // 传送门 4 帧

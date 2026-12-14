@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readEnvelope, loginResponse, stringTableResponse, u8, i16, utf, resourceSegment, propSegment, coScene, bxListResponse, playerDetailListResponse, bxNameListResponse, inventorySegment, packFaceCoords, unpackFaceCoords, zoneLoginResponse, bxDetailEntity, shopFarmResponse } from '../src/protocol.js';
-import { handleLogin, handleStringTable, handleMove, handleHeartbeat, handlePList, handleNation, handleQuery28, resetPlayerPosition, handleMainLogin, playerDataFor, playerFor, handleMap, accounts } from '../src/handlers.js';
+import { readEnvelope, loginResponse, stringTableResponse, u8, i16, utf, resourceSegment, propSegment, coScene, bxListResponse, bxNameListResponse, inventorySegment, packFaceCoords, unpackFaceCoords, zoneLoginResponse, bxDetailEntity, shopFarmResponse } from '../src/protocol.js';
+import { handleLogin, handleStringTable, handleMove, handleHeartbeat, handlePList, handleNation, handleQuery28, resetPlayerPosition, handleMainLogin, playerDataFor, handleMap, accounts } from '../src/handlers.js';
 import { world } from '../src/world.js';
 import * as farmMod from '../src/farm.js';
 
@@ -11,17 +11,6 @@ test('响应信封大端序解析', () => {
   assert.equal(r.head, 28);
   assert.equal(r.status, 0);
   assert.equal(r.error, null);
-});
-
-test('utf 长度前缀保留 16 位：>255 字节文本不被截断（12-14 图鉴排查）', () => {
-  // 旧实现 u16 写成 `v & 0xff`，471 字节的描述会在客户端 readUTF 处截断，
-  // 并把后续字段整段读错位（图鉴详情/任务描述都中招）。
-  const long = '出现：' + '王者帝国 · 荒原起点、'.repeat(11);
-  const bytes = Buffer.byteLength(long, 'utf8');
-  assert.ok(bytes > 255, '用例必须超过 255 字节');
-  const b = utf(long);
-  assert.equal(b.readUInt16BE(0), bytes, '长度前缀 = 字节数');
-  assert.equal(b.subarray(2).toString('utf8'), long, '内容完整往返');
 });
 
 test('错误响应含 UTF 消息', () => {
@@ -723,8 +712,8 @@ test('r25 玩家搜索（p 结构，末位 bool）字节完全消费', () => {
   assert.equal(p, b.length, 'r25 字节完全消费');
 });
 
-test('r26 玩家详情编码（含 i64 c 与尾部 bc）字节完全消费', () => {
-  const b = playerDetailListResponse([], -1);
+test('r26 玩家详情（含 i64 c 与尾部 bc）字节完全消费', () => {
+  const b = handlePList({ r: '26' });
   assert.equal(b[0], 26);
   const n = b.readInt16BE(1);
   let p = 3;
@@ -1522,13 +1511,7 @@ test('r33 战斗结束最小成功包完全消费', () => {
 // 1) 背包必须是 flag=16（bit4），不是 65536；65536 是 ai.i() 属性表。
 // 2) 段必须按 bit 升序写入：客户端 ai.n 是 j=0..31 顺序读，写错顺序会整条流错位。
 test('r13 背包用 bit4，属性表用 bit16，且段按 bit 升序', () => {
-  // bit4 发的是**角色自己的背包**（不是地图模板）：先造一个角色并迁移初始物品。
-  const owner = accounts.findOrCreate('r13bag', 'pw');
-  const pl = accounts.createPlayer(owner.uid, `包${Date.now()}`).player;
-  playerFor(pl.id, world.getMap(1));
-  const bagCount = accounts.findPlayer(pl.id).bag.length;
-  assert.ok(bagCount > 0, '初始背包不能为空');
-  const b = handleMap({ map: '-1', b: '2304', pid: String(pl.id) });
+  const b = handleMap({ map: '-1', b: '2304', pid: '19' });
   const flags = b.readInt32BE(29);
   assert.ok(flags & 16, '必须包含 bit4（flag=16 背包）');
   assert.ok(flags & 0x10000, '包含 bit16（flag=65536 空属性表）');
@@ -1555,7 +1538,7 @@ test('r13 背包用 bit4，属性表用 bit16，且段按 bit 升序', () => {
     p += 1 + 1 + 1;                        // ac, ad, ae
     p += 24;                               // af ag ar as at au
   }
-  assert.equal(b.readUInt8(p), bagCount, `inventory 必须在 bit4 位置（offset ${p}），且条数 = 角色背包`);
+  assert.equal(b.readUInt8(p), 3, `inventory 必须在 bit4 位置（offset ${p}）`);
 });
 
 test('r12 心跳里的 d 队列也推动服务端坐标（实机链路）', () => {

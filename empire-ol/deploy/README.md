@@ -102,6 +102,14 @@ node tools/loadtest.mjs --path '/m/h?r=59&pid=1' --concurrency 50 --seconds 15
 先压只读接口（`/healthz`、r=59），再压登录/地图。单进程的实际容量以实测为准，
 不要按「Node 很快」估。
 
+## 5.1 创作台内容热重载 / 反向导入
+
+- 发布后创作台调用 `POST /__admin/reload?persist=1`，游戏端不重启即可换内容；
+- 地图页「从 PG 导入」调用 `POST /__admin/world-maps` 拉运行时地图；
+- 这两个接口在容器内需要新代码镜像：改完 `server/src/index.js` 后执行
+  `docker compose -f deploy/docker-compose.yml up -d --build game`；
+- 远程/跨机调用时两边配置同一个 `EMPIRE_ADMIN_TOKEN`，容器内默认只接受本机/内网来源。
+
 ## 6. 回滚
 
 ```bash

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  branding, loadBranding, applyBrandText, brandAsset, DEFAULT_BRAND_CONFIG,
+  branding, loadBranding, applyBrandText, stripBrandText, brandAsset, DEFAULT_BRAND_CONFIG,
 } from '../src/branding.js';
 import { WorldStore } from '../src/world.js';
 
@@ -17,7 +17,7 @@ test('品牌配置包含产品、法务、资源与迁移规则', () => {
   assert.ok(branding.legal.copyright);
   assert.ok(branding.assets.titleScreen);
   assert.ok(branding.assets.background);
-  assert.doesNotMatch(branding.client.midletName, /HandlerUI|Empire|lakoo|拉阔|帝国/);
+  assert.doesNotMatch(stripBrandText(branding.client.midletName), /HandlerUI|Empire|lakoo|拉阔|帝国/);
   assert.ok(Array.isArray(branding.legacy.replacements));
   assert.ok(branding.legacy.replacements.length > 0);
 });
@@ -52,30 +52,40 @@ test('BRAND_CONFIG 可指向另一份配置文件', () => {
 
 test('历史品牌文案统一替换，不再残留原厂名称', () => {
   const samples = [
-    ['©2009 拉阔游戏', '©2026 烬野工坊'],
-    ['帝国小提示', '烬野小提示'],
-    ['Empire tour immediately!', 'Emberwild tour immediately!'],
-    ["Please enter a widening ID. lakoo.cn Empire's official website.", 'Please enter a widening ID. emberwild.example Emberwild\'s official website.'],
+    ['©2009 拉阔游戏', '©2026 xiaochao'],
+    ['帝国小提示', '王者帝国小提示'],
+    ['Empire tour immediately!', "King's Empire tour immediately!"],
+    ["Please enter a widening ID. lakoo.cn Empire's official website.", "Please enter a widening ID. kingsempire.example King's Empire's official website."],
     // 旧支付/渠道域名和 HandlerUI 水印也必须从客户端常量里消失。
-    ['http://211.147.250.193:8081/gs/', 'http://emberwild.example:8081/gs/'],
-    ['http://gmp.i139.cn/bizcontrol/ControlVerify', 'http://emberwild.example/bizcontrol/ControlVerify'],
+    ['http://211.147.250.193:8081/gs/', 'http://kingsempire.example:8081/gs/'],
+    ['http://gmp.i139.cn/bizcontrol/ControlVerify', 'http://kingsempire.example/bizcontrol/ControlVerify'],
     ['http://10.0.0.172:80/app', 'http://127.0.0.1:80/app'],
-    ['lkt/bbs/myalbum.do', 'emberwild/bbs/myalbum.do'],
-    ["Handler's Mod by dzebb", 'Emberwild by Emberwild Studio'],
-    ['©2011 Pinoyden.com.ph', '©2026 烬野工坊'],
-    ['HUI 2.02', 'Emberwild 2.02'],
-    ['More Handler App', 'More Emberwild'],
+    ['lkt/bbs/myalbum.do', 'kingsempire/bbs/myalbum.do'],
+    ["Handler's Mod by dzebb", "King's Empire by xiaochao"],
+    ['©2011 Pinoyden.com.ph', '©2026 xiaochao'],
+    ['HUI 2.02', "King's Empire 2.02"],
+    ['More Handler App', 'More xiaochao'],
   ];
   for (const [input, expected] of samples) {
     assert.equal(applyBrandText(input), expected, input);
   }
 });
 
+test('品牌替换幂等：当前品牌词不会被二次前缀', () => {
+  for (const text of ['王者帝国', '王者帝国OL', "King's Empire", "King's Empire Online"]) {
+    assert.equal(applyBrandText(text), text);
+    assert.equal(applyBrandText(applyBrandText(text)), text);
+  }
+  assert.equal(stripBrandText('王者帝国OL'), '');
+  assert.equal(stripBrandText("King's Empire Online"), '');
+});
+
 test('原版 UI 文案表出口层已替换品牌词', () => {
   const raw = JSON.parse(fs.readFileSync(new URL('../src/game-strings.json', import.meta.url), 'utf8'));
   const branded = raw.map(([, text]) => applyBrandText(text));
   for (const text of branded) {
-    assert.ok(!/lakoo|拉阔|©2009|Empire OL|帝国OL/.test(text), `仍残留: ${text}`);
+    const rest = stripBrandText(text);
+    assert.ok(!/lakoo|拉阔|©2009|Empire OL|帝国OL/.test(rest), `仍残留: ${text}`);
   }
 });
 
