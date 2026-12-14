@@ -2480,3 +2480,36 @@ matchOrderWithListing(buyer, seller, listing, order):
   同时接受 `sid` 与 `eid`（兼容旧数据）。
 - 真机：佣兵窗口 e 从 `Not played` 变为 **`Play`**，客户端内存
   `ai.g.bJ = [{id: 1010000, bF: 1000}]`；解雇后 `mercenaries=[]`。
+
+## 四十、世界大战（r=26 国家列表 / xjoinworldwar 宣战 / r=27 战况）
+
+### 40.1 客户端入口与协议
+
+- 主菜单 `av.O` 第 6 项「国家」（`av.d(5)`）→ 国家子菜单 `av.d(892)`「世界大战」
+  → `ai.u()` = `r=26&pid=`（`bi.java:13160`）。
+- `bi.java:7010` `case 26` → `new ad()`（窗口 127）：
+  - 行来自 `ai.c(byte[])`（`ai.java:3919`）解析的 `p`：
+    `a(i32 国家数字id) b(UTF 状态) c(i64 争夺时间) d(UTF 国家名) e(UTF 报名截止)
+     f(u8 最低等级) g(u8 最高等级) h(UTF 在线战斗) i(UTF 当前占领)
+     j k l m n o(i32×6；j/k/l=备战费用) p q(i16×2)`，
+     **循环后还有 i32 bc = 我的国家数字 id**（漏了会错位）。
+  - 列表第二列渲染成 `p.b + av.d(895)`（895=`战斗`），所以状态用「正在」拼成「正在战斗」。
+- 行菜单（`ad.a`）：返回 / 战斗详情(896) / 参战(897) / 已参战国家列表(898)。
+  - 参战：说明框 → 确认框 → `xjoinworldwar <p.a> <p.a()>`
+    （`bi.java:1086`；第二参是 `p.a()` 的日期字符串，**不是金币**）。
+  - 已参战国家列表：`ai.a((byte)1, p.a, p.a())` = `r=27&type=1&wmap=&warDate=`
+    → 窗口 129（`ae`）三列：国家名 / 国力 / 军力（`ai.r @ ai.java:3961`）。
+  - 战斗详情：`r=27&type=2`（观战，3×UTF）或 type=3（信息库）。
+
+### 40.2 服务端
+
+- `r=26` 改为 `handleWorldWarList`（原「玩家详情列表」占位实现，客户端从未用它）：
+  - `social.warNationRows(player)`：列出**除自己国家外**的所有国家；
+    `a=numId`、`d=名称`、`c=交战开始时间/now`、`b='正在'|''`、`j/k/l=0`（客户端不带费用）；
+  - 尾部 `bc = 我的国家 numId`（没有国家 = -1）。
+- `xjoinworldwar <numId> [date]`：`social.nationByNumId` 解析目标国 → `declareWar`。
+  `declareWar` 允许 `reserveGold=0`（客户端不传金额），>0 时仍校验国库。
+- `r=27 type=2` 返回每场战争双方的 `[国家名, 备战中/交战中, 军力]`；type=3 仍为空。
+- 真机：pid 1000 创建「测试王国」（国王，bG=4/bI=4）→ 世界大战列表 3 个国家
+  → 选「实测建筑国」→ 参战 → 确认 → 列表变「正在战斗」；
+  已参战国家列表窗口 129 显示双方：测试王国 / 实测建筑国（国力/军力）。

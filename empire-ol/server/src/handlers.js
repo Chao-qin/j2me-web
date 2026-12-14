@@ -1,6 +1,6 @@
 // 协议 handler 实现。每个 handler 的证据写在注释里，指向 decompiled/*.java 行号。
 // 原则：只返回源码证据支持的字节结构，不猜字段值。
-import { loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, petFusionResponse, bvListResponse, simplePlayerListResponse, searchListResponse, playerDetailListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, rankRowsResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationBuildingResponse, nationInfoResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, mercenaryDetailResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse, packText, packFaceCoords, questFlagSegment, questListSegment, missionSegment, ceMissionCommand, ceMissionProgress, ceBagAdd, ceHandshakeCommand, cePositionCommand, heartbeatCommands, ceTeamInviteCommand, ceNationInviteCommand } from './protocol.js';
+import { loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, petFusionResponse, bvListResponse, simplePlayerListResponse, searchListResponse, playerDetailListResponse, worldWarNationListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, rankRowsResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationBuildingResponse, nationInfoResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, mercenaryDetailResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse, packText, packFaceCoords, questFlagSegment, questListSegment, missionSegment, ceMissionCommand, ceMissionProgress, ceBagAdd, ceHandshakeCommand, cePositionCommand, heartbeatCommands, ceTeamInviteCommand, ceNationInviteCommand } from './protocol.js';
 import gameStrings from './game-strings.json' with { type: 'json' };
 import { branding, applyBrandText } from './branding.js';
 import { AccountStore } from './accounts.js';
@@ -262,13 +262,24 @@ export function handleMainLogin(params, ctx = {}) {
   return ok(Buffer.alloc(0), 0, 65);
 }
 
-// p 列表（r=25/26，证据 ai.q(byte[],Vector) @ ai.java:3869）
-// 空列表即可：客户端 this.b(vector) 拿到空 vector 不会崩
+// p 列表（r=25 玩家搜索，证据 ai.q(byte[],Vector) @ ai.java:3869）
 export function handlePList(params) {
-  // r=25 玩家搜索（ai.q @3869）/ r=26 玩家详情列表（ai.c @3919）
   const m = world.getMap(1);
-  if (params.r === '26') return playerDetailListResponse(m?.playerDetails || [], m?.playerDetailTail ?? 0);
   return searchListResponse(m?.playerSearch || []);
+}
+
+// r=26 世界大战国家列表（ai.c(byte[]) @ ai.java:3919 → p；窗口 ad(127)）
+// 客户端 bi.java:13160 主菜单「世界大战」→ `ai.u()` = r=26；
+// bi.java:7010 case 26 → new ad()，列表选中后：
+//   `ai.a((byte)1, p.a, p.a())` = r=27 type=1（已参战国家列表）、
+//   `xjoinworldwar <p.a> <p.a()>`（参战）。
+export function handleWorldWarList(params = {}) {
+  const pid = String(params.pid ?? '0');
+  const p = accounts.findPlayer(pid);
+  const mine = p ? social.nationOf(p) : null;
+  const rows = social.warNationRows(p);
+  const myNumId = mine ? social.nationNumId(mine) : -1;
+  return worldWarNationListResponse(rows, myNumId);
 }
 
 // 通用响应类型映射（证据 bi.b(byte[]) @ bi.java:6811 的 case 列表）
@@ -2138,12 +2149,12 @@ export function handleBattleReport(params = {}) {
   // 以前把 r=33 的战利品塞进 mode1（国家名位置显示物品名）是错的。
   const type = Number.parseInt(params.type ?? '1', 10) || 1;
   if (type === 2) {
-    // 战况：用已结算的战争报告（攻击方 / 胜方 / 储备金）；没有报告就空列表，
-    // 客户端 `size<=0` 时不弹窗（bi.java:6962）。
-    return battleReportResponse([], 2);
+    // 观战：每行 [国家名, 状态, 军力]（bi.java:6962 三列表头 国家名/分享/军力）。
+    const rows = social.warSideRows();
+    return battleReportResponse(rows, 2);
   }
   if (type === 3) {
-    // 资料库（据点/坐标）：内容里没有据点表，返回空列表。
+    // 资料库（据点/坐标）：没有据点内容，返回空列表（客户端不弹窗）。
     return battleReportResponse([], 3);
   }
   const rows = social.warRows().map(r => ({

@@ -1311,6 +1311,30 @@ export function playerDetailListResponse(rows = [], bc = 0) {
   return Buffer.concat(parts);
 }
 
+// ── r=26 世界大战国家列表（ai.c(byte[]) @ ai.java:3919 → p，窗口 ad(127)）──
+// [u8 26][i16 n] + 每条 p：
+//   a(i32 国家数字 id) b(UTF 状态) c(**i64 争夺时间**) d(UTF 国家名) e(UTF 报名截止)
+//   f(u8 最低等级) g(u8 最高等级) h(UTF 在线战斗) i(UTF 当前占领)
+//   j k l m n o(i32×6；j/k/l = 备战费用 金/银/铜) p q(i16×2)
+// 循环后 bc = i32 我的国家数字 id（没有国家 = -1）。
+// ★ 日期必须用 big64：`i64` 里 `(v|0)` 会把 13 位毫秒截成负数，客户端 new Date() 显示 1970。
+export function worldWarNationListResponse(rows = [], myNumId = -1) {
+  const parts = [u8(26), i16(rows.length)];
+  for (const r of rows) {
+    parts.push(
+      i32(r.a ?? 0), utf(r.b ?? ''), big64(r.c ?? 0),
+      utf(r.d ?? ''), utf(r.e ?? ''),
+      u8(r.f ?? 1), u8(r.g ?? 99),
+      utf(r.h ?? ''), utf(r.i ?? ''),
+      i32(r.j ?? 0), i32(r.k ?? 0), i32(r.l ?? 0),
+      i32(r.m ?? 0), i32(r.n ?? 0), i32(r.o ?? 0),
+      i16(r.p ?? 0), i16(r.q ?? 0),
+    );
+  }
+  parts.push(i32(myNumId));
+  return Buffer.concat(parts);
+}
+
 // ── r=85 国家成员列表（ai.A(byte[],Vector) @ ai.java:5040 → bx）──
 // [u8 85][i16 n][i32 J] + 每条 bk(i32) bl(UTF) bw(u8) bu(u8) bI(u8) bM(u8)
 // ★ 条件字段：`if (av.aQ == 3 || av.aQ == 4) bx2.bz = readInt()`。
