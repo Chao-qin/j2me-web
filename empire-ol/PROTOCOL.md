@@ -2378,3 +2378,51 @@ matchOrderWithListing(buyer, seller, listing, order):
 
 - 成就窗标题显示 `成就 Article%Upage`：`av.d(830)` 的汉化文本丢了页码占位符，
   属于 `analysis/i18n-zh.json` 的文案问题，不影响协议与功能。
+
+## 三十八、佣兵 / 士兵（r=45 / r=46 + xrentplayer / xremovesoldier）
+
+### 38.1 客户端入口与协议
+
+- 主菜单 `-6` 第 10 项 `Mercenary`（`av.O`，`av.java:1623`）
+  → `ai.C()` = `r=45&pid=&type=1` → 窗口 `e`（我的佣兵，`bi.java:13124`）。
+- NPC 内置窗口码（`bi.a(short)`）：
+  - `case 40` → `ai.D()` = `r=46&pid=&type=1` → 窗口 `g`（可租用角色列表，`bi.java:5772`）；
+  - `case 41` → `ai.B()` = `r=45&pid=&type=4` → 窗口 `bg`（回收列表，`bi.java:5779`）。
+- 详情：在 `g` 里选中角色 → `ai.t(sid)` = `r=46&sid=&type=2`（`bi.java:11515`）。
+- 行结构（`ai.java`）：
+  - r=45 `ai.e @2262`：`[45][i16 status][u8 ?][u8 n]` + n × 完整 **bv**（与 r=41 同一套
+    `bvEntity`；尾部 `bz[]`/`aq[]` 两个计数）。
+  - r=46 type=1 `ai.d @2235`：`[46][i16][u8 ?][u8 n]` + 每条 `bk(i32) bl(UTF) bu(u8) bw(u8)`。
+  - r=46 type=2 `ai.c @2194`：`[46][i16][u8 ?][u8 al][u8 am][u8 nSkills]` + n×bz
+    + `i32 金租 i32 银租 i32 铜租 u8 税率 i16 租期(分) i32 广告时长`
+    （客户端 `g.a(Vector)`：f[0..2]=租金、w=税率、z=租期、A=广告时长）。
+- 操作命令：
+  - 租用：`xrentplayer <sid> <sk1> <lv1> <sk2> <lv2> <金> <银> <铜> <介绍>`
+    （确认框 195，`bi.java:11572`）。
+  - 我的佣兵窗口（e）菜单：`查看资料`（cp 191）、`已加入队伍` → `xsoldierjoin <sid>`、
+    `离开队伍` → `xsoldierkick <sid>`、`取消雇佣` → 确认框 196 → `xremovesoldier <sid>`
+    （`bi.java:11354-11375`）。
+
+### 38.2 服务端实现（src/mercenary.js）
+
+- `player.mercenaries = [{ sid, name, level, klass, race, gender, hp/maxHp, mp/maxMp,
+  skills, rent, intro, at, expiresAt, active }]`，最多 3 个，租期 3 小时，过期自动清理。
+- `r=45` 返回已租用佣兵（bv 行，`aa` = 剩余分钟，客户端显示「剩余时间」）；
+  `r=46 type=1` 返回候选角色（排除自己，按等级降序取 20）；
+  `r=46 type=2` 返回技能（`bz`）+ 三币种租金 / 税率 10% / 租期 180 分 / 广告时长 60。
+- `xrentplayer`：租金 = `max(500, 目标等级×50)`，用 `economy.spendGold` 扣金币
+  （ref=`merc:sid:时间戳`），校验不能租自己 / 重复租 / 超过 3 个。
+- `xsoldierjoin/kick` 只切换 `active`（客户端自己维护 `ai.g.bJ` 的「Play/Not played」）。
+- 心跳持久化补 `mercenaries` 字段。
+
+### 38.3 真机验证（pid 1000）
+
+- 与出生点上方「佣兵队长」（NPC 8205，`windows:[{雇佣兵,40},{回收佣兵,41}]`）对话
+  → 菜单「雇佣兵」→ 窗口 g 列出候选（国建618y 士兵 12 级 …）。
+- 选中 国建618y → 详情显示 `Minimum rental 600 金 / 租期 180 分 / 税率 10%`
+  → 「确定租用」→ 确认框 → 服务端 `mercenaries` 增加该角色、金币 15200→14600。
+- 主菜单 Mercenary → 窗口 e：`国建618y 士兵 12 级 / Not played / 剩余时间 166 分钟`；
+  菜单「已加入队伍」→ `active=true`，「离开队伍」→ `active=false`，
+  「取消雇佣」→ 确认 → 服务端 `mercenaries=[]`。
+- 已知：佣兵作为战斗随从（r13 bit8 的 `bx.bJ` 实体）尚未下发，窗口里固定显示 `Not played`
+  的原因在客户端本地列表；本轮完成的是列表 → 租用/解雇 → 状态落库。

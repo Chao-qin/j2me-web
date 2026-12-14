@@ -20,6 +20,7 @@ import * as team from './team.js';
 import * as farm from './farm.js';
 import * as items from './items.js';
 import * as achievements from './achievements.js';
+import * as mercenary from './mercenary.js';
 import { homeOf, SPA_ITEMS, claimSpaItem } from './home.js';
 import * as push from './push.js';
 
@@ -308,6 +309,25 @@ export function dispatchXCommand(player, raw, deps = {}) {
     case 'xdeletecombinepet':
       result = pets.removeFusion(player, String(args[0] ?? ''), num(args[1]));
       break;
+
+    // ── 佣兵：租用/解雇（bi.java:11589/11572）──
+    case 'xrentplayer': {
+      const target = deps.resolvePlayer ? deps.resolvePlayer(num(args[0])) : null;
+      result = mercenary.rent(player, target, args);
+      break;
+    }
+    case 'xsoldierjoin': {
+      result = mercenary.setActive(player, args[0], true);
+      break;
+    }
+    case 'xsoldierkick': {
+      result = mercenary.setActive(player, args[0], false);
+      break;
+    }
+    case 'xremovesoldier': {
+      result = mercenary.remove(player, args[0]);
+      break;
+    }
 
     // ── 成就/任务领奖：11829 `xachievereward <id> <level>`
     // ★ 成就 id 与任务 id 可能重叠，先按成就定义匹配（有 <level> 参数时更明确）。
