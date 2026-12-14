@@ -870,9 +870,74 @@ function syncNationWar(war) {
   }
 }
 
+function warPower(nationId) {
+  const n = liveops.state.nations[String(nationId)];
+  if (!n) return 0;
+  syncNation(n);
+  // 国力 = 国库 + 成员数×100（客户端不投入兵力时也有确定胜负）
+  return Math.max(0, Number(n.treasury) || 0) + (n.members || []).length * 100;
+}
+
+/** 内部结算：发奖/扣款/写 warReports，不再触发 advanceWars（避免递归）。 */
+function settleWarNow(war, winnerNationId, at) {
+  if (!war || war.state === 'settled') return { ok: false, reason: 'already_settled', war: war ? { ...war } : null };
+  const winner = String(winnerNationId);
+  if (winner !== String(war.attackerNationId) && winner !== String(war.defenderNationId)) {
+    return { ok: false, reason: 'bad_winner' };
+  }
+  const loser = winner === String(war.attackerNationId) ? war.defenderNationId : war.attackerNationId;
+  const wn = liveops.state.nations[winner];
+  const ln = liveops.state.nations[String(loser)];
+  if (!wn) return { ok: false, reason: 'winner_not_found' };
+  syncNation(wn);
+  if (ln) syncNation(ln);
+  const reserve = Math.max(0, Math.trunc(Number(war.reserveGold) || 0));
+  // 战利品：败方国库 20%（不超过其国库），与储备金一起给胜方
+  const spoils = ln ? Math.min(Math.max(0, Number(ln.treasury) || 0),
+    Math.max(0, Math.trunc((Number(ln.treasury) || 0) * 0.2))) : 0;
+  const payout = reserve + spoils;
+  wn.treasury += payout;
+  recordTreasury(wn, { delta: payout, reason: 'war_settle', actor: 'system', ref: `war:${war.id}` });
+  if (ln && spoils > 0) {
+    ln.treasury = Math.max(0, (Number(ln.treasury) || 0) - spoils);
+    recordTreasury(ln, { delta: -spoils, reason: 'war_spoils', actor: 'system', ref: `war:${war.id}` });
+  }
+  war.state = 'settled';
+  war.winnerNationId = winner;
+  war.settledAt = at;
+  war.report = {
+    warId: war.id,
+    attackerNationId: war.attackerNationId,
+    defenderNationId: war.defenderNationId,
+    winnerNationId: winner,
+    loserNationId: String(loser),
+    winnerNationName: wn.name || '',
+    loserNationName: ln?.name || '',
+    reserveGold: reserve,
+    spoils,
+    payout,
+    createdAt: war.createdAt,
+    settledAt: at,
+    durationMs: Math.max(0, at - Number(war.createdAt || at)),
+  };
+  const reports = warReportStore();
+  reports.push({ ...war.report });
+  if (reports.length > 200) reports.splice(0, reports.length - 200);
+  syncNationWar(war);
+  announce(wn.members, `国战 #${war.id} 获胜，储备金 ${reserve} + 战利品 ${spoils} 金币并入国库`, '国战');
+  if (ln) announce(ln.members, `国战 #${war.id} 失利，国库被夺 ${spoils} 金币`, '国战');
+  liveops.audit({
+    actor: 'system', action: 'nation_settle_war', pid: null,
+    detail: { warId: war.id, winner, loser, reserve, spoils, payout },
+  });
+  liveops.save();
+  return { ok: true, war: { ...war }, payout, spoils, treasury: wn.treasury };
+}
+
 /**
- * 推进战争时间线（可注入 now）：pending → prep → battle。
- * 结算必须显式调用 settleWar；宣战后没有取消入口。
+ * 推进战争时间线（可注入 now）：pending → prep → battle → **自动结算**。
+ * battle 结束（battleEndsAt）后按国力（国库+成员数×100）判胜负，平局防守方胜；
+ * 结算奖励 = 储备金 + 败方国库 20% 战利品，均并入胜方国库并推送双方成员。
  */
 export function advanceWars(now = Date.now()) {
   const at = Number(now) || Date.now();
@@ -885,6 +950,13 @@ export function advanceWars(now = Date.now()) {
     if (war.state === 'prep' && at >= Number(war.prepEndsAt || 0)) {
       war.state = 'battle';
       war.battleStartedAt ??= Number(war.prepEndsAt || at);
+    }
+    if (war.state === 'battle' && at > Number(war.battleEndsAt || 0)) {
+      const attacker = warPower(war.attackerNationId);
+      const defender = warPower(war.defenderNationId);
+      const winner = defender >= attacker ? war.defenderNationId : war.attackerNationId;
+      settleWarNow(war, winner, at);
+      continue;
     }
     syncNationWar(war);
   }
@@ -944,48 +1016,7 @@ export function settleWar(warId, winnerNationId, { now = Date.now() } = {}) {
   const at = Number(now) || Date.now();
   const war = warStore().find(w => String(w.id) === String(warId));
   if (!war) return { ok: false, reason: 'not_found' };
-  if (war.state === 'settled') return { ok: false, reason: 'already_settled', war: { ...war } };
-  const winner = String(winnerNationId);
-  if (winner !== String(war.attackerNationId) && winner !== String(war.defenderNationId)) {
-    return { ok: false, reason: 'bad_winner' };
-  }
-  const loser = winner === String(war.attackerNationId) ? war.defenderNationId : war.attackerNationId;
-  const wn = liveops.state.nations[winner];
-  if (!wn) return { ok: false, reason: 'winner_not_found' };
-  syncNation(wn);
-  advanceWars(at);
-  const payout = Math.max(0, Math.trunc(Number(war.reserveGold) || 0));
-  wn.treasury += payout;
-  recordTreasury(wn, { delta: payout, reason: 'war_settle', actor: 'system', ref: `war:${war.id}` });
-  war.state = 'settled';
-  war.winnerNationId = winner;
-  war.settledAt = at;
-  war.report = {
-    warId: war.id,
-    attackerNationId: war.attackerNationId,
-    defenderNationId: war.defenderNationId,
-    winnerNationId: winner,
-    loserNationId: String(loser),
-    reserveGold: payout,
-    createdAt: war.createdAt,
-    settledAt: at,
-    durationMs: Math.max(0, at - Number(war.createdAt || at)),
-  };
-  const reports = warReportStore();
-  reports.push({ ...war.report });
-  if (reports.length > 200) reports.splice(0, reports.length - 200);
-  syncNationWar(war);
-  // ★ 结果落到游戏内：原版没有国战窗口，先用 r13 定向通知把胜/负送到两端，
-  //   详细战报仍可从 /api 或 r83/r84/r85 取。
-  announce(wn.members, `国战 #${war.id} 获胜，${payout} 金币并入国库`, '国战');
-  announce(liveops.state.nations[String(loser)]?.members,
-    `国战 #${war.id} 失利，储备金 ${payout} 金币被对方夺取`, '国战');
-  liveops.audit({
-    actor: 'system', action: 'nation_settle_war', pid: null,
-    detail: { warId: war.id, winner, loser, payout },
-  });
-  liveops.save();
-  return { ok: true, war: { ...war }, payout, treasury: wn.treasury };
+  return settleWarNow(war, winnerNationId, at);
 }
 
 export function warList({ now = Date.now() } = {}) {
@@ -1064,7 +1095,15 @@ export function warSideRows({ now = Date.now() } = {}) {
   advanceWars(now);
   const rows = [];
   for (const w of warStore()) {
-    if (w.state === 'settled') continue;
+    if (w.state === 'settled') {
+      const rep = w.report || {};
+      rows.push([
+        rep.winnerNationName || '',
+        `${rep.winnerNationName || ''} 胜 ${rep.loserNationName || ''}`,
+        `+${Math.max(0, Number(rep.payout) || 0)}`,
+      ]);
+      continue;
+    }
     for (const id of [w.attackerNationId, w.defenderNationId]) {
       const n = liveops.state.nations[String(id)];
       if (!n) continue;
