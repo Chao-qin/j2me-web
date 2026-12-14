@@ -23,6 +23,7 @@ import * as bestiary from './bestiary.js';
 import * as achievements from './achievements.js';
 import * as mercenary from './mercenary.js';
 import * as forge from './forge.js';
+import * as stall from './stall.js';
 import { battlePermits, battlePermitMode } from './battlePermit.js';
 import { pvpPending } from './pvpPending.js';
 import { sessionBindings } from './sessionBinding.js';
@@ -1206,6 +1207,8 @@ function mapSegmentPayload(type, mapId = 1, pid = 1) {
         list.push({
           id: Number(p.id) || 1, gender: p.gender, race: p.race, klass: p.klass, face: p.face,
           bz: items.applyPartCode(p.bz, items.partCodeOf(p)),
+          // bx.bn = 3 → 客户端玩家菜单出现「交易」(bi.java:16148)
+          bn: Number(p.bn) || 0,
           // bx.bF = 队长 pid（-1 未组队），客户端用它在 bit8 里组装队伍
           bF: team.bFOf(p),
           x: Math.floor((self.x ?? 48) / TILE_PX),
@@ -1230,6 +1233,7 @@ function mapSegmentPayload(type, mapId = 1, pid = 1) {
           id: Number(s.pid) || 1,
           gender: op.gender, race: op.race, klass: op.klass, face: op.face,
           bz: items.applyPartCode(op.bz, items.partCodeOf(op)),
+          bn: Number(op.bn) || 0,
           bF: team.bFOf(op),
           x: s.x, y: s.y,
         });
@@ -2762,6 +2766,20 @@ export function handleMapUpdate(params = {}) {
   return mapUpdateResponse(mapOf(params)?.mapUpdates || []);
 }
 
+// r=77 摆摊发布（ai.l(byte[]) @ ai.java:4586，请求 sl=hex，每件 12 字节）
+// 成功：状态 0 + 行(slot,count,三币) → 客户端 am 标记 Z、ai.g.bn=3。
+export function handleStall(params = {}) {
+  const pid = String(params.pid ?? '0');
+  const p = accounts.findPlayer(pid);
+  if (!p) return stall.openResponse([]);
+  const res = stall.open(p, params.sl ?? '');
+  accounts.updatePlayer(p.id, {
+    stall: p.stall ?? null, bn: Number(p.bn) || 0,
+    bag: p.bag, worn: p.worn,
+  });
+  return stall.openResponse(res.rows || []);
+}
+
 // r=81 物品使用结果（ai.u(byte[],Vector) @4185，count 在 status 位置）
 // 请求：pid、item（av.b(nArray) → 物品 id 列表，兼容 , | : 空格 分隔）
 // 语义：真正消耗背包里的药品并回血/回蓝，再把剩余物品行回给客户端刷新面板。
@@ -3810,6 +3828,12 @@ export function handleShop(params = {}) {
   // r=80 的 `shop` 是 NPC 菜单里下发的商店 id（不是当前地图 id）。
   // NPC 可能站在别的图，客户端请求却不带 map → 按 shopId 反查地图。
   const shopId = Number.parseInt(params.shop ?? '0', 10) || 0;
+  // ★ 玩家摊位：shop = 摊主 pid（bi.java:16148 交易 → ai.p(pid)），
+  //   行 = 摊位物品（bu + 三币价 V/W/X），客户端 cg 10/13 直接渲染。
+  const seller = shopId > 0 ? accounts.findPlayer(shopId) : null;
+  if (seller && seller.stall?.items?.length) {
+    return shopListResponse(stall.shopRows(seller), 0);
+  }
   let m = mapOf(params);
   if (shopId > 0) {
     const hit = (world.allMaps?.() || [])
