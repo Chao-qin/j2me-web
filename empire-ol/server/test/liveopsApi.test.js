@@ -251,6 +251,21 @@ test('账号管理 API：改名 / 改密 / 删角', async () => {
   assert.equal(accounts.findPlayer(a.pid), null);
 });
 
+test('管理员重置账号密码（忘记密码工单处置）', async () => {
+  const a = newAccountPlayer('api-reset-admin');
+  const admin = newAccountPlayer('api-reset-admin-gm');
+  accounts.state.accounts[admin.un].role = 'admin';
+  const { body: adl } = await login(admin.un);
+
+  const r = await api('/api/admin/account/reset', {
+    token: adl.token, method: 'POST', body: { un: a.un, pwd: 'newpw9' },
+  });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.reset, true);
+  assert.equal((await login(a.un, 'pw')).status, 401, '旧密码失效');
+  assert.equal((await login(a.un, 'newpw9')).status, 200, '新密码可登录');
+});
+
 test('拍卖 API：A 上架 → B 购买', async () => {
   const a = newAccountPlayer('api-auc-a', 100);
   const b = newAccountPlayer('api-auc-b', 1000);

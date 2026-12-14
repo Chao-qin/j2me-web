@@ -1399,6 +1399,21 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
       });
     }
 
+    // 忘记密码工单的处置入口：客服核对身份后由管理员重置密码。
+    if (method === 'POST' && pathname === '/api/admin/account/reset') {
+      return bodyOr(body => {
+        const un = String(body.un ?? '').trim();
+        const pwd = String(body.pwd ?? '');
+        if (!un) return fail(400, '账号不能为空');
+        if (pwd.length < 4) return fail(400, '新密码至少 4 位');
+        const r = accounts.resetPassword(un, pwd);
+        if (!r.ok) return fail(400, r.error || '重置失败');
+        liveops.audit({ actor: session()?.un ?? 'admin', action: 'admin_account_reset', pid: null, detail: { un } });
+        liveops.save();
+        return ok({ reset: true });
+      });
+    }
+
     if (method === 'POST' && pathname === '/api/admin/tickets/close') {
       return bodyOr(body => {
         const res = gm.closeTicket(body.id, 'gm');
