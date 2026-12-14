@@ -45,6 +45,7 @@ import * as activities from './activities.js';
 import * as rankings from './rankings.js';
 import * as xcommands from './xcommands.js';
 import * as chat from './chat.js';
+import * as gm from './gm.js';
 import * as push from './push.js';
 import { issueCaptcha, verifyCaptcha } from './captcha.js';
 import { grantGold, goldOf, moneyOf } from './economy.js';
@@ -2140,7 +2141,27 @@ export function handleItemOp(params) {
 
 // r=21 攻击指令（解析器 ai.e(byte[],StringBuffer) @ ai.java:4638）
 // ★ 必须至少发 i16 n=0：客户端 readShort() 取命令数，空 payload 会 EOF→异常。
-export function handleAttack(params) {
+// r=21 客服/举报工单（ai.a(cf) @ ai.java:1891：`r=21&pid=&att=<hex 30B>&msg=`）
+// ★ 旧实现回空战斗指令，等于玩家提交的客服/举报/角色恢复请求被静默丢弃。
+//   att 30 字节 = 6×i32（l..q 物品/货币数量）+ u8 g + i32 h + u8 k；
+//   msg 是 av.c(String) 的 UTF-16BE hex，decodeClientText 可直接还原。
+export function handleAttack(params = {}) {
+  const pid = String(params.pid ?? '0');
+  const p = accounts.findPlayer(pid);
+  if (!p) return Buffer.concat([u8(21), i16(-1), utf('角色不存在')]);
+  const attHex = String(params.att ?? '');
+  let att = Buffer.alloc(0);
+  if (/^[0-9a-fA-F]+$/.test(attHex)) att = Buffer.from(attHex, 'hex');
+  const num = (off) => (att.length >= off + 4 ? att.readInt32BE(off) : 0);
+  const amounts = { gold: num(0), silver: num(4), copper: num(8), item1: num(12), item2: num(16), item3: num(20) };
+  const msg = decodeClientText(params.msg).trim();
+  const summary = Object.entries(amounts)
+    .filter(([, v]) => Number(v) > 0)
+    .map(([k, v]) => `${k}:${v}`).join(', ');
+  const body = [msg, summary ? `附件/数量：${summary}` : ''].filter(Boolean).join('\n');
+  if (!body.trim()) return Buffer.concat([u8(21), i16(-1), utf('请填写内容')]);
+  const r = gm.createTicket(pid, { title: '客服/举报', body }, pid);
+  if (!r.ok) return Buffer.concat([u8(21), i16(-1), utf('提交失败')]);
   return combatCommandResponse([]);
 }
 

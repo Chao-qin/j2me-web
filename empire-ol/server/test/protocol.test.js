@@ -893,8 +893,11 @@ test('r55 排行榜一页：[55][0][n] + id/name/value（不是技能表）', ()
   assert.equal(p.pos, b.length, 'r55 字节完全消费');
 });
 
-test('r21 攻击结果至少含 i16 n=0（不能再是空 payload）', () => {
-  const b = handleAttack({ r: '21' });
+test('r21 客服工单成功回包：i16 status=0 + i16 n=0（不能再是空 payload）', () => {
+  const t = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const p = accounts.createPlayer(`uid-r21-${t}`, `单${t.slice(-6)}`, {}).player;
+  const msg = Buffer.from('网络问题', 'utf16le').swap16().toString('hex');
+  const b = handleAttack({ r: '21', pid: p.id, msg });
   assert.equal(b[0], 21);
   assert.equal(b.readInt16BE(1), 0);
   assert.equal(b.readInt16BE(3), 0, '命令数必须存在');
