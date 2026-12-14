@@ -19,6 +19,7 @@ import * as economy from './economy.js';
 import * as team from './team.js';
 import * as farm from './farm.js';
 import * as items from './items.js';
+import * as achievements from './achievements.js';
 import { homeOf, SPA_ITEMS, claimSpaItem } from './home.js';
 import * as push from './push.js';
 
@@ -308,13 +309,20 @@ export function dispatchXCommand(player, raw, deps = {}) {
       result = pets.removeFusion(player, String(args[0] ?? ''), num(args[1]));
       break;
 
-    // ── 成就/任务领奖：11829 `xachievereward <id> <state>`
+    // ── 成就/任务领奖：11829 `xachievereward <id> <level>`
+    // ★ 成就 id 与任务 id 可能重叠，先按成就定义匹配（有 <level> 参数时更明确）。
     case 'xachievereward': {
       const id = num(args[0]);
-      const q = quests.questDef(id);
-      if (q) result = quests.claim(player, id);
-      else if (activities.activityDef(id)) result = activities.claim(player, id);
-      else result = { ok: false, reason: 'unknown_reward', id };
+      const level = args.length > 1 ? num(args[1]) : null;
+      const ach = achievements.claim(player, id, level, { addItem: items.addItem });
+      if (!ach.ok && ach.reason === 'unknown_achievement') {
+        const q = quests.questDef(id);
+        if (q) result = quests.claim(player, id);
+        else if (activities.activityDef(id)) result = activities.claim(player, id);
+        else result = { ok: false, reason: 'unknown_reward', id };
+      } else {
+        result = ach;
+      }
       break;
     }
 
@@ -387,8 +395,13 @@ export function dispatchXCommand(player, raw, deps = {}) {
 
     // ── 其它按钮
     case 'xsettitle':
-      player.title = args.join(' ').slice(0, 20);
-      result = { ok: true, title: player.title };
+      if (/^\d+$/.test(String(args[0] ?? ''))) {
+        // 客户端称号窗：`xsettitle <称号id> <level>` / `xsettitle 0 0` 清空
+        result = achievements.setTitle(player, num(args[0]));
+      } else {
+        player.title = args.join(' ').slice(0, 20);
+        result = { ok: true, title: player.title };
+      }
       break;
     case 'xenter':
       result = deps.enterMap ? deps.enterMap(player, num(args[0])) : { ok: false, reason: 'unsupported' };

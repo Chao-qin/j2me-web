@@ -20,6 +20,7 @@ import { replayBattle, verifySettlement, verifyBattleClaim } from './clientRepla
 import { fighterOf } from './stats.js';
 import * as skills from './skills.js';
 import * as bestiary from './bestiary.js';
+import * as achievements from './achievements.js';
 import { battlePermits, battlePermitMode } from './battlePermit.js';
 import { pvpPending } from './pvpPending.js';
 import { sessionBindings } from './sessionBinding.js';
@@ -1901,6 +1902,8 @@ export function handleMove(params) {
           skills: xp.skills, level: xp.level, exp: xp.exp, expMax: xp.expMax,
           inventory: xp.inventory, equipment: xp.equipment,
           pets: xp.pets, activePetId: xp.activePetId,
+          achievements: xp.achievements ?? null,
+          bestiary: xp.bestiary ?? null,
           farm: xp.farm ?? null,
         });
       }
@@ -2150,6 +2153,16 @@ export function handleTaskList(params = {}) {
   const type = Number.parseInt(params.type ?? '1', 10);
   const acc = accounts.findPlayer(String(params.pid ?? '0'));
   if (!acc) return taskListResponse(m?.tasks || [], type === 1 ? 1 : 0);
+
+  // ★ r=107 的 type 不是任务筛选，而是窗口选择（bi.java:13475-13490）：
+  //   type=1 → 成就窗（bl，富行）；type=2 → 称号窗（c(Vector)，短行）。
+  //   任务窗（ch）不走 r=107。旧的「type=1 返回任务」会让成就窗显示任务列表。
+  if (type === 1) {
+    return taskListResponse(achievements.listRows(acc, params.page), 1);
+  }
+  if (type === 2) {
+    return taskListResponse(achievements.titleRows(acc), 0);
+  }
 
   const rows = quests.listQuests(acc).map(q => {
     const state = q.state === 'claimed' ? 3 : q.state === 'done' ? 2 : q.state === 'active' ? 1 : 0;
@@ -3207,6 +3220,7 @@ export function handleBattleEnd(params = {}) {
       gold: goldOf(acc),
       goldLedger: acc.goldLedger,
       quests: acc.quests,
+      bestiary: acc.bestiary ?? null,
     };
     if (questChanges.length) patch.questChanges = questChanges;
     patch.level = lv.level;
