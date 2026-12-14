@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readEnvelope, loginResponse, stringTableResponse, u8, i16, utf, resourceSegment, propSegment, coScene, bxListResponse, bxNameListResponse, inventorySegment, packFaceCoords, unpackFaceCoords, zoneLoginResponse, bxDetailEntity } from '../src/protocol.js';
+import { readEnvelope, loginResponse, stringTableResponse, u8, i16, utf, resourceSegment, propSegment, coScene, bxListResponse, bxNameListResponse, inventorySegment, packFaceCoords, unpackFaceCoords, zoneLoginResponse, bxDetailEntity, shopFarmResponse } from '../src/protocol.js';
 import { handleLogin, handleStringTable, handleMove, handleHeartbeat, handlePList, handleNation, handleQuery28, resetPlayerPosition, handleMainLogin, playerDataFor, handleMap, accounts } from '../src/handlers.js';
 import { world } from '../src/world.js';
+import * as farmMod from '../src/farm.js';
 
 test('响应信封大端序解析', () => {
   const b = Buffer.concat([u8(28), i16(0), utf('OK'), u8(1)]);
@@ -465,7 +466,7 @@ test('bxListResponse 按 bx.a(dis,1) 字段序列编码，外观位域正确', (
   assert.equal(b.readUInt16BE(0), 1);  // count
   p = 2;
   assert.equal(i32(), 19);   // bk
-  assert.equal(i32(), 1);    // bF
+  assert.equal(i32(), -1);   // bF：未组队 = -1（队长 pid 才 >0）
   assert.equal(u8(), 8);     // bp
   assert.equal(u8(), 6);     // bq
   const bz = i32(); const bA = i32(); i32(); // bz / bA / by
@@ -917,11 +918,16 @@ test('r80 商店：status 是 i32，后接 u/u8 count + bu + 3×i32', () => {
 });
 
 test('r105 商店/农场列表：cs.a(dis) 完全消费', () => {
-  const b = handleShopFarm({ mode: '2' });
+  // 12-15：r105 改为真实农场数据；没有农场时返回 0 行（不再发占位假建筑）。
+  // 这里直接构造一份 4 建筑的农场行，校验 cs.a(dis) 字节布局。
+  const fp = { name: '测试', farm: null };
+  farmMod.create(fp, 1);
+  const rows = farmMod.listRows(fp.farm);
+  const b = shopFarmResponse(2, rows);
   assert.equal(b[0], 105);
   assert.equal(b.readInt16BE(1), 2);
   const n = b[3];
-  assert.ok(n >= 1);
+  assert.equal(n, 4);
   const p = reader(b, 4);
   for (let i = 0; i < n; i++) {
     p.u8(); p.u8(); p.u8();   // a/c/b

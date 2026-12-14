@@ -60,7 +60,7 @@ test('V2 加载：完整技能/任务/活动进入运行时地图', () => {
   const w = new WorldStore(dir);
   const map = w.getMap(1);
   assert.ok(map.quests.length >= 4);
-  assert.equal(map.activities.length, 2);
+  assert.equal(map.activities.length, 3);
   assert.ok(map.skills[0].power1, '完整 GameSkill 字段');
   assert.equal(w.contentStats().version, 2);
   // 12-13 内容扩充：枯木沼泽 / 废弃矿洞与后续任务链

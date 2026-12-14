@@ -135,7 +135,7 @@ export function handleHttpApi(req, res, pathname, config = {}, deps = {}) {
   if (pathname === '/healthz' || pathname === '/readyz') {
     json(req, res, config, 200, {
       ok: true,
-      service: 'emberwild-server',
+      service: 'kingsempire-server',
       uptimeSec: Math.floor(process.uptime()),
       now: Date.now(),
       players: accounts?.stats?.().players ?? null,

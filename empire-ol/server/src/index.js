@@ -1,4 +1,4 @@
-// 烬野 / Emberwild 本地兼容服务端（逆向期）
+// 王者帝国 / King's Empire 本地兼容服务端（逆向期）
 // 监听 127.0.0.1:18790，接收被 patch 过的 J2ME 客户端请求。
 import http from 'node:http';
 import fs from 'node:fs';
@@ -19,6 +19,7 @@ import { sessions } from './sessions.js';
 import { battles } from './battle.js';
 import * as items from './items.js';
 import * as skills from './skills.js';
+import * as level from './level.js';
 import * as quests from './quests.js';
 import * as activities from './activities.js';
 import * as auction from './auction.js';
@@ -84,6 +85,7 @@ export function bootstrapContent() {
   skills.setSkillDefs(skillDefs);
   if (Array.isArray(cat?.quests)) quests.setQuestDefs(cat.quests);
   if (Array.isArray(cat?.activities)) activities.setActivityDefs(cat.activities);
+  level.setExpTable(cat?.levelCurve || []);
   return world.contentStats();
 }
 bootstrapContent();
@@ -215,6 +217,9 @@ const GM_HTML = (() => {
   catch { return Buffer.from('<h1>gm.html missing</h1>', 'utf8'); }
 })();
 
+let worldRepo = null;
+let worldPreferContent = false;
+
 export function createServer(config = loadConfig()) {
   const capture = makeCapture(config);
   const maxBody = parseBodyLimit(config.maxBody ?? process.env.EMPIRE_MAX_BODY);
@@ -235,6 +240,74 @@ export function createServer(config = loadConfig()) {
     // 为什么不能带 query 区分：站点 load() 里 `encodeURI(jar).replace(/[#?]/g, encodeURIComponent)`
     // 会把 `?` 编码成 %3F，带参数的 URL 会被破坏。
     const pathname = (req.url || '').split('?')[0];
+
+    // ── P0：创作台发布/回滚后的热重载（不重启进程）──
+    // 默认只允许本机；设置 EMPIRE_ADMIN_TOKEN 后必须带 x-admin-token。
+    if (pathname === '/__admin/reload' || pathname === '/__admin/health' || pathname === '/__admin/world-maps') {
+      if (req.method !== 'POST' && pathname === '/__admin/reload') {
+        res.writeHead(405, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'POST required' }));
+        return;
+      }
+      const expected = String(process.env.EMPIRE_ADMIN_TOKEN || '');
+      const supplied = String(req.headers['x-admin-token'] || '');
+      const remote = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+      const local = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1'
+        || /^10\./.test(remote) || /^192\.168\./.test(remote) || /^172\.(1[6-9]|2\d|3[01])\./.test(remote);
+      if ((expected && supplied !== expected) || (!expected && !local)) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'forbidden', remote }));
+        return;
+      }
+      try {
+        if (pathname === '/__admin/reload') {
+          const persist = new URL(req.url || '/', 'http://localhost').searchParams.get('persist') === '1';
+          void (async () => {
+            try {
+              const stats = world.reload();
+              const content = bootstrapContent();
+              let persistedMaps = null;
+              if (persist && worldRepo) {
+                persistedMaps = await worldRepo.saveWorldMaps(world.snapshotMaps());
+              }
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+              res.end(JSON.stringify({
+                ok: true, reloadedAt: new Date().toISOString(), stats, content,
+                persistedMaps, source: persist ? 'content+pg' : 'content',
+              }));
+            } catch (e) {
+              res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
+            }
+          })();
+        } else if (pathname === '/__admin/world-maps') {
+          void (async () => {
+            try {
+              const rows = worldPreferContent || !worldRepo ? world.snapshotMaps() : await worldRepo.loadWorldMaps();
+              const maps = rows.map(r => (typeof r === 'string' ? JSON.parse(r) : r)).filter(m => m && Number(m.id) > 0);
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+              res.end(JSON.stringify({
+                ok: true,
+                source: worldPreferContent || !worldRepo ? 'memory' : 'pg',
+                maps,
+                // 反向导入时同步补缺失的 NPC/怪物组/传送门定义，避免“地图回来了但引用全丢”。
+                catalogs: world.catalogs(),
+              }));
+            } catch (e) {
+              res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
+            }
+          })();
+        } else {
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ ok: true, stats: world.contentStats(), pid: process.pid }));
+        }
+      } catch (e) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
+      }
+      return;
+    }
 
     // ── GM 控制台（静态单页；数据全走 /api/admin/*）──
     if (pathname === '/gm' || pathname === '/gm/' || pathname === '/gm/index.html') {
@@ -420,6 +493,7 @@ if (isMain) {
   }
   if (db?.ok) {
     const repo = new PlayerRepository(db);
+    worldRepo = repo;
     tickRepo = repo;
     await accounts.attachDatabase(repo);
     await liveops.attachRepo(repo);
@@ -432,6 +506,7 @@ if (isMain) {
     //   改了 NPC 菜单条目，r13 里始终看不到，因为库里是几天前的地图）。
     //   给一个显式出口：EMPIRE_WORLD_SOURCE=content 时忽略库里的地图。
     const preferContent = /^(1|true|content|file)$/i.test(String(process.env.EMPIRE_WORLD_SOURCE ?? ''));
+    worldPreferContent = preferContent;
     if (dbMaps.length && preferContent) {
       console.warn(`[world] EMPIRE_WORLD_SOURCE=content → 忽略 PG 里的 ${dbMaps.length} 张图，`
         + '以本地内容包/内置默认为准（库里地图不会被删除）');
