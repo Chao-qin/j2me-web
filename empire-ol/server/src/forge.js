@@ -20,6 +20,12 @@ export function recipes() {
   return Array.isArray(list) ? list : [];
 }
 
+/** 合成（r=76、cc(135)，菜单 av.d(885)）。 */
+export function synthRecipes() {
+  const list = world.catalogs()?.synth;
+  return Array.isArray(list) ? list : [];
+}
+
 function matSlot(row, n, id, count) {
   row[['aj', 'am', 'ap'][n]] = Number(id) || 0;
   row[['ak', 'an', 'aq'][n]] = items.catalogDef(id).name || '';
@@ -28,7 +34,15 @@ function matSlot(row, n, id, count) {
 
 /** r=108 行：bu 是成品，材料最多 3 组（cb.c(true) 按 aj/am/ap 显示）。 */
 export function recipeRows() {
-  return recipes().map((rec) => {
+  return rowsOf(recipes());
+}
+
+export function synthRows() {
+  return rowsOf(synthRecipes());
+}
+
+function rowsOf(list) {
+  return list.map((rec) => {
     const def = items.catalogDef(rec.id);
     const row = {
       id: Number(rec.id) || 0,
@@ -57,7 +71,14 @@ function countInBag(player, defId) {
 
 /** ce type15 e=7：按配方下标制作。返回 {ok, reason}；推送由 items/economy 自动发出。 */
 export function craft(player, index) {
-  const rec = recipes()[Math.trunc(Number(index) || 0)];
+  return craftRecipe(player, recipes()[Math.trunc(Number(index) || 0)], 'forge');
+}
+
+export function craftSynth(player, index) {
+  return craftRecipe(player, synthRecipes()[Math.trunc(Number(index) || 0)], 'synth');
+}
+
+function craftRecipe(player, rec, kind = 'forge') {
   if (!rec) return { ok: false, reason: 'recipe_not_found' };
   const mats = (rec.materials || []).slice(0, 3);
   for (const m of mats) {
@@ -74,7 +95,7 @@ export function craft(player, index) {
   };
   const pay = economy.recordMoney(player, {
     gold: -price.gold, silver: -price.silver, copper: -price.copper,
-  }, { reason: 'forge', ref: `forge:${rec.id}:${player.id}:${Date.now()}` });
+  }, { reason: kind, ref: `${kind}:${rec.id}:${player.id}:${Date.now()}` });
   if (!pay.ok) return pay;
 
   for (const m of mats) {
@@ -89,6 +110,6 @@ export function craft(player, index) {
   }
   items.addItem(player, rec.id, 1);
   const name = items.catalogDef(rec.id).name || rec.name || '';
-  try { push.notify(player.id, `锻造成功：${name}`, { name: '锻造' }); } catch { /* 通知失败不影响产出 */ }
+  try { push.notify(player.id, `${kind === 'synth' ? '合成' : '锻造'}成功：${name}`, { name: kind === 'synth' ? '合成' : '锻造' }); } catch { /* 通知失败不影响产出 */ }
   return { ok: true, defId: Number(rec.id) || 0, name, price };
 }

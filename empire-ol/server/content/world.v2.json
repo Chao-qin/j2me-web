@@ -453,6 +453,10 @@
           {
             "name": "锻造",
             "code": 4801
+          },
+          {
+            "name": "炼金",
+            "code": 4001
           }
         ]
       }
@@ -1910,6 +1914,31 @@
         "stats": {
           "def": 1
         }
+      },
+      {
+        "id": 44001,
+        "name": "附魔卷轴·锋锐",
+        "desc": "给装备附加近战攻击力 +5",
+        "type": 0,
+        "enchantId": 54,
+        "enchantValue": 5,
+        "price": 200
+      },
+      {
+        "id": 44002,
+        "name": "附魔卷轴·坚壁",
+        "desc": "给装备附加近战防御力 +5",
+        "type": 0,
+        "enchantId": 58,
+        "enchantValue": 5,
+        "price": 200
+      },
+      {
+        "id": 46587,
+        "name": "消除附魔卷轴",
+        "desc": "清除装备上的附魔",
+        "type": 0,
+        "price": 300
       }
     ],
     "equipment": [
@@ -2199,6 +2228,21 @@
             "itemId": 46581,
             "price": 10,
             "count": 1
+          },
+          {
+            "itemId": 44001,
+            "count": 1,
+            "price": 200
+          },
+          {
+            "itemId": 44002,
+            "count": 1,
+            "price": 200
+          },
+          {
+            "itemId": 46587,
+            "count": 1,
+            "price": 300
           }
         ]
       },
@@ -3039,6 +3083,19 @@
           }
         ],
         "gold": 500
+      }
+    ],
+    "synth": [
+      {
+        "id": 20003,
+        "name": "大还丹",
+        "materials": [
+          {
+            "id": 20001,
+            "count": 2
+          }
+        ],
+        "gold": 200
       }
     ]
   },

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 process.env.EMPIRE_CONTENT_FILE = new URL('../content/world.v2.json', import.meta.url).pathname;
 
-const { accounts, playerFor, handleForgeList } = await import('../src/handlers.js');
+const { accounts, playerFor, handleForgeList, handleMerchant } = await import('../src/handlers.js');
 const activities = await import('../src/activities.js');
 const items = await import('../src/items.js');
 const forge = await import('../src/forge.js');
@@ -110,4 +110,35 @@ test('ce type15 e=7：材料不足/金币不足都整体失败，不改背包', 
   assert.ok(['missing_material', 'insufficient_gold'].includes(out[0].reason), JSON.stringify(out[0]));
   assert.ok((p.bag || []).some(r => Number(r.defId) === 513), '失败不扣材料');
   assert.equal((p.bag || []).some(r => Number(r.defId) === 10093), false);
+});
+
+test('r=76&shop=4001 合成列表：大还丹 = 金创药×2 + 200金', () => {
+  const buf = handleMerchant({ r: '76', shop: '4001', pid: '1' });
+  assert.equal(buf[0], 76);
+  assert.ok(buf.readInt32BE(1) > 0);
+  const rows = forge.synthRows();
+  const rec = rows.find(r => Number(r.id) === 20003);
+  assert.ok(rec, '应包含大还丹配方');
+  assert.equal(rec.aj, 20001);
+  assert.equal(rec.al, 2);
+  assert.equal(rec.as, 200);
+});
+
+test('ce type15 e=6（合成）：扣材料+金币，产出大还丹', () => {
+  const p = newPlayer('synth');
+  grantGold(p, 1000, { reason: 'test' });
+  items.addItem(p, 20001, 3);
+  const idx = forge.synthRecipes().findIndex(r => Number(r.id) === 20003);
+  assert.ok(idx >= 0);
+  const beforeGold = goldOf(p);
+  const count = id => (p.bag || []).filter(r => Number(r.defId) === id)
+    .reduce((a, r) => a + (Number(r.count) || 0), 0);
+  const before = count(20001);
+  const out = activities.dispatchCommands(p, [{ type: 15, fields: { e: 6, i: 4001, j: idx, f: 0 } }], {
+    resolvePlayer: id => accounts.findPlayer(id), persist: () => {},
+  });
+  assert.equal(out[0].ok, true, JSON.stringify(out[0]));
+  assert.equal(goldOf(p), beforeGold - 200);
+  assert.equal(count(20001), before - 2);
+  assert.ok((p.bag || []).some(r => Number(r.defId) === 20003), '大还丹进背包');
 });

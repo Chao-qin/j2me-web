@@ -1704,6 +1704,11 @@ export function handleServerList(params, ctx = {}) {
 // 结构：[r][i32 status][u8 u][u8 n] + 每条 bu+aj/ak/al/am/an/ao/ap/aq/ar/as/at/au
 export function handleMerchant(params = {}) {
   const r = Number.parseInt(params.r ?? '76', 10) || 76;
+  // NPC 窗口码 4000..4499（ai.k(s2)==5）→ r=76 合成列表（cc(135)，bi.java:5809）
+  const shopCode = Number.parseInt(params.shop ?? '0', 10) || 0;
+  if (r === 76 && shopCode >= 4000 && shopCode < 4500) {
+    return merchantListResponse(76, forge.synthRows());
+  }
   const m = mapOf(params);
   // ★ 商店条目 `cb`（ai.java:4027-4062）的尾部是 **三段价 `as/at/au`（金/银/铜）**，
   //   客户端购买时直接按它们逐个扣（ce.java:1419-1445），材料按 aj/al 等扣。

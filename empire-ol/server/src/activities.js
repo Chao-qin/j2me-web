@@ -21,6 +21,7 @@ import * as social from './social.js';
 import * as skills from './skills.js';
 import * as forge from './forge.js';
 import * as stall from './stall.js';
+import * as enchant from './enchant.js';
 import * as attr from './attr.js';
 import { ID as ATTR_ID } from './powers.js';
 
@@ -246,6 +247,16 @@ export function dispatchCommands(player, commands = [], deps = {}) {
         results.push({ type, ...result });
         continue;
       }
+      // ★ 合成：ce type15 e=6，i=窗口码 4000..4499、j=配方下标（bi.java:17700）
+      if (code === 6 && Number(f.i) >= 4000 && Number(f.i) < 4500 && Number(f.f) === 0) {
+        result = forge.craftSynth(player, Number(f.j ?? 0));
+        if (result?.ok) {
+          items.syncPlayerRows(player);
+          if (deps.persist) deps.persist(player);
+        }
+        results.push({ type, ...result });
+        continue;
+      }
       // ★ 玩家摊位：e=1 买入（i=摊主 pid、j=货架下标）、e=2 卖出（i=摊主 pid、j=defId）
       //   同样不走静默作用域：双方都要收到物品/三币增量（cg j=10 客户端不做本地加减）。
       if (code === 1 || code === 2) {
@@ -340,6 +351,22 @@ export function dispatchCommands(player, commands = [], deps = {}) {
         if (mask & 2) result = quests.accept(player, id);
         else if (mask & 8) result = quests.claim(player, id);
       }
+    } else if (type === 20) {
+      // ★ 附魔（type20）：客户端只发命令，不改本地；服务端改 bag 行并推增量。
+      //   e=5 `ce.a((byte)5, 装备槽, 卷轴槽, 装备id, 卷轴id, pid)`
+      //   e=6 `ce.a((byte)6, 卷轴槽, 装备槽, 卷轴id, 装备id, pid)`（bi.java:14515/17200）
+      const code20 = Number(f.e) || 0;
+      if (code20 === 5) {
+        result = enchant.apply(player, f.f, f.g, f.i, f.j);
+      } else if (code20 === 6) {
+        result = enchant.remove(player, f.f, f.g, f.i, f.j);
+      }
+      if (result?.ok) {
+        items.syncPlayerRows(player);
+        if (deps.persist) deps.persist(player);
+      }
+      results.push({ type, ...(result || { ok: false, reason: 'bad_action' }) });
+      continue;
     } else if (type === 14) {
       // 同理：type14 是客户端本地背包变更的事后上报
       result = push.inSilence(player.id, () => syncItemCommand(player, f));
