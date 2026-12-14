@@ -121,10 +121,10 @@
       {
         "id": 8001,
         "name": "商人",
-        "sprite": 1,
+        "sprite": 212,
         "kind": 0,
         "type": 1,
-        "modelId": 1,
+        "modelId": 212,
         "dialogue": {
           "d": "商人",
           "e": "对话",
@@ -161,10 +161,10 @@
       {
         "id": 8102,
         "name": "守林人",
-        "sprite": 2,
+        "sprite": 212,
         "kind": 0,
         "type": 1,
-        "modelId": 2,
+        "modelId": 212,
         "attackGroupIds": [
           1
         ],
@@ -343,7 +343,7 @@
         "name": "任务锚点",
         "sprite": 0,
         "kind": 0,
-        "type": 1,
+        "type": 0,
         "modelId": 0,
         "dialogue": {
           "d": "",
@@ -389,6 +389,26 @@
           {
             "name": "比武场",
             "code": 43
+          }
+        ]
+      },
+      {
+        "id": 8204,
+        "name": "温泉管理员",
+        "sprite": 212,
+        "kind": 0,
+        "type": 1,
+        "modelId": 212,
+        "dialogue": {
+          "d": "温泉管理员",
+          "e": "对话",
+          "f": "升级温泉能提高恢复效果，泡满还能领温泉物品。",
+          "g": "家园的温泉随时为你开放。"
+        },
+        "windows": [
+          {
+            "name": "温泉",
+            "code": 50
           }
         ]
       }
@@ -3123,11 +3143,6 @@
             "y": 48
           },
           {
-            "npcId": 8999,
-            "x": 0,
-            "y": 0
-          },
-          {
             "npcId": 8202,
             "x": 48,
             "y": 120
@@ -3136,6 +3151,11 @@
             "npcId": 8203,
             "x": 96,
             "y": 96
+          },
+          {
+            "npcId": 8204,
+            "x": 48,
+            "y": 72
           }
         ],
         "objects": [
@@ -4621,8 +4641,8 @@
           {
             "instanceId": 5002,
             "groupId": 9,
-            "x": 12,
-            "y": 9,
+            "x": 10,
+            "y": 7,
             "range": 0,
             "model": 701,
             "w": 0,
@@ -4989,8 +5009,8 @@
           {
             "instanceId": 6002,
             "groupId": 11,
-            "x": 12,
-            "y": 9,
+            "x": 10,
+            "y": 7,
             "range": 0,
             "model": 701,
             "w": 0,
@@ -5357,8 +5377,8 @@
           {
             "instanceId": 7002,
             "groupId": 13,
-            "x": 12,
-            "y": 9,
+            "x": 10,
+            "y": 7,
             "range": 0,
             "model": 701,
             "w": 0,
@@ -5725,8 +5745,8 @@
           {
             "instanceId": 8002,
             "groupId": 15,
-            "x": 12,
-            "y": 9,
+            "x": 10,
+            "y": 7,
             "range": 0,
             "model": 701,
             "w": 0,
@@ -5745,13 +5765,6 @@
             "propId": 9004,
             "gx": 1,
             "gy": 1,
-            "frame": 1,
-            "anim": true
-          },
-          {
-            "propId": 9004,
-            "gx": 12,
-            "gy": 9,
             "frame": 1,
             "anim": true
           }
@@ -6157,7 +6170,13 @@
         "levelMax": 10
       },
       "placements": {
-        "npcs": [],
+        "npcs": [
+          {
+            "npcId": 8204,
+            "x": 216,
+            "y": 240
+          }
+        ],
         "objects": [],
         "mobs": [],
         "props": [

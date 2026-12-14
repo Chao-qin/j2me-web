@@ -2862,7 +2862,9 @@ export function handleHomeInfo(params = {}) {
     c: type === 1 ? 30 : 60,          // 升级时长（分钟）
     d: type === 1 ? 0 : SPA_ITEMS[0].id,
     j: type === 1 ? '' : SPA_ITEMS[0].name,
-    e: 0, f: 1000, g: 0, h: 0,
+    // f = 下一级花费（窗口 222 的 "Development costs: Gold N"）。
+    // 默认 1 级 → 1000，2 级 → 2000，与 xhome_upgrade* 的扣费一致。
+    e: 0, f: 1000 * Math.max(1, Number(level) || 1), g: 0, h: 0,
     i: 0,                              // >0 = 正在升级
   });
 }
