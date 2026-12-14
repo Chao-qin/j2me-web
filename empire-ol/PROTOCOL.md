@@ -2648,8 +2648,16 @@ matchOrderWithListing(buyer, seller, listing, order):
 - `battle.start({ mercenaries })` 写入 `session.allies`；`#roundPve` 在玩家出手后，
   每个存活佣兵对第一个存活敌人追加一次普攻（`ceActionHeader/ceHit` 用槽位 15 播放）。
 - `handleBattleAction` 的补开战斗路径传入 `mercenary.battleAllies(player)`。
-- 单测：`merc-battle.test.js` 2 条（active 佣兵进 allies 且回合内额外命中；
-  未出战佣兵不进战斗）。
+- 单测：`merc-battle.test.js` 3 条（active 佣兵进 allies 且回合内额外命中；
+  未出战佣兵不进战斗；r=30 首回合两个 actor=15 攻击头）。
+- HTTP（pid 24 租 pid 1000 为佣兵、`xsoldierjoin 1000`，r=30 首回合）：
+  ```
+  header70 actor 15 target 0 g 1 hits 1   ← 玩家出手（miss，delta 0）
+  header70 actor 15 target 0 g 1 hits 1   ← 佣兵出手（delta -31）
+  ```
+- 客户端能力边界：原版 PvE 战斗单位表只由 宠物(slot 14)/玩家(15)/敌方 构建，
+  没有独立佣兵单位通道（`bi.a(bv[])` @ bi.java:9966 只读 `ai.g.bL` 与 `ai.g`），
+  所以佣兵伤害只能以玩家槽位 15 播放；服务端结算与客户端血条仍保持一致。
 
 ## 四十六、国战信息库（r=27 type=3）
 
@@ -2696,3 +2704,5 @@ matchOrderWithListing(buyer, seller, listing, order):
   - 信息库：`['枯木沼泽据点','联调国','2,2']` → `['枯木沼泽据点','测试国','2,2']`。
 - 单测 `war-settle.test.js` 新增 1 条：自动结算后 `strongholdOwnerOf(loser)=winner`，
   信息库对应行显示胜方国名。
+- 客户端能力边界：世界大战只有「参战（xjoinworldwar）/战况（r=27 type=2）/
+  信息库（type=3）」三个窗口，没有独立战场地图入口；据点归属变化通过信息库体现。

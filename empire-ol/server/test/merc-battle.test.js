@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { battles } from '../src/battle.js';
 import * as mercenary from '../src/mercenary.js';
-import { accounts, playerFor } from '../src/handlers.js';
+import { accounts, playerFor, handleBattleAction } from '../src/handlers.js';
 import { world } from '../src/world.js';
 
 function newPlayer(tag) {
@@ -60,4 +60,24 @@ test('未出战佣兵不进入战斗', () => {
     hp: 100, maxHp: 100, active: false, expiresAt: Date.now() + 3600_000,
   }];
   assert.equal(mercenary.battleAllies(p).length, 0);
+});
+
+
+test('r=30 首回合：出战佣兵与玩家各产生一次 actor=15 攻击头', () => {
+  const p = newPlayer('merc-http');
+  p.mercenaries = [{
+    sid: '9101', eid: 1910001, name: '佣兵丙', level: 8,
+    hp: 240, maxHp: 240, mp: 20, maxMp: 50, skills: [], active: true,
+    expiresAt: Date.now() + 3600_000,
+  }];
+  const resp = handleBattleAction({ r: '30', pid: p.id, map: '1', bid: '1', rnd: '1', p: '' });
+  assert.equal(resp[0], 30);
+  const n = resp.readInt16BE(9);
+  let pos = 11;
+  let headers15 = 0;
+  for (let i = 0; i < n; i++) {
+    const rec = resp.subarray(pos, pos + 12); pos += 12;
+    if (rec[0] === 70 && rec[1] === 15 && rec[4] >= 1) headers15++;
+  }
+  assert.equal(headers15, 2, `玩家 + 佣兵应有两个 actor=15 攻击头（实际 ${headers15}）`);
 });
