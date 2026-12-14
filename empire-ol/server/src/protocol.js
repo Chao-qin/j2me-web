@@ -1213,7 +1213,7 @@ export function bvEntity(e = {}) {
     i32(e.r ?? 0),
     i16(e.v ?? 0), i16(e.w ?? 0),
     i32(e.x ?? 0), i32(e.y ?? 0), i32(e.z ?? 0), i32(e.A ?? 0), i32(e.B ?? 0),
-    i32(0),                // aa
+    i32(e.aa ?? 0),        // aa（我的佣兵窗 e.java 用 "Time left:" 显示剩余分钟）
     i32(e.aj ?? 0), i32(e.ag ?? 0), i32(e.ah ?? 0), i32(e.ai ?? 0),
     u8(e.al ?? 0),
     utf(e.ak ?? ''),       // ak
@@ -1240,6 +1240,30 @@ export function simplePlayerListResponse(r, rows = []) {
     parts.push(i32(e.id ?? 0), utf(e.name ?? ''),
       u8((e.klass ?? 0) & 0xff), u8(e.level ?? 1));
   }
+  return Buffer.concat(parts);
+}
+
+// ── r=46 type=2 佣兵详情（ai.c(byte[],Vector) @ ai.java:2194）──
+// [46][i16 status][u8 ?][u8 al][u8 am][u8 nSkills] + n×bz
+//   + i32 金租 i32 银租 i32 铜租 u8 税率 i16 租期(分) i32 广告时长
+// 客户端 g.a(Vector)：f[0..2]=三币种最低租金，w=[3] 税率，z=[4] 租期，A=[5] 广告时长。
+export function mercenaryDetailResponse(d = {}) {
+  const rows = d.skills || [];
+  const rents = d.rents || [];
+  const parts = [
+    u8(46), i16(0), u8(0),
+    u8((d.al ?? 0) & 0xff), u8((d.am ?? 0) & 0xff),
+    u8(Math.min(rows.length, 127)),
+  ];
+  for (const s of rows) parts.push(bzRecord(s));
+  // ★ ai.c 只读 **3** 个 i32（三币种最低租金），然后 u8 税率 / i16 租期 / i32 广告时长。
+  //   多写一个 i32 会让客户端从错位处读出租期 0、广告费 655540（真机踩过）。
+  parts.push(
+    i32(Number(rents[0]) || 0), i32(Number(rents[1]) || 0), i32(Number(rents[2]) || 0),
+    u8(Number(d.tax ?? 10) & 0xff),
+    i16(Number(d.minutes ?? 180) || 180),
+    i32(Number(d.adMinutes ?? 60) || 60),
+  );
   return Buffer.concat(parts);
 }
 

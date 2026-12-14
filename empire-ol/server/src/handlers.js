@@ -1,6 +1,6 @@
 // 协议 handler 实现。每个 handler 的证据写在注释里，指向 decompiled/*.java 行号。
 // 原则：只返回源码证据支持的字节结构，不猜字段值。
-import { loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, petFusionResponse, bvListResponse, simplePlayerListResponse, searchListResponse, playerDetailListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, rankRowsResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationBuildingResponse, nationInfoResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse, packText, packFaceCoords, questFlagSegment, questListSegment, missionSegment, ceMissionCommand, ceMissionProgress, ceBagAdd, ceHandshakeCommand, cePositionCommand, heartbeatCommands, ceTeamInviteCommand, ceNationInviteCommand } from './protocol.js';
+import { loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, petFusionResponse, bvListResponse, simplePlayerListResponse, searchListResponse, playerDetailListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, rankRowsResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationBuildingResponse, nationInfoResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, mercenaryDetailResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse, packText, packFaceCoords, questFlagSegment, questListSegment, missionSegment, ceMissionCommand, ceMissionProgress, ceBagAdd, ceHandshakeCommand, cePositionCommand, heartbeatCommands, ceTeamInviteCommand, ceNationInviteCommand } from './protocol.js';
 import gameStrings from './game-strings.json' with { type: 'json' };
 import { branding, applyBrandText } from './branding.js';
 import { AccountStore } from './accounts.js';
@@ -21,6 +21,7 @@ import { fighterOf } from './stats.js';
 import * as skills from './skills.js';
 import * as bestiary from './bestiary.js';
 import * as achievements from './achievements.js';
+import * as mercenary from './mercenary.js';
 import { battlePermits, battlePermitMode } from './battlePermit.js';
 import { pvpPending } from './pvpPending.js';
 import { sessionBindings } from './sessionBinding.js';
@@ -1904,6 +1905,7 @@ export function handleMove(params) {
           pets: xp.pets, activePetId: xp.activePetId,
           achievements: xp.achievements ?? null,
           bestiary: xp.bestiary ?? null,
+          mercenaries: xp.mercenaries ?? null,
           farm: xp.farm ?? null,
         });
       }
@@ -2321,27 +2323,27 @@ export function handleMail(params = {}) {
 
 // r=45/46 雇佣兵列表/操作（case 45 → ai.e @2262；case 46 → ai.d/ai.c @2235）
 // 原版「雇佣兵」在单人游戏里就是可召唤的伙伴；这里映射为好友列表。
+// r=45 我的佣兵（ai.e @ ai.java:2262 → bv 行）/ r=46 候选与详情（ai.d/ai.c）
+// 客户端证据：bi.java:13124（主菜单 Mercenary → r=45 type=1）、5772/5779
+//（NPC 窗口码 40/41 → r=46 type=1 / r=45 type=4）、11515（选中角色 → r=46 type=2）。
 export function handleMercenary(params = {}) {
-  const m = mapOf(params);
   const r = Number.parseInt(params.r ?? '45', 10);
+  const type = Number.parseInt(params.type ?? '1', 10) || 1;
   const acc = accounts.findPlayer(String(params.pid ?? '0'));
-  let rows = m?.mercenaries || [];
-  if (acc) {
-    rows = social.listFriends(acc)
-      .map(id => accounts.findPlayer(id))
-      .filter(Boolean)
-      .map(f => ({
-        id: Number(f.id) || 0, name: f.name ?? '',
-        level: Number(f.level ?? 1), race: Number(f.race ?? 0),
-        klass: Number(f.klass ?? 0), gender: Number(f.gender ?? 0),
-        hp: Number(f.hp ?? 100), maxHp: maxHpOf(f),
-        mp: Number(f.mp ?? 0), maxMp: maxMpOf(f),
-      }));
-  }
   if (r === 46) {
-    return simplePlayerListResponse(46, rows.map(f => ({ id: f.id, name: f.name, klass: f.klass, level: f.level })));
+    if (type === 2) {
+      // type=2：sid 指定要租用的角色，回技能 + 租金（ai.c @ ai.java:2194）
+      const target = accounts.findPlayer(String(params.sid ?? '0'));
+      const d = mercenary.detail(acc, target);
+      if (!d) return mercenaryDetailResponse({});
+      return mercenaryDetailResponse(d);
+    }
+    // type=1：可租用角色列表（ai.d @ ai.java:2235）
+    const rows = mercenary.listCandidates(acc, accounts.state.players || []);
+    return simplePlayerListResponse(46, rows);
   }
-  return bvListResponse(r, rows);
+  // r=45：type=1 我的佣兵；type=4 回收列表（同样展示已租用佣兵）
+  return bvListResponse(45, acc ? mercenary.listHired(acc) : []);
 }
 
 // ── 第六批：分发器剩余可解析命令（12-05 续）───────────────────────
