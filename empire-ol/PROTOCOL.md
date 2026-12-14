@@ -2655,9 +2655,14 @@ matchOrderWithListing(buyer, seller, listing, order):
   header70 actor 15 target 0 g 1 hits 1   ← 玩家出手（miss，delta 0）
   header70 actor 15 target 0 g 1 hits 1   ← 佣兵出手（delta -31）
   ```
-- 客户端能力边界：原版 PvE 战斗单位表只由 宠物(slot 14)/玩家(15)/敌方 构建，
-  没有独立佣兵单位通道（`bi.a(bv[])` @ bi.java:9966 只读 `ai.g.bL` 与 `ai.g`），
-  所以佣兵伤害只能以玩家槽位 15 播放；服务端结算与客户端血条仍保持一致。
+- 客户端能力边界（穷举 `bi.a(bv[])` @ bi.java:9966-10011）：
+  - 友方单位只有两个来源：宠物 `ai.g.bL` 与玩家 `ai.g`。宠物槽位
+    `n2 = 有队友 ? 10 : 14`（bi.java:9982），玩家紧随其后
+    （`n2+1` = 11 或 **15**，bi.java:9990-9994）。
+  - 队友来自 `ai.i`；全仓 `ai.i` 只有清空（bi.java:4375/4533）和
+    **从自身重新排序赋值**（bi.java:10023），`ai.i.addElement` 命中 0 次，
+    即该构建里没有队友入队通道，更不可能把佣兵注入为独立友方单位。
+  - 因此佣兵伤害只能以玩家槽位 15 播放；服务端结算与客户端血条仍保持一致。
 
 ## 四十六、国战信息库（r=27 type=3）
 
