@@ -2681,3 +2681,18 @@ matchOrderWithListing(buyer, seller, listing, order):
   - 截图菜单：`对话 / 学习 冰霜箭（300金） / 学习 治疗术（300金） / 学习 守护（300金） / 宠物融合 / 离开`；
   - 选「学习 治疗术」后金币 **17700 → 17400**，`pet.skills` **[{3}] → [{3},{4}]**。
 - 聊天命令 `xpetlearn/xpetforget/xpetadopt` 保留为调试入口。
+
+## 四十九、国战据点占领
+
+- 归属表：`liveops.state.strongholdOwners[seatNationId] = ownerNationId`；
+  每个国家有一个「王城据点」（seat），默认归属自己。
+- `settleWarNow` 结算时调用 `captureStronghold(winner, loser)`：胜方夺取败方王城，
+  写入 `war.report.captured = { seatNationName, fromNationName, toNationName, … }`，
+  双方成员收到「夺取/被占领」系统通知；同一据点已属胜方时不重复记。
+- 客户端信息库（`r=27 type=3`，表头 据点/国家名/坐标）按 `strongholdOwnerOf`
+  输出归属国名；被占领后该行国家名变为占领国。
+- HTTP（pid 24 / 测试国 攻 联调国，时间回拨 25h，储备 0）：
+  - 结算：`winner=测试国`，`captured={seatNationName:'联调国', toNationName:'测试国'}`；
+  - 信息库：`['枯木沼泽据点','联调国','2,2']` → `['枯木沼泽据点','测试国','2,2']`。
+- 单测 `war-settle.test.js` 新增 1 条：自动结算后 `strongholdOwnerOf(loser)=winner`，
+  信息库对应行显示胜方国名。

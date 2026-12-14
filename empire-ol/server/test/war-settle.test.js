@@ -80,3 +80,44 @@ test('心跳会推进战争结算（没人看战报也会到点结算）', async
   assert.equal(war.state, 'settled');
   assert.equal(war.winnerNationId, na.nation.id);
 });
+
+test('国战胜利夺取败方王城据点，r=27 type=3 信息库显示占领国', () => {
+  const a = newPlayer('cap-a');
+  const b = newPlayer('cap-b');
+  const na = social.createNation(a, `攻${Date.now() % 100000}`);
+  const nb = social.createNation(b, `守${Date.now() % 100000}`);
+  assert.equal(na.ok, true);
+  assert.equal(nb.ok, true);
+  const A = liveops.state.nations[na.nation.id];
+  const B = liveops.state.nations[nb.nation.id];
+  A.treasury = 2000;
+  B.treasury = 300;
+  const t0 = Date.now() - (social.WAR_PREP_MS + social.WAR_BATTLE_MS + 5000);
+  const decl = social.declareWar(a, nb.nation.id, 0, { now: t0 });
+  assert.equal(decl.ok, true, JSON.stringify(decl));
+  const war = social.warInfo(decl.war.id);
+  assert.equal(war.state, 'settled');
+  assert.equal(war.winnerNationId, na.nation.id);
+  assert.equal(war.report.captured.seatNationId, nb.nation.id, '夺取败方王城');
+  assert.equal(war.report.captured.toNationId, na.nation.id);
+  assert.equal(social.strongholdOwnerOf(nb.nation.id), String(na.nation.id));
+
+  // 信息库行：败方那一行的「国家名」变成占领国
+  const idx = social.listNations().findIndex(n => String(n.id) === String(nb.nation.id));
+  assert.ok(idx >= 0);
+  const buf = handleBattleReport({ type: '3' });
+  assert.equal(buf[0], 27);
+  const count = buf.readInt16BE(4);
+  let p = 6;
+  const rows = [];
+  for (let i = 0; i < count; i++) {
+    const row = [];
+    for (let k = 0; k < 3; k++) {
+      const len = buf.readUInt16BE(p); p += 2;
+      row.push(buf.subarray(p, p + len).toString()); p += len;
+    }
+    rows.push(row);
+  }
+  assert.equal(rows[idx][1], na.nation.name, '败方据点归属显示胜方');
+  assert.ok(rows[idx][2].includes(','), '坐标 x,y');
+});
