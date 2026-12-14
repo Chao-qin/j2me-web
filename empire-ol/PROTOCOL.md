@@ -2593,3 +2593,31 @@ matchOrderWithListing(buyer, seller, listing, order):
 - HTTP 真机数据：`r=77&pid=24&sl=...` → `4d000001180500000032...`
   （slot 24 / count 5 / 50 金），`r=80&shop=24` 返回该摊位行；
   管理端 `bn=3`、`stall.items=[{20001,5,50}]`。
+
+## 四十三、附魔 / 消除附魔 + 合成
+
+### 43.1 附魔 / 消除附魔（ce type20 e=5/e=6）
+
+- 客户端：装备窗 w 的物品菜单加入「附魔」(`av.d(887)`) /「消除附魔」(`av.d(886)`)
+  （`w.java:618-621`）。
+- 附魔列表：`bi.java:9672` 只列背包 20..49 槽里 `defId 44000..44999` 的卷轴；
+  选中 → `ce.a((byte)5, 装备槽, 卷轴槽, 装备id, 卷轴id, pid)`（`bi.java:14515`，type20）。
+- 消除附魔：要求背包有 `46587`，`ce.a((byte)6, 卷轴槽, 装备槽, 卷轴id, 装备id, pid)`
+  （`bi.java:17200`）。
+- 服务端 `server/src/enchant.js`：
+  - `apply`：卷轴必须是 44000..44999 或带 `enchantId`；把 `enchantId/enchantValue`
+    写进装备行（bu `ag/ah/ai`），消耗 1 张卷轴。
+  - `remove`：必须持有 46587；清空附魔字段并消耗卷轴。
+  - `items.bagRowsOf` 下发 `enchantId/enchantValue/enchantExtra`（客户端 w 详情直接显示）。
+- 内容包新增：44001 附魔卷轴·锋锐（攻击+5）、44002 附魔卷轴·坚壁（防御+5）、
+  46587 消除附魔卷轴，并上架荒村商店 1001。
+
+### 43.2 合成（r=76 + ce type15 e=6）
+
+- 客户端：NPC 窗口码 `4000..4499`（`ai.k(s2)==5`）→ `ai.w(s2)` = `r=76&shop=<code>`
+  （`bi.java:5809`）→ `ai.d` → cc(135)「合成需求」；菜单「合成」(`av.d(885)`) →
+  `ce.b((byte)6, 0, ai.u, ai.M, 配方下标, pid)`（`bi.java:17700`）。
+- 服务端：`handleMerchant` 在 `r=76 && shop in 4000..4499` 时返回 `forge.synthRows()`
+  （内容 `catalogs.synth`）；`ce type15 e=6 && i in 4000..4499 && f==0` 走
+  `forge.craftSynth`（扣材料/三币 → 产出，不走静默作用域）。
+- 内容包新增：大还丹(20003) = 金创药×2 + 200 金；锻造师 8206 增加「炼金」窗口 (4001)。

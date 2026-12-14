@@ -569,6 +569,10 @@ export function bagRowsOf(player) {
       durability: row.durability == null ? maxDur : row.durability,
       maxDurability: row.maxDurability == null ? maxDur : row.maxDurability,
       gemSlots: Array.isArray(row.gemSlots) ? [...row.gemSlots] : [],
+      // 附魔字段（bu ag/ah/ai）：客户端 w 窗口/物品详情直接显示
+      enchantId: Number(row.enchantId) || 0,
+      enchantValue: Number(row.enchantValue) || 0,
+      enchantExtra: Number(row.enchantExtra) || 0,
     };
   });
 }
