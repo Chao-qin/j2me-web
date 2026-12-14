@@ -986,6 +986,27 @@ test('r87 属性列表：count 在 status 位置', () => {
   assert.equal(p.pos, b.length, 'r87 字节完全消费');
 });
 
+test('r87 内容无 attributes 时按角色属性下发（value/name，不再空包）', () => {
+  const m = world.getMap(1);
+  const saved = m.attributes;
+  delete m.attributes;
+  try {
+    const t = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const p = accounts.createPlayer(`uid-r87-${t}`, `属${t.slice(-6)}`, {}).player;
+    const b = handleAttributes({ pid: p.id });
+    assert.equal(b[0], 87);
+    const n = b.readInt16BE(1);
+    assert.ok(n >= 9, `角色属性应有 9 行（实际 ${n}）`);
+    const q = reader(b, 3);
+    const names = [];
+    for (let i = 0; i < n; i++) { q.i32(); names.push(q.utf()); }
+    assert.equal(q.pos, b.length, 'r87 字节完全消费');
+    assert.ok(names.includes('攻击') && names.includes('生命上限'), '属性名不是数字');
+  } finally {
+    m.attributes = saved;
+  }
+});
+
 test('r88/89 文本消息 [r][status][UTF]', () => {
   for (const r of ['88', '89']) {
     const b = handleTextMessage({ r });
@@ -1825,9 +1846,11 @@ test('bit13 ba 含怪物 ba；bit16 组表 / bit17 定义表按客户端读取�
   const flags = (1 << 13) | (1 << 16) | (1 << 17);
   const old = process.env.EMPIRE_MAP_MASK_OVERRIDE;
   process.env.EMPIRE_MAP_MASK_OVERRIDE = String(flags);
+  // 独立 pid：前面的用例已让 pid=19 同步过地图，增量逻辑会改变 bit13 段长度。
+  const pid = String(900000 + Math.floor(Math.random() * 90000));
   let resp;
   try {
-    resp = handleMap({ r: '13', pid: '19', map: '1', b: '0' });
+    resp = handleMap({ r: '13', pid, map: '1', b: '0' });
   } finally {
     if (old === undefined) delete process.env.EMPIRE_MAP_MASK_OVERRIDE;
     else process.env.EMPIRE_MAP_MASK_OVERRIDE = old;
@@ -1868,16 +1891,22 @@ test('bit13 ba 含怪物 ba；bit16 组表 / bit17 定义表按客户端读取�
     assert.equal(u8(), 0, '首个物件的 H 条件表为空');
     bas.push({ id, name, kind, x, y, sprite, b, J, F, B, w, x2, y2, options });
   }
-  // 当前 map1：1 个 NPC（荒村长者）+ 2 只怪（荒野狼/山贼）
-  // 12-13：商人从「bit3 NPC 列表」迁到 bit13（bit3 实为已接任务列表 az.aj），
-  // 所以 NPC 由 1 个变 2 个：长者 + 商人。
-  assert.equal(baCount, 4, 'NPC×2 与怪物×2 都要出现在 bit13');
-  assert.deepEqual(bas.map(o => o.kind), [0, 0, 1, 1], 'NPC kind=0、怪物 bj=1');
-  assert.deepEqual(bas.filter(o => o.kind === 0).map(o => o.name), ['荒村长者', '商人']);
-  assert.ok(bas.find(o => o.name === '商人')?.options !== undefined, '商人 ba 需带 options 字段');
-  assert.deepEqual(bas.filter(o => o.kind === 1).map(o => o.id), [1001, 1002]);
-  assert.deepEqual(bas.filter(o => o.kind === 1).map(o => o.options[0]?.id), [1, 2], 'p[0]=怪物组 id（按 mob.groupId）');
+  // 内容会随创作台/PG 更新，断言必须由当前地图驱动，不能写死 NPC/怪物数量。
+  assert.ok(baCount >= 2, 'bit13 至少包含 NPC 与怪物');
+  assert.ok(bas.some(o => o.kind === 0), 'NPC kind=0');
+  assert.ok(bas.some(o => o.kind === 1), '怪物 bj=1');
+  const npcNames = bas.filter(o => o.kind === 0).map(o => o.name);
+  assert.deepEqual(npcNames.sort(), (map.bas || []).map(b => b.name).sort(), 'NPC 名与内容一致');
+  const mobIds = [...new Set((map.mobs || []).map(m => Number(m.id)))].sort();
+  assert.deepEqual(
+    [...new Set(bas.filter(o => o.kind === 1).map(o => o.id))].sort(),
+    mobIds, '怪物 ba id 与 mobs 一致（按 mob.groupId 进 p[0]）',
+  );
   assert.ok(bas.filter(o => o.kind === 1).every(o => o.b === 3), '怪物 b=3：客户端靠近/踩格触发');
+  for (const mob of bas.filter(o => o.kind === 1)) {
+    const src = (map.mobs || []).find(m => Number(m.id) === Number(mob.id));
+    if (src) assert.equal(mob.options[0]?.id, Number(src.groupId), 'p[0]=怪物组 id');
+  }
 
   // ── bit16：ai.i(dis) ──
   const groupCount = u8();
@@ -1912,11 +1941,19 @@ test('bit13 ba 含怪物 ba；bit16 组表 / bit17 定义表按客户端读取�
   }
   assert.equal(u8(), 0, '外观表空表');
   assert.equal(p, resp.length, 'bit13/16/17 三张表完整消费');
-  assert.equal(defs[0].id, Number(map.monsterDefs[0].id));
-  assert.equal(defs[0].name, map.monsterDefs[0].name);
-  assert.equal(defs[0].bz, Number(map.monsterDefs[0].bz));
-  assert.equal(defs[0].level, Number(map.monsterDefs[0].level));
-  assert.equal(defs[0].hp, Number(map.monsterDefs[0].hp));
+  // 内容/数据源可能改变 defs 顺序，按 id 对拍而不是假设第一条
+  const defById = new Map((map.monsterDefs || []).map(d => [Number(d.id), d]));
+  for (const d of defs) {
+    const src = defById.get(Number(d.id));
+    assert.ok(src, `服务端下发的怪物定义 ${d.id} 必须在内容里`);
+    assert.equal(d.name, src.name);
+    // bit17 的 bz 高字节携带 partCode（protocol.monsterDefsSegment）
+    const wireBz = ((Number(src.bz ?? 20) & 0xffff00ff)
+      | ((Number(src.partCode) || 0) << 8)) | 0;
+    assert.equal(d.bz, wireBz);
+    assert.equal(d.level, Number(src.level ?? 1));
+    assert.equal(d.hp, Number(src.hp ?? 0));
+  }
 });
 
 // ── bit11 co 场景：碰撞位图 Q（co.d(x,y)）──

@@ -1335,8 +1335,10 @@ permit 层面的图/组/种子不符仍是 `-112`（§10.2，默认就是 strict
 `av.d(832)` =「Demand order」，列定义也用 `au.c`（物品名）——它是**别人的求购单列表**，
 不是成交记录。服务端实现按后者（窗口/列定义优先于菜单文案）。
 
-**尚未实现**：求购单的自动撮合（新挂单与求购价交叉成交）。目前求购只托管金币并登记，
-`matchable=false`，由 r=95 kind=1 展示；这一点明确标注，避免误以为「挂了求购就能成交」。
+**自动撮合（已实现，12-13）**：`auction.placeOrder` 发布求购时会找同物品/同数量的
+fixed 挂单立即成交；`auction.sell` 上架 fixed 时也会找同物品/同数量的未成交求购单。
+只做整单匹配（不做部分成交），成交价按挂单价、差额退回买家；买家离线也成交。
+测试见 `auction-order-match.test.js`。
 
 
 ### 20.7 r=93 type=3：四字节过滤器
@@ -1356,7 +1358,7 @@ r=93&type=3&value=<av.e(av.aO)>&page=&psize=30
 
 | 字节 | 处理 |
 |---|---|
-| 0 部位 | **暂不实现**（38 个槽位名→slot id 的映射未验证），只记录 |
+| 0 部位 | 下标 0=全部；1..36 按 `av.x` 分类标签用物品名关键字匹配（剑/斧/刀/弓/杖/坐骑/时装/材料…）；37=返回 |
 | 1 品质 | 下标 1..4 → 普通/精制/稀有/史诗，比对 `def.qualityName ?? def.quality` |
 | 2 等级段 | `&lt;10,10-19,20-29,30-39,40-49,50-59,60+`，比对 `def.level` |
 | 3 货币 | 我们只有金币价：0/黄金 通过，银币/铜币 必然为空 |
@@ -1712,7 +1714,8 @@ u8 aR aS, i32 U, i16 V, i16 aq[4]
 ### 25.2 服务端
 
 `protocol.bvDetailEntity` 与上表逐字段一致；`petDetailResponse` = `[43][i16 0]` + 该实体。
-服务端暂不挂宠物技能，`u8 n=0`（客户端不入循环）。
+服务端从 `player.pets[].skills` 生成技能列表：`u8 n + n×(u8 槽位 + bz 记录)`，
+宠物技能窗/战斗自动技能都能读到（`handlePetDetail` → `petSkillRows`）。
 
 `test/r43-pet-detail.test.js` 用构造实体验证全部字段落位与 `consumed===total`，
 并覆盖 id<=0 的 null 分支与 `handlePetDetail` 真实链路。
@@ -2310,7 +2313,8 @@ matchOrderWithListing(buyer, seller, listing, order):
   `av.C[0] = -1`，客户端画出乱码 `1A4_1`）。
 - 击杀记录：`handleBattleEnd` 胜利后用 `bestiary.recordKill(acc, map, groupId)`
   给组内每只怪 `player.bestiary[id]++`，图鉴完成度随之上升。
-- 暂不支持「已筛选完成的图鉴」的列表过滤（会破坏固定槽位的下标连续性），
+- 图鉴过滤（stype=1 已完成 / 2 未完成）按条目过滤，`b` 仍保留原始绝对下标；
+  空槽由客户端显示 ???，不影响详情按 bookid=b 查询。
   菜单项仍可用但不改变列表。
 
 ### 36.3 ★ `u16` 只写低字节（全协议 UTF 长度 bug）
@@ -2834,3 +2838,22 @@ matchOrderWithListing(buyer, seller, listing, order):
 - 自助路径仍保留：`POST /api/auth/forgot` → `POST /api/auth/reset`
   （`EMPIRE_SHOW_RESET_CODE=1` 时回验证码，生产应接短信/邮件网关）。
 - 测试：`liveopsApi.test.js` 新增「管理员重置账号密码」——旧密码失效、新密码可登录。
+
+## 五十六、main 合并回归修复与剩余细节（12-15）
+
+- **r=26 / r=77 / r=108 路由被合并覆盖**：
+  `index.js` 曾把 r26 指回 `handlePList`、r77 指回 `handleMapUpdate`、
+  r108 指回 `handleMerchant`，并删掉 `handleWorldWarList/handleForgeList/handleStall` 导入。
+  表现：世界大战列表字节头错误、摆摊发布落到地图更新、锻造窗口变成普通商店。
+  已恢复 r26→`handleWorldWarList`、r77→`handleStall`、r108→`handleForgeList`。
+- **家园图 121 商城多分类**：`world.shopItemsFor` 被退回「一张图只取第一个 shop」，
+  时装商店 1..6 分类全部消失（`mall-shop.test.js` 6 条失败）。
+  恢复 `shops.filter(mapId).flatMap(...)`，6 个分类与时装 11001–11003 重新可见。
+- **r=87 属性面板空白**：内容/PG 没有 `attributes` 时，旧代码把
+  `attributeRowsOf` 的 `{a,b}` 直接交给 `attributeListResponse`（读 `value/name`），
+  `utf(number)` 抛异常被校验层吞掉 → 返回空包。现在映射为
+  `{value, name}`（攻击/防御/生命上限/…），面板按角色/装备实时属性显示。
+- **r=93 部位过滤**：见 §20.7，0 部位不再忽略。
+- **图鉴 stype 过滤**：见 §33，已完成/未完成过滤保留绝对下标。
+- 验证：`server` 全量 **735 条（734 通过 + 1 PG 跳过，0 失败）**；
+  `mall-shop` 6/6、`protocol` 113/113。
