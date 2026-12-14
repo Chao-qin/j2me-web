@@ -2550,3 +2550,46 @@ matchOrderWithListing(buyer, seller, listing, order):
 - 选配方 → 菜单「锻造」→ 服务端结算：金币 **18200→17700**，
   `红宝石 1→0`、`绿宝石 3→2`，背包新增 `精铁剑(10093)×1`；
   列表详情立刻变成材料不足（红宝石已消耗）。
+
+## 四十二、摆摊 / 玩家交易（r=77 发布 + r=80 摊位 + ce type15 e=1/e=2）
+
+### 42.1 客户端链路
+
+- 摆摊：商店/背包窗（cg j=12）选自己的物品 →「摆摊」(`av.d(45)`, `bi.java:15914`)
+  → 填 数量/金/银/铜 → `ai.d(String)` = `r=77&sl=<hex>`。
+  - `sl` 每件 **12 字节**（`ai.java:1246`）：
+    `slot(u8) count(u8) gold(i16) silver(i16) copper(i16) defId(i32)`。
+  - 成功响应（`ai.l @ ai.java:4586`）：`[77][i16 0][u8 n] + n×(slot,count,i32×3)`，
+    客户端标记背包物品 `Z` 并设 `ai.g.bn=3`。
+- 交易：点击带 `bn==3` 的玩家 →「交易」(`av.d(107)`, `bi.java:16148`)
+  → `ai.p(pid)` = `r=80&shop=<pid>`；r=80 响应走 `ai.g` → `bi.o(ai.M)`
+  - `ai.M == 自己` → cg(13) 管理自己的摊位；
+  - 别人 → cg(10) 摊位列表（`bu` + 三币价 `V/W/X`）。
+- 买入：`ce.b((byte)1, count, ai.u, ai.M, 货架下标, pid)`（`bi.java:15599`）
+  = type15 `e=1, i=摊主pid, j=下标, f=数量`；
+- 卖出：`ce.b((byte)2, count, 0, ai.M, defId, pid)` = type15 `e=2, i=摊主pid, j=defId`。
+
+### 42.2 服务端
+
+- `server/src/stall.js`
+  - `parseSl` / `open(player, sl)`：校验背包数量（同 defId 合并、不超过持有数），
+    写 `player.stall = { items:[{defId,count,gold,silver,copper,slot}], at }`，
+    `player.bn = items.length ? 3 : 0`；空 sl 收摊。
+  - `openResponse`：r=77 行（slot/count/i32×3）。
+  - `shopRows`：r=80 的 bu 行（成品名/type/count + 三币价 `v1/v2/v3`）。
+  - `buy(buyer, seller, index, count)`：买家按三币价扣款、卖家收款，
+    物品从卖家背包扣、进买家背包，摊位数量递减；卖空自动收摊（bn=0）。
+  - `sellToStall(visitor, owner, defId, count)`：访客把物品按基础价卖给摊主。
+- `r=77` 注册改为 `handleStall`（原来误注册到 `handleMapUpdate`，客户端从未发过“地图更新”）。
+- `r=80` `handleShop`：`shop` 命中玩家 pid 且有摊位 → 返回摊位货架行。
+- r13 `bit8` 自身/其他玩家实体带 `bn`（`bxListResponse` 已有字段），客户端才出现「交易」。
+- `ce type15 e=1/e=2` 命中玩家摊位时**不走静默作用域**：客户端 cg(10) 不做本地加减，
+  买卖双方的物品/三币增量都要推回客户端（`xalter_bag_change` / `ce type14 e=1` / `xalter_money*`）。
+
+### 42.3 验证
+
+- 单测 `server/test/stall.test.js` 4 条：r=77 行字节/落库、r=80 摊位行与三币价、
+  买入扣款转物品/卖空收摊、访客卖给摊主。
+- HTTP 真机数据：`r=77&pid=24&sl=...` → `4d000001180500000032...`
+  （slot 24 / count 5 / 50 金），`r=80&shop=24` 返回该摊位行；
+  管理端 `bn=3`、`stall.items=[{20001,5,50}]`。

@@ -41,7 +41,7 @@ import {
   handleProfile, handleEquipment, handleWarehouse, handleRankList, handleShop, handleShopFarm, handleWorldWarList, handleForgeList,
   handleNationText, handleNationInfo, handleAttributes, handleTextMessage,
   handleSkillDetail, handleItemDetail, handleCommandResult, handleAuction, handleGem,
-  handleShopEnter, handleShopLeave, handleMapUpdate, handleItemUse, handleSkillOp,
+  handleShopEnter, handleShopLeave, handleMapUpdate, handleStall, handleItemUse, handleSkillOp,
   handleRank48, handleArenaInfo, handleArenaDetail, handleRank52, handleBattleAction,
   handleZoneLogin, handleRemovePlayer, handleCaptcha, handlePetCombine, handleSkillInfo, handleSessionCheck,
   handleBattleStart, handleVersionCheck, handleAccountOp, handleMapSwitch, handleMarriage, handleBattleEnd,
@@ -145,7 +145,7 @@ register('r95', handleAuction);       // 拍卖/寄售（ai.G @ ai.java:6458）
 register('r96', handleGem);           // 宝石/合成（ai.H @ ai.java:6495）
 register('r97', handleShopEnter);     // 进入商店（ai.a(byte[]) @ ai.java:2592）
 register('r98', handleShopLeave);     // 离开商店（ai.a(byte[],StringBuffer) @ ai.java:2612）
-register('r77', handleMapUpdate);     // 地图/属性更新（ai.l(byte[]) @ ai.java:4586）
+register('r77', handleStall);        // 摆摊发布（ai.l(byte[]) @ ai.java:4586）
 register('r81', handleItemUse);       // 物品使用结果（ai.u @ ai.java:4185）
 register('r92', handleSkillOp);       // 寄售/购买确认（ai.k @ ai.java:6333；技能不走这里）
 register('r48', handleRank48);        // 排行对列表（ai.i @ ai.java:2433）

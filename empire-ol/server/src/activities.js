@@ -20,6 +20,7 @@ import * as push from './push.js';
 import * as social from './social.js';
 import * as skills from './skills.js';
 import * as forge from './forge.js';
+import * as stall from './stall.js';
 import * as attr from './attr.js';
 import { ID as ATTR_ID } from './powers.js';
 
@@ -244,6 +245,25 @@ export function dispatchCommands(player, commands = [], deps = {}) {
         }
         results.push({ type, ...result });
         continue;
+      }
+      // ★ 玩家摊位：e=1 买入（i=摊主 pid、j=货架下标）、e=2 卖出（i=摊主 pid、j=defId）
+      //   同样不走静默作用域：双方都要收到物品/三币增量（cg j=10 客户端不做本地加减）。
+      if (code === 1 || code === 2) {
+        const sellerPid = Number(f.i ?? 0) || 0;
+        const seller = sellerPid && deps.resolvePlayer ? deps.resolvePlayer(sellerPid) : null;
+        if (seller && String(seller.id) !== String(player.id) && seller.stall?.items?.length) {
+          result = code === 1
+            ? stall.buy(player, seller, Number(f.j ?? 0), Number(f.f ?? 1))
+            : stall.sellToStall(player, seller, Number(f.j ?? 0), Number(f.f ?? 1));
+          if (result?.ok) {
+            items.syncPlayerRows(player);
+            items.syncPlayerRows(seller);
+            stall.notifyBuy(player, seller, result);
+            if (deps.persist) { deps.persist(player); deps.persist(seller); }
+          }
+          results.push({ type, ...result });
+          continue;
+        }
       }
       // ★ 其余 type15：客户端在发这条之前已经本地扣了三币、本地加了物品
       //   （ce.java:1446-1471），所以放进静默作用域：只落服务端账本，
