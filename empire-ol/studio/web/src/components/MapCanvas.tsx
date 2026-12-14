@@ -6,7 +6,7 @@ import { TILE_KIND_COLORS, tokens } from '@/theme/tokens';
 
 const CELL = tokens.layout.canvasCell;
 
-export type MapTool = 'select' | 'pan' | 'terrain' | 'place' | 'collision';
+export type MapTool = 'select' | 'pan' | 'terrain' | 'place' | 'collision' | 'marquee';
 
 export interface MapLayers {
   terrain: boolean;
@@ -26,16 +26,20 @@ interface MapCanvasProps {
   catalog: ContentCatalog;
   tool: MapTool;
   place: PlaceKind | null;
-  selected?: Selection | null;
+  selected?: Selection | Selection[] | null;
   mini?: boolean;
   realTiles?: boolean;
   layers?: MapLayers;
   onPaint?: (x: number, y: number) => void;
   onCollision?: (x: number, y: number) => void;
   onPlace?: (x: number, y: number, keep: boolean) => void;
-  onSelect?: (selection: Selection | null) => void;
+  onSelect?: (selection: Selection | null, additive?: boolean) => void;
   onMove?: (selection: Selection, x: number, y: number) => void;
+  /** 拖动选中对象时按格增量平移（支持多选整体移动）。 */
+  onTranslate?: (dx: number, dy: number) => void;
   onHover?: (cell: { x: number; y: number } | null) => void;
+  onDropCell?: (cell: { x: number; y: number }, payload: string) => void;
+  onMarquee?: (rect: { x1: number; y1: number; x2: number; y2: number }) => void;
 }
 
 function tileColor(map: GameMapV2, index: number): string {
@@ -96,7 +100,7 @@ function pickAt(map: GameMapV2, x: number, y: number): Selection | null {
 
 export function MapCanvas({
   map, catalog, tool, place, selected, mini, realTiles = true,
-  layers = DEFAULT_LAYERS, onPaint, onCollision, onPlace, onSelect, onMove, onHover,
+  layers = DEFAULT_LAYERS, onPaint, onCollision, onPlace, onSelect, onMove, onTranslate, onHover, onDropCell, onMarquee,
 }: MapCanvasProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -106,12 +110,18 @@ export function MapCanvas({
   const [size, setSize] = useState({ w: 900, h: 620 });
   const [view, setView] = useState({ zoom: 1, panX: 0, panY: 0 });
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
+  const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const marqueeRef = useRef<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
 
   const drag = useRef<{
-    mode: 'pan' | 'entity' | 'paint' | 'collision' | 'place';
+    mode: 'pan' | 'entity' | 'paint' | 'collision' | 'place' | 'marquee';
+    cell?: { x: number; y: number };
     startX: number; startY: number;
     panX: number; panY: number;
     selection?: Selection;
+    startCell?: { x: number; y: number };
+    lastX?: number;
+    lastY?: number;
     lastCell?: { x: number; y: number };
   } | null>(null);
   const spaceRef = useRef(false);
@@ -249,8 +259,14 @@ export function MapCanvas({
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
         const idx = map.grid[y]?.[x] ?? 0;
-        const sx = offX + x * cell;
-        const sy = offY + y * cell;
+        // 像素对齐：相邻格共用同一条整数边界。缩放比通常不是整数（fit 到窗口），
+        // 用浮点 sx/sy + 0.5 叠画会在每格边缘产生半透明接缝。
+        const sx = Math.round(offX + x * cell);
+        const sy = Math.round(offY + y * cell);
+        const ex = Math.round(offX + (x + 1) * cell);
+        const ey = Math.round(offY + (y + 1) * cell);
+        const dw = Math.max(1, ex - sx);
+        const dh = Math.max(1, ey - sy);
         if (layers.terrain) {
           const desc = tileDescriptor(map, idx);
           const resImg = desc?.resourceFile ? images.current.get(`res:${desc.resourceFile}`) : null;
@@ -264,15 +280,15 @@ export function MapCanvas({
             ctx.drawImage(
               img,
               (sub % cols) * CELL, Math.floor(sub / cols) * CELL, CELL, CELL,
-              sx, sy, cell + 0.5, cell + 0.5,
+              sx, sy, dw, dh,
             );
           } else {
             ctx.fillStyle = tileColor(map, idx);
-            ctx.fillRect(sx, sy, cell + 0.5, cell + 0.5);
+            ctx.fillRect(sx, sy, dw, dh);
           }
         } else {
           ctx.fillStyle = '#17130f';
-          ctx.fillRect(sx, sy, cell + 0.5, cell + 0.5);
+          ctx.fillRect(sx, sy, dw, dh);
         }
       }
     }
@@ -311,13 +327,17 @@ export function MapCanvas({
     type Item = { y: number; draw: () => void };
     const items: Item[] = [];
 
+    const selList = selected ? (Array.isArray(selected) ? selected : [selected]) : [];
+    const selSet = new Set(selList.map(x => `${x.kind}:${x.index}`));
+    const isSelected = (kind: string, index: number) => selSet.has(`${kind}:${index}`);
+
     if (layers.actors) {
       (map.placements.npcs ?? []).forEach((p, index) => {
         const def = catalog.npcs.find(n => Number(n.id) === Number(p.npcId));
         const x = Math.floor(Number(p.x) / CELL);
         const y = Math.floor(Number(p.y) / CELL);
         const flags = [def?.questIds?.length ? '任务' : '', def?.shopId ? '商店' : '', def?.dialogue ? '对话' : ''].filter(Boolean).join('/');
-        const isSel = selected?.kind === 'npc' && selected.index === index;
+        const isSel = isSelected('npc', index);
         items.push({
           y,
           draw: () => actor(x, y, Number(def?.sprite ?? def?.modelId ?? 0), TILE_KIND_COLORS.npc, `${def?.name ?? 'NPC'}${flags ? ` · ${flags}` : ''}`, isSel),
@@ -327,7 +347,7 @@ export function MapCanvas({
         const def = o.kind === 'npc'
           ? catalog.npcs.find(n => Number(n.id) === Number(o.refId))
           : catalog.objects.find(n => Number(n.id) === Number(o.refId));
-        const isSel = selected?.kind === 'object' && selected.index === index;
+        const isSel = isSelected('object', index);
         items.push({
           y: Number(o.y),
           draw: () => actor(
@@ -342,7 +362,7 @@ export function MapCanvas({
       (map.placements.mobs ?? []).forEach((m, index) => {
         const g = catalog.monsterGroups.find(x => Number(x.id) === Number(m.groupId));
         const def = g ? catalog.monsters.find(d => Number(d.id) === Number(g.members?.[0]?.id)) : null;
-        const isSel = selected?.kind === 'mob' && selected.index === index;
+        const isSel = isSelected('mob', index);
         items.push({
           y: Number(m.y),
           draw: () => actor(Number(m.x), Number(m.y), Number(m.model ?? def?.bz ?? 0), TILE_KIND_COLORS.monster, def?.name || `组${m.groupId}`, isSel),
@@ -491,23 +511,36 @@ export function MapCanvas({
       ctx.strokeRect(offX + hover.x * cell + 0.5, offY + hover.y * cell + 0.5, cell - 1, cell - 1);
     }
 
-    if (selected) {
-      const pos = selected.kind === 'object'
-        ? map.placements.objects[selected.index]
-        : selected.kind === 'npc' ? map.placements.npcs[selected.index]
-          : selected.kind === 'mob' ? map.placements.mobs[selected.index]
-            : selected.kind === 'prop' ? map.placements.props[selected.index]
-              : map.placements.portals[selected.index];
-      if (pos) {
-        const px = selected.kind === 'prop' ? (pos as { gx: number }).gx : selected.kind === 'npc' ? Math.floor(Number((pos as { x: number }).x) / CELL) : (pos as { x: number }).x;
-        const py = selected.kind === 'prop' ? (pos as { gy: number }).gy : selected.kind === 'npc' ? Math.floor(Number((pos as { y: number }).y) / CELL) : (pos as { y: number }).y;
-        ctx.strokeStyle = '#6ea8fe';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([5, 3]);
-        ctx.strokeRect(offX + px * cell + 0.5, offY + py * cell + 0.5, cell - 1, cell - 1);
-        ctx.setLineDash([]);
-      }
+    if (marquee) {
+      const mx1 = Math.min(marquee.x1, marquee.x2);
+      const my1 = Math.min(marquee.y1, marquee.y2);
+      const mx2 = Math.max(marquee.x1, marquee.x2);
+      const my2 = Math.max(marquee.y1, marquee.y2);
+      ctx.fillStyle = 'rgba(110,168,254,.14)';
+      ctx.fillRect(offX + mx1 * cell, offY + my1 * cell, (mx2 - mx1 + 1) * cell, (my2 - my1 + 1) * cell);
+      ctx.strokeStyle = 'rgba(110,168,254,.85)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(offX + mx1 * cell + .5, offY + my1 * cell + .5, (mx2 - mx1 + 1) * cell - 1, (my2 - my1 + 1) * cell - 1);
+      ctx.setLineDash([]);
     }
+
+    selList.forEach((sel, si) => {
+      const pos = sel.kind === 'object'
+        ? map.placements.objects[sel.index]
+        : sel.kind === 'npc' ? map.placements.npcs[sel.index]
+          : sel.kind === 'mob' ? map.placements.mobs[sel.index]
+            : sel.kind === 'prop' ? map.placements.props[sel.index]
+              : map.placements.portals[sel.index];
+      if (!pos) return;
+      const px = sel.kind === 'prop' ? (pos as { gx: number }).gx : sel.kind === 'npc' ? Math.floor(Number((pos as { x: number }).x) / CELL) : (pos as { x: number }).x;
+      const py = sel.kind === 'prop' ? (pos as { gy: number }).gy : sel.kind === 'npc' ? Math.floor(Number((pos as { y: number }).y) / CELL) : (pos as { y: number }).y;
+      ctx.strokeStyle = si === 0 ? '#6ea8fe' : 'rgba(110,168,254,.55)';
+      ctx.lineWidth = si === 0 ? 2 : 1.5;
+      ctx.setLineDash([5, 3]);
+      ctx.strokeRect(offX + px * cell + 0.5, offY + py * cell + 0.5, cell - 1, cell - 1);
+      ctx.setLineDash([]);
+    });
 
     if (map.entry) {
       const ex = offX + Math.floor(Number(map.entry.x) / CELL) * cell;
@@ -523,7 +556,7 @@ export function MapCanvas({
       ctx.closePath();
       ctx.fill();
     }
-  }, [map, catalog, selected, realTiles, layers, animTick, imageTick, scale, offX, offY, mapW, mapH, hover, size]);
+  }, [map, catalog, selected, realTiles, layers, animTick, imageTick, scale, offX, offY, mapW, mapH, hover, marquee, size]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -572,6 +605,9 @@ export function MapCanvas({
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      const typing = t?.tagName === 'INPUT' || t?.tagName === 'TEXTAREA' || t?.tagName === 'SELECT' || t?.isContentEditable;
+      if (typing) return;
       if (e.code === 'Space') { spaceRef.current = true; }
       if (e.key === '0') setView({ zoom: 1, panX: 0, panY: 0 });
     };
@@ -598,7 +634,17 @@ export function MapCanvas({
   };
 
   return (
-    <div className={`map-viewport${mini ? ' mini' : ''}`} ref={wrapRef}>
+    <div
+      className={`map-viewport${mini ? ' mini' : ''}`}
+      ref={wrapRef}
+      onDragOver={e => { if (onDropCell) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } }}
+      onDrop={e => {
+        if (!onDropCell) return;
+        e.preventDefault();
+        const c = toCell(e.clientX, e.clientY);
+        if (c) onDropCell(c, e.dataTransfer.getData('text/plain'));
+      }}
+    >
       <canvas
         ref={canvasRef}
         className="map-canvas"
@@ -628,15 +674,26 @@ export function MapCanvas({
             (e.target as HTMLElement).setPointerCapture(e.pointerId);
             return;
           }
+          if (tool === 'marquee') {
+            const m = { x1: c.x, y1: c.y, x2: c.x, y2: c.y };
+            marqueeRef.current = m;
+            setMarquee(m);
+            drag.current = { mode: 'marquee', startX: e.clientX, startY: e.clientY, panX: 0, panY: 0, cell: c };
+            (e.target as HTMLElement).setPointerCapture(e.pointerId);
+            return;
+          }
           if (tool === 'place' && place) {
             drag.current = { mode: 'place', startX: e.clientX, startY: e.clientY, panX: 0, panY: 0, lastCell: c };
             onPlace?.(c.x, c.y, e.shiftKey);
             return;
           }
           const hit = pickAt(map, c.x, c.y);
-          onSelect?.(hit);
+          onSelect?.(hit, e.shiftKey);
           if (hit) {
-            drag.current = { mode: 'entity', startX: e.clientX, startY: e.clientY, panX: 0, panY: 0, selection: hit, lastCell: c };
+            drag.current = {
+              mode: 'entity', startX: e.clientX, startY: e.clientY, panX: 0, panY: 0,
+              selection: hit, lastCell: c, startCell: c, lastX: c.x, lastY: c.y,
+            };
             (e.target as HTMLElement).setPointerCapture(e.pointerId);
           }
         }}
@@ -651,6 +708,12 @@ export function MapCanvas({
             return;
           }
           if (!c) return;
+          if (d.mode === 'marquee') {
+            const m = { x1: d.cell?.x ?? c.x, y1: d.cell?.y ?? c.y, x2: c.x, y2: c.y };
+            marqueeRef.current = m;
+            setMarquee(m);
+            return;
+          }
           if (d.lastCell && d.lastCell.x === c.x && d.lastCell.y === c.y) return;
           d.lastCell = c;
           if (d.mode === 'paint') onPaint?.(c.x, c.y);
@@ -658,12 +721,36 @@ export function MapCanvas({
           else if (d.mode === 'place' && place) onPlace?.(c.x, c.y, true);
           else if (d.mode === 'entity' && d.selection) {
             if (Math.abs(e.clientX - d.startX) + Math.abs(e.clientY - d.startY) < 3) return;
-            moveTo(d.selection, c.x, c.y);
+            if (onTranslate && d.lastX != null && d.lastY != null) {
+              const dx = c.x - d.lastX;
+              const dy = c.y - d.lastY;
+              if (dx || dy) {
+                d.lastX = c.x;
+                d.lastY = c.y;
+                onTranslate(dx, dy);
+              }
+            } else {
+              moveTo(d.selection, c.x, c.y);
+            }
           }
         }}
-        onPointerUp={() => { drag.current = null; }}
-        onPointerCancel={() => { drag.current = null; }}
-        onPointerLeave={() => { drag.current = null; setHover(null); onHover?.(null); }}
+        onPointerUp={() => {
+          const d = drag.current;
+          if (d?.mode === 'marquee') {
+            const m = marqueeRef.current;
+            if (m) {
+              onMarquee?.({
+                x1: Math.min(m.x1, m.x2), y1: Math.min(m.y1, m.y2),
+                x2: Math.max(m.x1, m.x2), y2: Math.max(m.y1, m.y2),
+              });
+            }
+            marqueeRef.current = null;
+            setMarquee(null);
+          }
+          drag.current = null;
+        }}
+        onPointerCancel={() => { marqueeRef.current = null; setMarquee(null); drag.current = null; }}
+        onPointerLeave={() => { marqueeRef.current = null; setMarquee(null); drag.current = null; setHover(null); onHover?.(null); }}
         onContextMenu={e => e.preventDefault()}
       />
 
@@ -697,7 +784,7 @@ export function MapCanvas({
             <span className="vp-sep" />
             <span>{hover ? `x ${hover.x} · y ${hover.y}` : '鼠标移入地图查看坐标'}</span>
             <span className="vp-sep" />
-            <span>{selected ? `${selected.kind} #${selected.index}` : '未选择'}</span>
+            <span>{selected ? (Array.isArray(selected) ? `${selected.length} 个对象` : `${selected.kind} #${selected.index}`) : '未选择'}</span>
           </div>
         </>
       )}

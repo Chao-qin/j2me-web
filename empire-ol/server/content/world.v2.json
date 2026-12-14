@@ -36,9 +36,8 @@
         "h": 72,
         "kind": "building",
         "desc": "建筑群(风车+矿车) [spr 11163]",
-        "files": [
-          "real_building.png"
-        ]
+        "files": [],
+        "unsupported": "建筑部件图集，需先合成 prefab"
       },
       {
         "id": 9002,
@@ -79,9 +78,8 @@
         "h": 95,
         "kind": "monster",
         "desc": "巨龙 [spr 18755]",
-        "files": [
-          "real_monster.png"
-        ]
+        "files": [],
+        "unsupported": "巨龙分件图集，需按骨骼/帧合成"
       },
       {
         "id": 9006,
@@ -3469,13 +3467,6 @@
         ],
         "props": [
           {
-            "propId": 9001,
-            "gx": 2,
-            "gy": 2,
-            "frame": 1,
-            "anim": false
-          },
-          {
             "propId": 9002,
             "gx": 5,
             "gy": 3,
@@ -3495,13 +3486,6 @@
             "gy": 2,
             "frame": 1,
             "anim": true
-          },
-          {
-            "propId": 9005,
-            "gx": 2,
-            "gy": 10,
-            "frame": 1,
-            "anim": false
           },
           {
             "propId": 9006,
@@ -3857,13 +3841,6 @@
             "propId": 9007,
             "gx": 3,
             "gy": 3,
-            "frame": 1,
-            "anim": false
-          },
-          {
-            "propId": 9001,
-            "gx": 12,
-            "gy": 9,
             "frame": 1,
             "anim": false
           },

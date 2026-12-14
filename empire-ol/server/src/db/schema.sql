@@ -79,6 +79,14 @@ CREATE TABLE IF NOT EXISTS player_audit (
 CREATE INDEX IF NOT EXISTS player_audit_pid_idx ON player_audit (pid, at DESC);
 
 -- 世界/地图内容（PG 为权威，创作台写入；启动时覆盖内存世界）
+-- 完整 V2 内容（catalogs + maps + playerDefaults）。world_maps 只存地图；
+-- 这张表让技能/道具/任务/Actor 选择器也进 PG，避免 content 文件与 .data 双源漂移。
+CREATE TABLE IF NOT EXISTS world_content (
+    id          SMALLINT PRIMARY KEY DEFAULT 1,
+    data        JSONB NOT NULL,
+    updated_at  BIGINT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS world_maps (
     id          BIGINT PRIMARY KEY,
     data        JSONB NOT NULL,
