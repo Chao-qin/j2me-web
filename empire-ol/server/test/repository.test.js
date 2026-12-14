@@ -112,6 +112,29 @@ test('loadAll 回载 role/banned/banReason；saveAccounts 写入并 upsert 这�
   assert.deepEqual(calls[0].params.slice(5, 8), ['admin', true, 'bad']);
 });
 
+test('world_content：完整 V2 内容单行 upsert 与读回（catalogs+maps 一起进 PG）', async () => {
+  const calls = [];
+  const db = {
+    async query(sql, params) {
+      calls.push({ sql, params });
+      if (sql.includes('SELECT data FROM world_content')) {
+        return { rows: [{ data: { version: 2, catalogs: { skills: [{ id: 1 }] }, maps: [{ id: 1 }] } }] };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+  };
+  const repo = new PlayerRepository(db);
+  const content = { version: 2, catalogs: { actors: [{ id: 1 }] }, maps: [{ id: 1 }] };
+  assert.equal(await repo.saveWorldContent(content), true);
+  assert.match(calls[0].sql, /INSERT INTO world_content/);
+  assert.equal(calls[0].params[0], JSON.stringify(content));
+
+  const loaded = await repo.loadWorldContent();
+  assert.equal(loaded.version, 2);
+  assert.equal(loaded.catalogs.skills[0].id, 1);
+  assert.equal(await repo.saveWorldContent(null), false);
+});
+
 test('删除角色：removePlayer 后 flushNow 调 repo.deletePlayers，失败可重试', async () => {
   const store = new AccountStore('/tmp/emp-del-' + Date.now());
   const acc = store.findOrCreate('delete-me', 'pw');

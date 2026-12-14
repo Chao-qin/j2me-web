@@ -214,6 +214,24 @@ export class PlayerRepository {
     return list.length;
   }
 
+  /** 读回完整 V2 内容（catalogs + maps + playerDefaults）；没有时返回 null。 */
+  async loadWorldContent() {
+    const r = await this.db.query('SELECT data FROM world_content WHERE id = 1');
+    const row = r.rows[0]?.data ?? null;
+    return typeof row === 'string' ? JSON.parse(row) : row;
+  }
+
+  /** 把完整 V2 内容写进 PG（单行 JSONB，原子 upsert）。 */
+  async saveWorldContent(content) {
+    if (!content) return false;
+    await this.db.query(
+      `INSERT INTO world_content (id, data, updated_at) VALUES (1,$1::jsonb,$2)
+       ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at`,
+      [JSON.stringify(content), Date.now()],
+    );
+    return true;
+  }
+
   /** 从 PG 读回世界地图（JSONB → 对象） */
   async loadWorldMaps() {
     const r = await this.db.query('SELECT data FROM world_maps ORDER BY id');

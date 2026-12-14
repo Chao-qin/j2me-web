@@ -10,7 +10,7 @@
 >
 > | 阶段 | 状态 | 说明 |
 > |---|---|---|
-> | P0 发布闭环 + 安全 | 完成（文件型） | `STUDIO_TOKEN` 写鉴权；revision / diff / 回滚 / `/__admin/reload` / r90+r13 冒烟 / 严格门禁已落地。PG 版 revision 未做 |
+> | P0 发布闭环 + 安全 | 完成（文件型 revision + PG 内容快照） | `STUDIO_TOKEN` 写鉴权；revision / diff / 回滚 / `/__admin/reload` / r90+r13 冒烟 / 严格门禁已落地。完整 V2 内容已可写入 PG `world_content`；PG 版 revision 历史表未做 |
 > | P1 角色创作 | 完成（文件型） | `catalogs.actors` 统一 ActorDef + 「角色目录」页；descId/face/partCode 外观、NPC/怪物载荷、旧目录双向同步与投影；地图/战斗引用不变 |
 > | P2 美术发布 | 完成 | ART-SYSTEM A0–A4 + JAR 注入器：重建 ani 容器与 /ani/99、读回校验、一键启用 `/empire.jar` |
 > | P3 部件换装 | 服务端完成 | 装备模板 `partCode` → `bz` bit8-15；r13/r60/r40/41 回包已覆盖；游戏内真机视觉仍需回归 |

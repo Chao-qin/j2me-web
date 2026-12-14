@@ -38,10 +38,10 @@ import {
   handleStringTable, handleLogin, handleMainLogin,
   handleHeartbeat, handleMap, handleMerchant, handleNoticeText, handlePList, handleGeneric, handleServerList, handleCreatePlayer,
   handleMove, handleBroadcast, handleInventory, handleItemOp, handleAttack, handleList23, handleBattleReport, handleQuery28, handleTaskList, handleMail, handleMercenary, handleNation, handlePetDetail,
-  handleProfile, handleEquipment, handleWarehouse, handleRankList, handleShop, handleShopFarm, handleWorldWarList, handleForgeList,
+  handleProfile, handleEquipment, handleWarehouse, handleRankList, handleShop, handleShopFarm,
   handleNationText, handleNationInfo, handleAttributes, handleTextMessage,
   handleSkillDetail, handleItemDetail, handleCommandResult, handleAuction, handleGem,
-  handleShopEnter, handleShopLeave, handleMapUpdate, handleStall, handleItemUse, handleSkillOp,
+  handleShopEnter, handleShopLeave, handleMapUpdate, handleItemUse, handleSkillOp,
   handleRank48, handleArenaInfo, handleArenaDetail, handleRank52, handleBattleAction,
   handleZoneLogin, handleRemovePlayer, handleCaptcha, handlePetCombine, handleSkillInfo, handleSessionCheck,
   handleBattleStart, handleVersionCheck, handleAccountOp, handleMapSwitch, handleMarriage, handleBattleEnd,
@@ -100,14 +100,14 @@ try {
 register('r59', handleServerList);   // 网络配置/服务器列表（ai.o @ ai.java:5611）
 register('r56', handleStringTable);  // Top 菜单分类表（ai.e @ ai.java:4129）
 register('r25', handlePList);        // p 列表（ai.q @ ai.java:3869）
-register('r26', handleWorldWarList);
+register('r26', handlePList);
 register('r60', handleLogin);
 register('r63', handleCreatePlayer);   // 创建角色（ai.E @ ai.java:5688）
 register('r65', handleMainLogin);
 register('r12', handleHeartbeat);
 register('r13', handleMap);
 register('r76', handleMerchant);    // 商店/商人列表（ai.d(byte[]) @ ai.java:4027）
-register('r108', handleForgeList);  // 锻造配方（ai.x → r=108，窗口 169）
+register('r108', handleMerchant);   // 同上（第二个商店入口）
 register('r107', handleTaskList);   // 任务/成就列表（ai.o @ ai.java:3750）
 register('r43', handlePetDetail);   // 宠物/角色详情（ai.a(dis,true,false) @ ai.java:3632）
 register('r45', handleMercenary);   // 雇佣兵（ai.e @ ai.java:2262）
@@ -145,7 +145,7 @@ register('r95', handleAuction);       // 拍卖/寄售（ai.G @ ai.java:6458）
 register('r96', handleGem);           // 宝石/合成（ai.H @ ai.java:6495）
 register('r97', handleShopEnter);     // 进入商店（ai.a(byte[]) @ ai.java:2592）
 register('r98', handleShopLeave);     // 离开商店（ai.a(byte[],StringBuffer) @ ai.java:2612）
-register('r77', handleStall);        // 摆摊发布（ai.l(byte[]) @ ai.java:4586）
+register('r77', handleMapUpdate);     // 地图/属性更新（ai.l(byte[]) @ ai.java:4586）
 register('r81', handleItemUse);       // 物品使用结果（ai.u @ ai.java:4185）
 register('r92', handleSkillOp);       // 寄售/购买确认（ai.k @ ai.java:6333；技能不走这里）
 register('r48', handleRank48);        // 排行对列表（ai.i @ ai.java:2433）
@@ -267,13 +267,15 @@ export function createServer(config = loadConfig()) {
               const stats = world.reload();
               const content = bootstrapContent();
               let persistedMaps = null;
+              let persistedContent = null;
               if (persist && worldRepo) {
                 persistedMaps = await worldRepo.saveWorldMaps(world.snapshotMaps());
+                persistedContent = await worldRepo.saveWorldContent(world.snapshotWorldContent());
               }
               res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
               res.end(JSON.stringify({
                 ok: true, reloadedAt: new Date().toISOString(), stats, content,
-                persistedMaps, source: persist ? 'content+pg' : 'content',
+                persistedMaps, persistedContent, source: persist ? 'content+pg' : 'content',
               }));
             } catch (e) {
               res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -499,15 +501,26 @@ if (isMain) {
     await liveops.attachRepo(repo);
     console.log('[db] persisted players:', accounts.stats().players);
 
-    // 世界地图：PG 有数据就以 PG 为准（创作台写入），否则把本地 world.json 播种进去。
-    // 这样"进游戏没地图"不会再因为文件缺失/被重置而复现。
-    const dbMaps = await repo.loadWorldMaps();
-    // ★ 但「PG 优先」会静默压住 content/world.v2.json 与内置默认的改动（12-13 实测踩过：
-    //   改了 NPC 菜单条目，r13 里始终看不到，因为库里是几天前的地图）。
-    //   给一个显式出口：EMPIRE_WORLD_SOURCE=content 时忽略库里的地图。
+    // 内容优先级：EMPIRE_WORLD_SOURCE=content 时忽略 PG，强制用本地内容包/默认。
+    // 否则 PG 的 world_content/world_maps 是权威（创作台发布后写入）。
     const preferContent = /^(1|true|content|file)$/i.test(String(process.env.EMPIRE_WORLD_SOURCE ?? ''));
     worldPreferContent = preferContent;
-    if (dbMaps.length && preferContent) {
+
+    const dbContent = await repo.loadWorldContent().catch(() => null);
+    const contentLoaded = !preferContent && !!dbContent && world.applyDbWorldContent(dbContent);
+    if (contentLoaded) {
+      console.log(`[db] world content loaded: ${dbContent.catalogs?.actors?.length ?? 0} actors / `
+        + `${dbContent.catalogs?.skills?.length ?? 0} skills / ${world.allMaps().length} maps`);
+    } else if (dbContent && preferContent) {
+      console.warn('[world] EMPIRE_WORLD_SOURCE=content → 忽略 PG 的 world_content，以本地内容包/默认启动');
+    }
+
+    // 没有完整内容时才退回 maps 表；有完整内容时 maps 已包含在 content 里。
+    const dbMaps = contentLoaded ? [] : await repo.loadWorldMaps();
+    if (contentLoaded) {
+      // 种子/更新 world_maps 只为旧工具兼容；权威仍是 world_content。
+      try { await repo.saveWorldMaps(world.snapshotMaps()); } catch { /* ignore */ }
+    } else if (dbMaps.length && preferContent) {
       console.warn(`[world] EMPIRE_WORLD_SOURCE=content → 忽略 PG 里的 ${dbMaps.length} 张图，`
         + '以本地内容包/内置默认为准（库里地图不会被删除）');
     } else if (dbMaps.length) {
@@ -519,9 +532,18 @@ if (isMain) {
         + '改动 content/world.v2.json 或内置默认不会生效。'
         + '需要以内容包为准时设 EMPIRE_WORLD_SOURCE=content 启动。'
         + (world.driftWarning?.() ? ` （${world.driftWarning()}）` : ''));
+      // 首次从旧 maps 表迁移：把当前完整内容写进 world_content，后续统一读它。
+      try {
+        const seeded = await repo.saveWorldContent(world.snapshotWorldContent());
+        if (seeded) console.log('[db] world_content seeded from current content');
+      } catch { /* ignore */ }
     } else {
       const n = await repo.saveWorldMaps(world.snapshotMaps());
       console.log(`[db] world maps seeded: ${n}`);
+      try {
+        const seeded = await repo.saveWorldContent(world.snapshotWorldContent());
+        if (seeded) console.log('[db] world_content seeded from current content');
+      } catch { /* ignore */ }
     }
     const graceful = async () => {
       try { await accounts.flushNow(); await liveops.flushNow(); await db.close(); } catch { /* ignore */ }
