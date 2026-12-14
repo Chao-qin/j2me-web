@@ -2513,3 +2513,40 @@ matchOrderWithListing(buyer, seller, listing, order):
 - 真机：pid 1000 创建「测试王国」（国王，bG=4/bI=4）→ 世界大战列表 3 个国家
   → 选「实测建筑国」→ 参战 → 确认 → 列表变「正在战斗」；
   已参战国家列表窗口 129 显示双方：测试王国 / 实测建筑国（国力/军力）。
+
+## 四十一、锻造（r=108 配方 + ce type15 e=7）
+
+### 41.1 客户端链路
+
+- NPC 窗口码 `4800..4899`：`bi.a(short)` 里 `ai.k(s2)==10` → `ai.x(s2)` = `r=108&shop=<code>`
+  （`bi.java:5816`）。
+- 响应 `ai.d(byte[])`（`ai.java:4027`）解析出 `cb` 列表 → `new cc(169,...)`
+  （`bi.java:7232`），窗口标题 `av.d(977)`「锻造物品」。
+- cb 行 = `bu`（成品）+ 3 组材料（`aj/ak/al`、`am/an/ao`、`ap/aq/ar` = id/名字/数量）
+  + 三币价格 `as/at/au`。`cb.c(true)` 渲染「锻造需求物品」，材料不够时标红
+  （`cc.java:164`、`cb.java:45-95`）。
+- 选中配方 → 菜单「锻造」(`av.d(977)`) → `ce.b((byte)7, 0, ai.u, ai.M, 配方下标, pid)`
+  （`bi.java:17682`）= **ce type15 e=7、j=配方下标**。
+
+### 41.2 服务端
+
+- 内容包新增 `catalogs.forge`：
+  `[{ id: 成品, materials: [{id,count}…], gold/silver/copper }]`（最多 3 组材料）。
+- `r=108` 从 `handleMerchant` 改注册到 `handleForgeList`：
+  `forge.recipeRows()` 把配方编成 cb 行（成品 bu + 3 组材料 + 三币价格），
+  `merchantListResponse(108, rows)`；状态必须 >0，客户端才开锻造窗。
+- `ce type15 e=7`（`forge.craft(player, 配方下标)`）：
+  1. 按 `materials` 检查背包数量（不足 `missing_material`）；
+  2. `economy.recordMoney` 扣三币（不足 `insufficient_gold`，整体失败）；
+  3. `items.removeItem` 扣材料、`items.addItem` 产成品。
+  该分支**不走静默作用域**：客户端只做本地“够不够”判断，实际扣减/产出由服务端推送
+  （`xalter_bag_change` / `ce type14 e=1` / `xalter_money*`）。
+- 内容包新增 NPC「锻造师」（id 8206，`windows:[{锻造,4801}]`），出生点下方一格。
+
+### 41.3 真机验证（pid 1000 / duiwu2）
+
+- 面向下方 NPC → 「锻造」→ 提示 → 锻造列表：`精铁剑`，需求
+  `红宝石×1 / 绿宝石×1 / 金币 500`（符合条件）。
+- 选配方 → 菜单「锻造」→ 服务端结算：金币 **18200→17700**，
+  `红宝石 1→0`、`绿宝石 3→2`，背包新增 `精铁剑(10093)×1`；
+  列表详情立刻变成材料不足（红宝石已消耗）。
