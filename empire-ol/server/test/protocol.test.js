@@ -1669,6 +1669,30 @@ test('monsterGroupsSegment 字节按 ai.i(dis) 完整消费', async () => {
   assert.equal(p, d.length, 'bit17 完全消费');
 });
 
+test('monsterDefsSegment 把 partCode 写进战斗 bz 高字节（地图 ba 不受影响）', async () => {
+  const { monsterDefsSegment } = await import('../src/protocol.js');
+  const d = monsterDefsSegment([{ id: 5001, name: '荒野狼', bz: 401, partCode: 7, level: 2, hp: 30 }]);
+  let p = 0;
+  assert.equal(d[p++], 1, '定义条数');
+  assert.equal(d.readInt16BE(p), 5001); p += 2;
+  { const n = d.readUInt16BE(p); p += 2 + n; } // UTF 名字
+  const wireBz = d.readInt32BE(p); p += 4;
+  assert.equal(wireBz & 0xff, 401 & 0xff, '低字节保留基础 bz');
+  assert.equal((wireBz >> 8) & 0xff, 7, '高字节是 partCode');
+  p += 4;                                           // bA
+  p += 1;                                           // 外观
+  p += 1 + 1;                                       // bt / bv
+  p += 1;                                           // 等级
+  p += 1;                                           // ax
+  p += 4;                                           // HP
+  p += 2 + 2 + 1;                                   // V / i / j
+  p += 15 * 2;                                      // 15 个 short
+  p += 4 * (2 + 1 + 1);                             // 4×动作
+  p += 1 + 1 + 2;                                   // ay / az / C
+  assert.equal(d[p++], 0, 'bz 外观表为空');
+  assert.equal(p, d.length, 'bit17 完全消费');
+});
+
 // ── 响应头 15：服务器原生驱动战斗（ce type50 e=2）──
 test('mapTickBattleResponse 按 ai.a(byte[],Vector,StringBuffer) 消费', async () => {
   const { mapTickBattleResponse } = await import('../src/protocol.js');

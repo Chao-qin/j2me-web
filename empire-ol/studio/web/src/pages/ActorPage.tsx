@@ -391,7 +391,9 @@ function ActorInspector({
                 </Space>
               </Space>
               <div className="inline-hint" style={{ marginTop: 4 }}>
-                partCode 只对玩家装备写进 bz 高字节生效；NPC/地图怪的 ba 只发短整型 sprite，这里改了只影响预览。
+                {actor.kind === 'monster'
+                  ? 'partCode 会写进战斗 monsterDefs.bz 高字节（bv 的 ar.a(j,k) 生效）；地图 ba 只发短整型 sprite，地图上仍显示基础 bz。'
+                  : 'NPC/地图怪的 ba 只发短整型 sprite，没有 partCode 高字节；这里改了只影响预览，换装请直接改 descId。'}
               </div>
             </Form.Item>
 

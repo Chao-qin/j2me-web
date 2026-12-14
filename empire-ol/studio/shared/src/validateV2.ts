@@ -243,8 +243,11 @@ export function validateWorldV2(input: unknown): ValidationResult {
         warn(`${ap}.appearance.descId`, `desc ${desc} 属于道具/特效模型段（<200），NPC/怪物通常画不出人形`);
       }
       const partCode = Number(a.appearance?.partCode ?? 0);
-      if ((a.kind === 'npc' || a.kind === 'monster') && partCode > 0) {
-        warn(`${ap}.appearance.partCode`, 'NPC/地图怪物 ba 只发短整型 sprite，partCode 不会生效；换装请改 descId');
+      if (a.kind === 'npc' && partCode > 0) {
+        warn(`${ap}.appearance.partCode`, 'NPC ba 只发短整型 sprite，partCode 不会生效；换装请改 descId');
+      }
+      if (a.kind === 'monster' && partCode > 0) {
+        warn(`${ap}.appearance.partCode`, 'partCode 只在战斗 monsterDefs.bz 高字节生效，地图 ba 仍显示基础 bz');
       }
       if (a.kind === 'monster') {
         const shorts = Array.isArray(a.monster?.shorts) ? a.monster.shorts : [];

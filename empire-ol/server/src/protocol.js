@@ -713,13 +713,15 @@ export function coScene(opts = {}) {
     { id: 447, cols: 6, rows: 12 },  // L 14-85 水波
     { id: 491, cols: 4, rows: 2 },   // L 86-93 石板
     { id: 362, cols: 1, rows: 1 },   // L 94   纯草
+    { id: 398, cols: 2, rows: 2 },   // L 95-98 无缝草地（JAR 原生 48x48）
+    { id: 601, cols: 1, rows: 1 },   // L 99   无缝石板（bit20 PNG）
   ];
   const GR = (y, x) => {
     const dx = x - 8, dy = y - 6, d2 = dx*dx + dy*dy;
     if (d2 < 9) return 14 + ((x*3 + y*5) % 12);       // 水（取不同波纹格）
-    if (d2 < 20) return 90 + ((x + y) % 4);           // 石板环
-    if ((x*11 + y*7) % 17 === 0) return 93;           // 点状石板
-    return (x*7 + y*3) % 14;                           // 草地变化
+    if (d2 < 20) return 99;                            // 无缝石板环
+    if ((x*11 + y*7) % 17 === 0) return 99;            // 点状石板
+    return 95 + (y % 2) * 2 + (x % 2);                 // 无缝草地（398 的 2x2 图案）
   };
   const grid = opts.grid ?? GR;
   // ap 段装饰对象（co.a(dis) @ co.java:563-581），由 world 数据层提供
@@ -2201,10 +2203,16 @@ export function monsterDefsSegment(defs = []) {
   const parts = [u8(Math.min(defs.length, 255))];
   for (const d of defs) {
     const look = d.look ?? 0;   // bx.h(byte)：只取低 2 位造型变体
+    // 战斗怪物 bv 继承 bx，bx.c() 会走 ar.a(j(), k(), gender)：
+    // 低字节 = model/desc，高字节 = partCode。所以战斗定义可以把 partCode 打进 bz 高字节。
+    // ★ 地图上的 ba.sprite 是 i16，没有高字节，地图显示不会带 partCode。
+    const baseBz = Number(d.bz ?? 20) || 0;
+    const partCode = Math.max(0, Math.min(255, Math.trunc(Number(d.partCode) || 0)));
+    const wireBz = ((baseBz & 0xffff00ff) | (partCode << 8)) | 0;
     parts.push(
       i16(d.id ?? 0),
       utf(d.name ?? 'Monster'),
-      i32(d.bz ?? 20),          // 战斗模型 id（/ani/<id>，JAR 内 0..37/60..63/99）
+      i32(wireBz),              // 战斗模型 id + partCode 高字节（ar.a() 的 bz）
       i32(d.bA ?? 0),
       u8(look), u8(d.bt ?? 0), u8(d.bv ?? 1), u8(d.level ?? 1),
       u8(d.ax ?? 0),
