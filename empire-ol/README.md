@@ -69,10 +69,15 @@ empire-ol/
 - 已验证：JAR 资源路径、5 字节帧记录、part 段替换、r13 位段顺序、`bz` 高低字节、RMS。
 - 已验证：NPC/地图怪的 `ba` 只发 **i16 sprite**，没有 partCode 高字节（`protocol.js:baSegment`）。
 - 已验证：玩家 `bz` 高字节的 partCode 来自**装备**，不是 Actor 外观（`items.applyPartCode`）。
-- 仍属推断/未完全验证：战斗怪物定义的 `bz` 高字节是否被客户端当作 partCode 使用；目前未接入，
-  所以编辑器把 NPC/怪物的 `partCode` 标成“仅预览”，不当作运行时字段。
+- 已验证：战斗怪物 `bv extends bx`，`bv.bb = bx.c(true)` → `ar.a(j(), k(), true)`，所以
+  `monsterDefsSegment` 的 `bz` 高字节确实是 partCode；已接入 `(partCode<<8)|bz`。
+  但地图 `ba.sprite` 是 i16，**地图显示不会带 partCode**，只有进入战斗后生效。
+- NPC/地图怪 `partCode`：NPC 没有可用通道，编辑器标成“仅预览”；怪物标成“仅战斗生效”。
+- `npc.modelId`：旧 bit3 场景字段；当前 `map.npcs` 没有被 r13 消费，运行时以 `ba.sprite` 为准。
+  保留字段是为了兼容旧内容，不参与选择器判断。
 - 双数据源：游戏端优先读 `server/.data/world.json`；`server/content/world.v2.json` 只有
-  显式 `EMPIRE_CONTENT_FILE` 才优先。两边不一致时以运行时的 `.data` 为准，创作台会给出提示。
+  显式 `EMPIRE_CONTENT_FILE` 才优先。创作台 `GET /status` 会返回两边路径/mtime，
+  选择器页在内容包更新但运行时未更新时给出提示。
 
 ## 已落地的基础设施
 

@@ -25,7 +25,7 @@
 
 | 资源 | 谁拼 | 服务端实际发什么 | 证据 |
 |---|---|---|---|
-| 角色 / NPC / 怪物帧 | **客户端**用 JAR 里的 `/ani` + `ar.a()` 本地拼 | 只发 `descId` / `bz` / `partCode` / `face` / 坐标 | `ar.java:177-222`；`protocol.js` 的 `bxListResponse` / `packFaceCoords` |
+| 角色 / NPC / 怪物帧 | **客户端**用 JAR 里的 `/ani` + `ar.a()` 本地拼 | 玩家：`bz`+partCode/face；NPC/地图怪：`ba.sprite`（i16，无 partCode）；战斗怪：`monsterDefs.bz` 可带 partCode 高字节 | `ar.java:177-222`；`bx.c()`；`protocol.js` `bxListResponse` / `baSegment` / `monsterDefsSegment` |
 | 地图地形 / 装饰 | **客户端**按 r13 场景数据绘制 | PNG 字节 + r13 bit19/20 的 tile/prop 段 | `protocol.js:resourceSegment/propSegment` |
 | Studio 角色预览 | **服务端预览服务**，只给编辑器看 | `/art/desc.png` / `/art/actor.png` | `studio/server/src/art/ani.ts:renderDescription` |
 | 新像素 / 新部件段 | 必须**重出 JAR** | 客户端下次加载新 JAR 生效 | `studio/server/src/art/jar.ts` |

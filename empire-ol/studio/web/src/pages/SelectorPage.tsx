@@ -50,8 +50,8 @@ const CONTRACTS: RuntimeContract[] = [
     key: 'monster',
     resource: '地图怪物 / 战斗',
     selector: 'placements.mobs[].groupId → monsterGroups.members[].id → monsters[].bz',
-    runtime: '地图 ba.sprite = mob.model ?? bz；战斗 monsterDefs.bz',
-    note: 'ba 也是短整型；战斗定义 bz 可带高字节，但地图显示不会带 partCode。',
+    runtime: '地图 ba.sprite = mob.model ?? bz；战斗 monsterDefs.bz = (partCode<<8)|bz',
+    note: '战斗 bv 继承 bx，c() 走 ar.a(j(),k())，partCode 高字节在战斗生效；地图 ba 是短整型，不带 partCode。',
   },
   {
     key: 'map',
@@ -144,7 +144,8 @@ export function SelectorPage() {
       if (descId <= 0) issues.push('没有 descId，客户端画不出形象');
       else if (descId < 200) issues.push(`desc ${descId} 属于道具/特效模型段（<200），通常不是人形/怪物`);
       if (descriptionIds.size && descId > 0 && !descriptionIds.has(descId)) issues.push(`JAR /ani 里没有 desc ${descId}`);
-      if (partCode) issues.push('NPC/地图怪 ba 只发短 sprite，partCode 不会生效；换装请改 descId');
+      if (partCode && a.kind === 'npc') issues.push('NPC ba 只发短 sprite，partCode 不会生效；换装请改 descId');
+      if (partCode && a.kind === 'monster') issues.push('partCode 只在战斗 bv 生效，地图 ba 仍显示基础 bz');
       if (a.kind === 'npc' && npc) {
         if (Number(npc.sprite) !== descId) issues.push(`投影 npc.sprite=${npc.sprite} 与 descId=${descId} 不一致`);
         if (npc.modelId != null && Number(npc.modelId) !== Number(npc.sprite)) {
@@ -158,9 +159,11 @@ export function SelectorPage() {
       const severity: Severity = issues.some(x => /画不出|不一致|不存在|没有 desc|不是人形/.test(x))
         ? 'error'
         : issues.length ? 'warn' : 'ok';
+      const monsterBase = Number(monster?.bz ?? 0);
+      const battleBz = ((monsterBase & 0xffff00ff) | ((partCode & 0xff) << 8)) | 0;
       const runtime = a.kind === 'npc'
         ? `ba.sprite=${npc?.sprite ?? '—'}（短整型，无 partCode）`
-        : `ba.sprite=${monster?.bz ?? '—'} / 战斗 bz=${monster?.bz ?? '—'}`;
+        : `ba.sprite=${monsterBase || '—'} / 战斗 bz=${battleBz || '—'}`;
       return {
         key,
         kind: a.kind,
