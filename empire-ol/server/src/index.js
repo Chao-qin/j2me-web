@@ -38,7 +38,7 @@ import {
   handleStringTable, handleLogin, handleMainLogin,
   handleHeartbeat, handleMap, handleMerchant, handleNoticeText, handlePList, handleGeneric, handleServerList, handleCreatePlayer,
   handleMove, handleBroadcast, handleInventory, handleItemOp, handleAttack, handleList23, handleBattleReport, handleQuery28, handleTaskList, handleMail, handleMercenary, handleNation, handlePetDetail,
-  handleProfile, handleEquipment, handleWarehouse, handleRankList, handleShop, handleShopFarm,
+  handleProfile, handleEquipment, handleWarehouse, handleRankList, handleShop, handleShopFarm, handleWorldWarList,
   handleNationText, handleNationInfo, handleAttributes, handleTextMessage,
   handleSkillDetail, handleItemDetail, handleCommandResult, handleAuction, handleGem,
   handleShopEnter, handleShopLeave, handleMapUpdate, handleItemUse, handleSkillOp,
@@ -100,7 +100,7 @@ try {
 register('r59', handleServerList);   // 网络配置/服务器列表（ai.o @ ai.java:5611）
 register('r56', handleStringTable);  // Top 菜单分类表（ai.e @ ai.java:4129）
 register('r25', handlePList);        // p 列表（ai.q @ ai.java:3869）
-register('r26', handlePList);
+register('r26', handleWorldWarList);
 register('r60', handleLogin);
 register('r63', handleCreatePlayer);   // 创建角色（ai.E @ ai.java:5688）
 register('r65', handleMainLogin);

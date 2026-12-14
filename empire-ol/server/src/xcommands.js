@@ -408,10 +408,21 @@ export function dispatchXCommand(player, raw, deps = {}) {
         : { ok: true, matched: false, queued: arena.queued(player.id) };
       break;
     }
-    case 'xjoinworldwar':
-      // 原版「参战」；当前用 declareWar 作为服务端侧入口（目标国 + 储备金）。
-      result = callIf(social.declareWar, player, num(args[0]), num(args[1]));
+    case 'xjoinworldwar': {
+      // 客户端 ad(127)「参战」确认框 → `xjoinworldwar <国家数字id> <争夺日期>`
+      // （bi.java:1086 `p.a` + `p.a()`）。第二个参数是日期字符串，不是储备金。
+      // 旧调用（/api 或测试）传金额时仍按储备金处理。
+      const numId = num(args[0]);
+      const arg2 = String(args[1] ?? '').trim();
+      const reserve = /^\d+$/.test(arg2) && arg2.length <= 8 ? Number(arg2) : 0;
+      const target = social.nationByNumId(numId);
+      if (!target) {
+        result = { ok: false, reason: 'target_not_found', nationNumId: numId };
+        break;
+      }
+      result = social.declareWar(player, target.id, reserve);
       break;
+    }
 
     // ── 其它按钮
     case 'xsettitle':

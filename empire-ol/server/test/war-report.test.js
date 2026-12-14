@@ -94,12 +94,17 @@ test('r=27 type=1 有战争：按交战方返回国家名/国库/兵力（不再
   assert.equal(after.rows.some(r => r.b === nb.nation.name), false);
 });
 
-test('r=27 type=2/3：空列表但 mode 原样回传，客户端不弹窗', () => {
-  for (const type of ['2', '3']) {
-    const b = handleBattleReport({ type });
-    const got = parseR27(b);
-    assert.equal(got.mode, Number(type));
-    assert.equal(got.rows.length, 0);
-    assert.equal(got.consumed, b.length);
-  }
+test('r=27 type=2：观战行 = 每场战争双方的 3×UTF；type=3 仍为空', () => {
+  const b2 = handleBattleReport({ type: '2' });
+  const got2 = parseR27(b2);
+  assert.equal(got2.mode, 2);
+  assert.equal(got2.consumed, b2.length);
+  assert.equal(got2.rows.length, social.warSideRows().length * 1, '每条都是 [国家名, 状态, 军力]');
+  for (const row of got2.rows) assert.equal(row.length, 3);
+
+  const b3 = handleBattleReport({ type: '3' });
+  const got3 = parseR27(b3);
+  assert.equal(got3.mode, 3);
+  assert.equal(got3.rows.length, 0);
+  assert.equal(got3.consumed, b3.length);
 });

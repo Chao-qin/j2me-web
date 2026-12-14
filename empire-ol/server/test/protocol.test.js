@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readEnvelope, loginResponse, stringTableResponse, u8, i16, utf, resourceSegment, propSegment, coScene, bxListResponse, bxNameListResponse, inventorySegment, packFaceCoords, unpackFaceCoords, zoneLoginResponse, bxDetailEntity, shopFarmResponse } from '../src/protocol.js';
+import { readEnvelope, loginResponse, stringTableResponse, u8, i16, utf, resourceSegment, propSegment, coScene, bxListResponse, playerDetailListResponse, bxNameListResponse, inventorySegment, packFaceCoords, unpackFaceCoords, zoneLoginResponse, bxDetailEntity, shopFarmResponse } from '../src/protocol.js';
 import { handleLogin, handleStringTable, handleMove, handleHeartbeat, handlePList, handleNation, handleQuery28, resetPlayerPosition, handleMainLogin, playerDataFor, playerFor, handleMap, accounts } from '../src/handlers.js';
 import { world } from '../src/world.js';
 import * as farmMod from '../src/farm.js';
@@ -723,8 +723,8 @@ test('r25 玩家搜索（p 结构，末位 bool）字节完全消费', () => {
   assert.equal(p, b.length, 'r25 字节完全消费');
 });
 
-test('r26 玩家详情（含 i64 c 与尾部 bc）字节完全消费', () => {
-  const b = handlePList({ r: '26' });
+test('r26 玩家详情编码（含 i64 c 与尾部 bc）字节完全消费', () => {
+  const b = playerDetailListResponse([], -1);
   assert.equal(b[0], 26);
   const n = b.readInt16BE(1);
   let p = 3;

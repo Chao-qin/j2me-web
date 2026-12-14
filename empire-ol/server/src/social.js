@@ -901,9 +901,12 @@ export function declareWar(actor, targetNationId, reserveGold, { now = Date.now(
   if (!d) return { ok: false, reason: 'target_not_found' };
   if (String(d.id) === String(a.id)) return { ok: false, reason: 'same_nation' };
   syncNation(d);
+  // ★ 客户端「参战」只发 `xjoinworldwar <国家数字id> <日期>`，没有金额参数，
+  //   所以 reserve=0 是合法值（不冻结国库）；旧的 /api 调用仍可传储备金。
   const reserve = Math.max(0, Math.trunc(Number(reserveGold) || 0));
-  if (!reserve) return { ok: false, reason: 'bad_reserve' };
-  if (a.treasury < reserve) return { ok: false, reason: 'insufficient_treasury', treasury: a.treasury };
+  if (reserve > 0 && a.treasury < reserve) {
+    return { ok: false, reason: 'insufficient_treasury', treasury: a.treasury };
+  }
   const active = warStore().find(w => w.state !== 'settled' && (
     (String(w.attackerNationId) === String(a.id) && String(w.defenderNationId) === String(d.id))
     || (String(w.attackerNationId) === String(d.id) && String(w.defenderNationId) === String(a.id))
@@ -1014,6 +1017,63 @@ export function warRows({ now = Date.now() } = {}) {
         warId: w.id,
         state: w.state,
       });
+    }
+  }
+  return rows;
+}
+
+/**
+ * r=26 世界大战窗口（ad）的国家行：
+ *   a=数字国家 id（xjoinworldwar 回传这个值）、b=状态、c=争夺时间、d=国家名、
+ *   j/k/l=备战费用（客户端「备战费用」显示 p.a(false)）。
+ * 没有国家时返回所有国家 + bc=-1（客户端仍可看世界局势，不能参战）。
+ */
+export function warNationRows(player, { now = Date.now() } = {}) {
+  advanceWars(now);
+  const mine = player ? nationOf(player) : null;
+  const all = Object.values(liveops.state.nations);
+  const activeWars = warStore().filter(w => w.state !== 'settled');
+  return all
+    .filter(n => !mine || String(n.id) !== String(mine.id))
+    .map(n => {
+      syncNation(n);
+      const war = activeWars.find(w =>
+        String(w.attackerNationId) === String(n.id) || String(w.defenderNationId) === String(n.id));
+      const numId = nationNumId(n);
+      return {
+        a: numId,
+        // 客户端列表第二列渲染成 `p.b + av.d(895)`（895='战斗'）→ 用「正在」拼成「正在战斗」
+        b: war ? '正在' : '',
+        c: war ? Number(war.createdAt || now) : now,
+        d: n.name || '',
+        e: war ? new Date(Number(war.prepEndsAt || now)).toISOString().slice(0, 10) : '-',
+        f: 1,
+        g: 99,
+        h: '20:00-22:00',
+        i: '无',
+        j: 0, k: 0, l: 0,
+        m: 0, n: 0, o: 0,
+        p: Math.max(0, all.length - 1),
+        q: war ? 1 : 0,
+      };
+    });
+}
+
+/** r=27 type=2「观战」行：[国家名, 状态, 军力]（3×UTF）。 */
+export function warSideRows({ now = Date.now() } = {}) {
+  advanceWars(now);
+  const rows = [];
+  for (const w of warStore()) {
+    if (w.state === 'settled') continue;
+    for (const id of [w.attackerNationId, w.defenderNationId]) {
+      const n = liveops.state.nations[String(id)];
+      if (!n) continue;
+      syncNation(n);
+      rows.push([
+        n.name || '',
+        w.state === 'battle' ? '交战中' : '备战中',
+        String(Math.max(0, Number(w.reserveGold) || 0)),
+      ]);
     }
   }
   return rows;
