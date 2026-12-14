@@ -706,6 +706,9 @@ export function questWireRow(def = {}, st = null) {
 const posSynced = new Map();
 
 export function handleHeartbeat(params = {}) {
+  // 国战自动结算：battleEndsAt 到点后按国力判胜负并发放奖励。
+  // 每次心跳推进一次（warRows/r=26 也会推进，这里保证没人看战报也会结算）。
+  try { social.advanceWars(); } catch { /* 结算失败不影响心跳 */ }
   // ── 竞技场配对：心跳里**不能**推 head=35（12-13 回归调研修正）────────
   // ★ 证据：r=12 的响应解析器是 ai.k(byte[]) @ ai.java:4432，第一行
   //     `int n2 = readByte(); if (n2 != 12) return 255;`（ai.java:4438-4440）

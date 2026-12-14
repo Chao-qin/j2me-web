@@ -2621,3 +2621,22 @@ matchOrderWithListing(buyer, seller, listing, order):
   （内容 `catalogs.synth`）；`ce type15 e=6 && i in 4000..4499 && f==0` 走
   `forge.craftSynth`（扣材料/三币 → 产出，不走静默作用域）。
 - 内容包新增：大还丹(20003) = 金创药×2 + 200 金；锻造师 8206 增加「炼金」窗口 (4001)。
+
+## 四十四、世界大战自动结算与收益
+
+- 时间线（`social.js`）：`pending → prep（24h）→ battle（1h）→ settled`。
+  `advanceWars(now)` 在 `battle` 且 `now > battleEndsAt` 时**自动结算**；
+  `handleHeartbeat` 每次心跳推进一次（没人看战报也会结算）。
+- 胜负：国力 = 国库 + 成员数×100；高者胜，平局防守方胜。
+- 收益：胜方国库 `+= 储备金 + 败方国库 20%（战利品）`，败方国库扣除战利品；
+  `war.report` 记录 `reserveGold/spoils/payout/winnerNationName/loserNationName`，
+  并写入 `liveops.state.warReports`（保留最近 200 条）。
+- 客户端可见：
+  - 双方成员收到 `xalter` 系统通知（`push.notify`，r13/heartbeat 尾部）；
+  - `r=27 type=2`（战斗详情→观战）在活跃战况后追加已结算行：
+    `[胜方名, "胜方 胜 败方", "+奖励金币"]`。
+- 真机/HTTP（pid 24 / 测试国 vs 联调国，储备 5000，宣战时间回拨 25h）：
+  - 宣战后 `treasury 46400 → 41400`（冻结储备）；
+  - 到点后 `/api/nations/wars` 返回 `state=settled`、`payout=5000`，
+    国库回到 `46400`；
+  - `r=27 type=2` 返回 `['测试国', '测试国 胜 联调国', '+5000']`。
