@@ -22,6 +22,7 @@ import * as skills from './skills.js';
 import * as bestiary from './bestiary.js';
 import * as achievements from './achievements.js';
 import * as mercenary from './mercenary.js';
+import * as forge from './forge.js';
 import { battlePermits, battlePermitMode } from './battlePermit.js';
 import { pvpPending } from './pvpPending.js';
 import { sessionBindings } from './sessionBinding.js';
@@ -2134,6 +2135,13 @@ export function handleList23(params) {
 const lastBattleLog = new Map();
 export function battleLogOf(pid) {
   return lastBattleLog.get(String(pid)) || null;
+}
+
+// r=108 锻造列表（ai.d(byte[]) @ ai.java:4027 → cc(169)「锻造物品」）
+// 客户端：NPC 窗口码 4800..4899 → ai.x(code) = r=108&shop=<code>（bi.java:5816/7232）。
+// 行 = bu(成品) + 3 组材料(aj/ak/al …) + 三币价格 as/at/au；状态必须 >0 才开窗。
+export function handleForgeList() {
+  return merchantListResponse(108, forge.recipeRows());
 }
 
 // r=27 战报（ai.r() @ ai.java:3961）

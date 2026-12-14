@@ -19,6 +19,7 @@ import * as shop from './shop.js';
 import * as push from './push.js';
 import * as social from './social.js';
 import * as skills from './skills.js';
+import * as forge from './forge.js';
 import * as attr from './attr.js';
 import { ID as ATTR_ID } from './powers.js';
 
@@ -231,10 +232,22 @@ export function dispatchCommands(player, commands = [], deps = {}) {
         result = legacyAction(player, Number(f.e), Number(f.f ?? f.j ?? 0), deps);
       }
     } else if (type === 15) {
-      // ★ 客户端在发这条之前已经本地扣了三币、本地加了物品（ce.java:1446-1471），
-      //   所以整个处理放进静默作用域：只落服务端账本，不回推 xalter_money* / ce type14，
-      //   否则会双扣 + 双加一件。
       const code = Number(f.e);
+      // ★ 锻造（e=7）不在静默作用域：客户端只做「材料是否够」的本地判断，
+      //   真正的扣材料/扣钱/产出都由服务端做，必须把增量推回客户端。
+      //   证据：bi.java:17682 `ce.b((byte)7, 0, ai.u, ai.M, n2, pid)`。
+      if (code === 7) {
+        result = forge.craft(player, Number(f.j ?? 0));
+        if (result?.ok) {
+          items.syncPlayerRows(player);
+          if (deps.persist) deps.persist(player);
+        }
+        results.push({ type, ...result });
+        continue;
+      }
+      // ★ 其余 type15：客户端在发这条之前已经本地扣了三币、本地加了物品
+      //   （ce.java:1446-1471），所以放进静默作用域：只落服务端账本，
+      //   不回推 xalter_money* / ce type14，否则会双扣 + 双加一件。
       const id = Number(f.j ?? 0) || 0;
       const amount = Math.max(1, Number(f.f) || 1);
       result = push.inSilence(player.id, () => {
