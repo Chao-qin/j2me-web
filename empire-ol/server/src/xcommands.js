@@ -363,10 +363,20 @@ export function dispatchXCommand(player, raw, deps = {}) {
       result = farm.harvest(player, num(args[0]));
       break;
     }
-    case 'xfarmupgrade':
-    case 'xfarmguarder':
+    case 'xfarmupgrade': {
+      result = farm.upgrade(player, num(args[0]), num(args[1]) || 1);
+      break;
+    }
+    case 'xfarmguarder': {
+      result = farm.hireGuard(player, num(args[0]) || 1);
+      break;
+    }
     case 'xfarmsteal': {
-      result = { ok: false, reason: 'unsupported', command: name };
+      const ownerId = Number(player.farmVisitOwner || 0);
+      const owner = ownerId ? deps.resolvePlayer?.(String(ownerId)) : null;
+      result = owner
+        ? farm.steal(player, owner, num(args[0]))
+        : { ok: false, reason: 'no_farm_visit' };
       break;
     }
 

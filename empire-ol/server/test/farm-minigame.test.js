@@ -1,0 +1,105 @@
+// 农场玩法：升级（积分/道具）、雇守卫、偷菜（xfarmupgrade/xfarmguarder/xfarmsteal）。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { accounts } from '../src/handlers.js';
+import * as farm from '../src/farm.js';
+import * as items from '../src/items.js';
+import { dispatchXCommand } from '../src/xcommands.js';
+
+function newPlayer(tag = 'farm') {
+  const t = `${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const p = accounts.createPlayer(`uid-${t}`, `农${t.slice(-6)}`, {}).player;
+  const r = farm.create(p, 1);
+  assert.equal(r.ok, true);
+  return p;
+}
+
+function readyAll(p) {
+  for (const b of p.farm.buildings) { b.state = 'growing'; b.endAt = Date.now() - 1000; }
+}
+
+const deps = () => ({ resolvePlayer: id => accounts.findPlayer(String(id)), players: accounts.state.players || [] });
+
+test('农场升级：积分（mode1）与矿洞水晶（mode2）', () => {
+  const p = newPlayer('up');
+  p.farm.points = 500;
+  const r1 = farm.upgrade(p, 0, 1);
+  assert.equal(r1.ok, true, JSON.stringify(r1));
+  assert.equal(p.farm.buildings[0].level, 2);
+  assert.equal(p.farm.points, 400, '扣 100 农场点');
+
+  items.addItem(p, farm.FARM_UPGRADE_ITEM, 5);
+  const r2 = farm.upgrade(p, 0, 2);
+  assert.equal(r2.ok, true, JSON.stringify(r2));
+  assert.equal(p.farm.buildings[0].level, 3);
+  const row = items.findInBagByDefId(p, farm.FARM_UPGRADE_ITEM);
+  assert.equal(Number(row.count), 3, '等级 2 → 消耗 2 个水晶');
+
+  const list = farm.listRows(p.farm);
+  assert.equal(list[0].u, 300, 'Mode1 积分需求 = 3 级 ×100');
+  assert.equal(list[0].v, 3, 'Mode2 道具需求 = 3 级 ×1');
+  assert.equal(list[0].w, '矿洞水晶');
+});
+
+test('农场守卫：扣积分、24 小时有效；积分不足失败', () => {
+  const p = newPlayer('guard');
+  p.farm.points = 1200;
+  const r = farm.hireGuard(p, 1);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(p.farm.points, 200);
+  assert.equal(p.farm.guard.name, '初级守卫');
+  assert.ok(p.farm.guard.expiresAt - Date.now() > 23 * 3600_000);
+  assert.equal(farm.hireGuard(p, 4).reason, 'insufficient_points');
+});
+
+test('偷菜：无守卫可偷；守卫需按等级击败；自己的农场不可偷', () => {
+  const owner = newPlayer('steal-owner');
+  const thief = newPlayer('steal-thief');
+  thief.level = 2;
+  readyAll(owner);
+  const before = items.findInBagByDefId(thief, owner.farm.buildings[0].product.defId);
+  const ok = farm.steal(thief, owner, 0);
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+  assert.equal(owner.farm.buildings[0].state, 'idle');
+  const after = items.findInBagByDefId(thief, ok.defId);
+  assert.ok(after, '偷到的产物进背包');
+  assert.ok(Number(after.count) >= Number(before?.count ?? 0) + ok.count);
+
+  // 守卫：2 级小偷 20 伤害 < 初级守卫 40 HP → 失败并留残血
+  owner.farm.points = 1000;
+  farm.hireGuard(owner, 1);
+  readyAll(owner);
+  const fail = farm.steal(thief, owner, 0);
+  assert.equal(fail.ok, false);
+  assert.equal(fail.reason, 'guard');
+  assert.equal(owner.farm.guard.hp, 20);
+  // 4 级 40 伤害 → 击败守卫并偷到
+  thief.level = 4;
+  const win = farm.steal(thief, owner, 0);
+  assert.equal(win.ok, true, JSON.stringify(win));
+  assert.equal(owner.farm.guard, null);
+
+  const own = farm.steal(owner, owner, 0);
+  assert.equal(own.reason, 'own_farm');
+});
+
+test('xfarm* 命令：upgrade/guarder/steal 走聊天命令通道', () => {
+  const owner = newPlayer('cmd-owner');
+  const thief = newPlayer('cmd-thief');
+  owner.farm.points = 3000;
+  readyAll(owner);
+
+  assert.equal(dispatchXCommand(owner, 'xfarmupgrade 0 1', deps()).result.ok, true);
+  assert.equal(dispatchXCommand(owner, 'xfarmguarder 1', deps()).result.ok, true);
+  assert.equal(owner.farm.guard.type, 1);
+
+  thief.farmVisitOwner = Number(owner.id);
+  thief.level = 99;
+  const stolen = dispatchXCommand(thief, 'xfarmsteal 0', deps()).result;
+  assert.equal(stolen.ok, true, JSON.stringify(stolen));
+  assert.equal(owner.farm.guard, null, '守卫被击败');
+
+  // 未进入他人农场时不可偷
+  thief.farmVisitOwner = 0;
+  assert.equal(dispatchXCommand(thief, 'xfarmsteal 1', deps()).result.reason, 'no_farm_visit');
+});
