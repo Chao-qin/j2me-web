@@ -14,15 +14,22 @@
 //   bi.java:11555     确认框 195 → `xrentplayer <sid> <sk1> <lv1> <sk2> <lv2> <金> <银> <铜> <介绍>`
 //   bi.java:11589     我的佣兵窗口 196 → `xremovesoldier <sid>`
 //
-// 数据：player.mercenaries = [{ sid, name, level, klass, race, gender, hp/maxHp, mp/maxMp,
-//        skills:[id…], rent, expiresAt, intro, at }]
-// 说明：本轮完成「列表 → 租用/解雇 → 状态落库」。佣兵作为战斗随从（r13 bit8 的 bJ）
-//       还没下发，客户端里会显示「Not played」。
+// 数据：player.mercenaries = [{ sid, eid, name, level, klass, race, gender, face,
+//        bz, bA, by, hp/maxHp, mp/maxMp, skills:[id…], rent, expiresAt, intro, at, active }]
+//
+// 出战（r13 bit8）：客户端 ai.g() @ ai.java:686 用 bx.bF 组装 ai.g.bJ：
+//   bF == bk 的实体是队长，其它 bF 指向队长的实体进 bJ；窗口 e 的
+//   `e.b(bv)` @ e.java:88 再按 **bk == bv.bk** 判断显示 Play / Not played。
+//   所以佣兵实体必须以 r=45 行里的 id (= eid) 下发，且 eid >= 1000
+//   （ai.g() 只处理 bk >= 1000 的实体），bF = 主人 pid。
 
 import * as economy from './economy.js';
 import * as skills from './skills.js';
 
 export const MAX_MERCENARIES = 3;
+// 佣兵实体 id 基址：必须 >=1000（ai.java:692 跳过 bk<1000），
+// 且不应和真实角色 pid 撞号。1000000 + owner*10 + n 对现有账号足够。
+const EID_BASE = 1_000_000;
 const RENT_MINUTES = 180;
 const TAX_PERCENT = 10;
 
@@ -32,6 +39,17 @@ function listOf(player) {
   const now = Date.now();
   // 过期自动回收（与租期一致，客户端窗口显示剩余时间）
   player.mercenaries = player.mercenaries.filter(m => m && Number(m.expiresAt || 0) > now);
+  // 老存档没有 eid：按主人 pid + 槽位补一个稳定 id（客户端 bJ 需要 >=1000）
+  const ownerId = Number(player.id) || 0;
+  const used = new Set(player.mercenaries.map(m => Number(m.eid)).filter(n => n > 0));
+  for (let i = 0; i < player.mercenaries.length; i++) {
+    const m = player.mercenaries[i];
+    if (Number(m.eid) > 0) continue;
+    let id = EID_BASE + ownerId * 10 + i;
+    while (used.has(id)) id++;
+    m.eid = id;
+    used.add(id);
+  }
   return player.mercenaries;
 }
 
@@ -44,7 +62,10 @@ export function rentPriceOf(target) {
 /** r=45 type=1：我的佣兵（窗口 e，bv 行）。 */
 export function listHired(player) {
   return listOf(player).map(m => ({
-    id: Number(m.sid) || 0,
+    // ★ 行 id 用实体 id（eid），客户端窗口 e 用它和 ai.g.bJ 的 bx.bk 对比；
+    //   命令（xsoldierjoin/remove）回传的也是这个 id，服务端两种 id 都认。
+    id: Number(m.eid) || Number(m.sid) || 0,
+    sid: String(m.sid || ''),
     name: String(m.name || ''),
     level: Number(m.level) || 1,
     klass: Number(m.klass) || 0,
@@ -126,13 +147,23 @@ export function rent(player, target, args = []) {
   const sk2 = Number(args[3]) || 0;
   const picked = [sk1, sk2].filter(id => id > 0);
   const learned = skills.learnedOf(target).map(s => Number(s.id)).filter(Boolean);
+  const ownerId = Number(player.id) || 0;
+  const used = new Set(hired.map(m => Number(m.eid)).filter(n => n > 0));
+  let eid = EID_BASE + ownerId * 10 + hired.length;
+  while (used.has(eid)) eid++;
   const row = {
     sid,
+    eid,
     name: String(target.name || ''),
     level: Number(target.level) || 1,
     klass: Number(target.klass) || 0,
     race: Number(target.race) || 0,
     gender: Number(target.gender) || 0,
+    // 外观快照：r13 bit8 用 bz/bA/face 画同一个角色模型
+    face: Number(target.face) || 0,
+    bz: Number(target.bz) || 0,
+    bA: Number(target.bA) || 0,
+    by: Number(target.by) || 0,
     hp: Number(target.hp) || 100,
     maxHp: Math.max(Number(target.hp) || 100, Number(target.maxHp) || 100),
     mp: Number(target.mp) || 0,
@@ -147,23 +178,61 @@ export function rent(player, target, args = []) {
   return { ok: true, sid, cost, mercenaries: listHired(player), expiresAt: row.expiresAt };
 }
 
+function findHired(player, id) {
+  const key = String(id ?? '');
+  return listOf(player).find(m => String(m.sid) === key || String(m.eid) === key) || null;
+}
+
 /** xsoldierjoin / xsoldierkick：佣兵出战/离队（窗口 e，bi.java:11360/11366）。 */
 export function setActive(player, sid, active) {
   if (!player) return { ok: false, reason: 'no_player' };
-  const id = String(sid ?? '');
-  const row = listOf(player).find(m => String(m.sid) === id);
-  if (!row) return { ok: false, reason: 'not_hired', sid: id };
+  const row = findHired(player, sid);
+  if (!row) return { ok: false, reason: 'not_hired', sid: String(sid ?? '') };
   row.active = !!active;
-  return { ok: true, sid: id, active: row.active, name: row.name };
+  return { ok: true, sid: String(row.sid), eid: row.eid, active: row.active, name: row.name };
+}
+
+/**
+ * r13 bit8 的佣兵实体（只给主人自己看）。
+ * @param {object} player 主人
+ * @param {{x:number,y:number,width:number,height:number}} pos 主人格坐标
+ * @param {(sid:string)=>object|null} resolve 目标角色（补外观/名字）
+ */
+export function entityRows(player, pos = {}, resolve = () => null) {
+  if (!player) return [];
+  const rows = [];
+  listOf(player).forEach((m, i) => {
+    if (!m.active) return;
+    const t = resolve(String(m.sid)) || {};
+    const x = Math.max(0, Math.min(Number(pos.x) || 0, (Number(pos.width) || 16) - 1));
+    // 站在主人右边一格（越界则站主人格），心跳每次重发，跟随主人移动
+    const ex = Math.max(0, Math.min(x + 1, (Number(pos.width) || 16) - 1));
+    rows.push({
+      id: Number(m.eid) || (EID_BASE + (Number(player.id) || 0) * 10 + i),
+      bF: Number(player.id) || 0,     // ★ 队长 pid → 客户端把佣兵放进 ai.g.bJ
+      name: String(m.name || t.name || ''),
+      level: Number(m.level) || Number(t.level) || 1,
+      klass: Number(m.klass ?? t.klass) || 0,
+      race: Number(m.race ?? t.race) || 0,
+      gender: Number(m.gender ?? t.gender) || 0,
+      face: Number(m.face ?? t.face) || 0,
+      bz: Number(m.bz ?? t.bz) || 0,
+      bA: Number(m.bA ?? t.bA) || 0,
+      by: Number(m.by ?? t.by) || 0,
+      x: ex,
+      y: Math.max(0, Math.min(Number(pos.y) || 0, (Number(pos.height) || 12) - 1)),
+    });
+  });
+  return rows;
 }
 
 /** xremovesoldier <sid>：解雇（窗口 196）。 */
 export function remove(player, sid) {
   if (!player) return { ok: false, reason: 'no_player' };
-  const id = String(sid ?? '');
+  const key = String(sid ?? '');
   const hired = listOf(player);
   const before = hired.length;
-  player.mercenaries = hired.filter(m => String(m.sid) !== id);
-  if (player.mercenaries.length === before) return { ok: false, reason: 'not_hired', sid: id };
-  return { ok: true, sid: id, mercenaries: listHired(player) };
+  player.mercenaries = hired.filter(m => String(m.sid) !== key && String(m.eid) !== key);
+  if (player.mercenaries.length === before) return { ok: false, reason: 'not_hired', sid: key };
+  return { ok: true, sid: key, mercenaries: listHired(player) };
 }

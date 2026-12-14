@@ -136,12 +136,13 @@ test('handleMercenary 返回真实租用的佣兵（r=45 行，窗口 e）', () 
   assert.equal(got.head, 45);
   assert.equal(got.consumed, buf.length);
   assert.equal(got.rows.length, 1);
-  assert.equal(got.rows[0].bk, Number(b.id));
+  assert.ok(got.rows[0].bk >= 1000, 'bk = 佣兵实体 id（客户端窗口 e 用它匹配 bJ）');
+  assert.notEqual(got.rows[0].bk, Number(b.id));
   assert.equal(got.rows[0].bl, b.name);
   assert.ok(got.rows[0].bw >= 1, '等级');
   assert.ok(got.rows[0].aa >= 0, '剩余租期（分钟）');
   // 解雇后回到空列表
-  dispatchXCommand(a, `xremovesoldier ${b.id}`, deps);
+  dispatchXCommand(a, `xremovesoldier ${got.rows[0].bk}`, deps);
   const empty = parseR45(handleMercenary({ r: '45', pid: String(a.id), map: '1' }));
   assert.equal(empty.rows.length, 0);
 });
