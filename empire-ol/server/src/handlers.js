@@ -2181,9 +2181,12 @@ export function handleBattleReport(params = {}) {
     const rows = nations.map((n, i) => {
       const map = maps[i % Math.max(1, maps.length)] || {};
       const entry = map.entry || map.spawn || { x: 48, y: 48 };
+      // 归属读 social 的 strongholdOwners：被国战夺取后显示占领国名称。
+      const owner = social.strongholdOwnerOf(n.id);
+      const ownerName = social.listNations().find(x => String(x.id) === owner)?.name || n.name || '';
       return [
         `${map.name || '王城'}据点`,
-        n.name || '',
+        ownerName,
         `${Math.floor((Number(entry.x) || 48) / 24)},${Math.floor((Number(entry.y) || 48) / 24)}`,
       ];
     });
