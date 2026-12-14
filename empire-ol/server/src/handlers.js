@@ -1,6 +1,6 @@
 // 协议 handler 实现。每个 handler 的证据写在注释里，指向 decompiled/*.java 行号。
 // 原则：只返回源码证据支持的字节结构，不猜字段值。
-import { loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, petFusionResponse, bvListResponse, simplePlayerListResponse, searchListResponse, playerDetailListResponse, worldWarNationListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, rankRowsResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationBuildingResponse, nationInfoResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, mercenaryDetailResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse, packText, packFaceCoords, questFlagSegment, questListSegment, missionSegment, ceMissionCommand, ceMissionProgress, ceBagAdd, ceHandshakeCommand, cePositionCommand, heartbeatCommands, ceTeamInviteCommand, ceNationInviteCommand } from './protocol.js';
+import { loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, petFusionResponse, bvListResponse, simplePlayerListResponse, warListResponse, playerDetailListResponse, worldWarNationListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, rankRowsResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationBuildingResponse, nationInfoResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, mercenaryDetailResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse, packText, packFaceCoords, questFlagSegment, questListSegment, missionSegment, ceMissionCommand, ceMissionProgress, ceBagAdd, ceHandshakeCommand, cePositionCommand, heartbeatCommands, ceTeamInviteCommand, ceNationInviteCommand } from './protocol.js';
 import gameStrings from './game-strings.json' with { type: 'json' };
 import { branding, applyBrandText } from './branding.js';
 import { AccountStore } from './accounts.js';
@@ -46,6 +46,7 @@ import * as rankings from './rankings.js';
 import * as xcommands from './xcommands.js';
 import * as chat from './chat.js';
 import * as push from './push.js';
+import { issueCaptcha, verifyCaptcha } from './captcha.js';
 import { grantGold, goldOf, moneyOf } from './economy.js';
 import { consumeResetCode } from './recovery.js';
 
@@ -265,9 +266,18 @@ export function handleMainLogin(params, ctx = {}) {
 }
 
 // p 列表（r=25 玩家搜索，证据 ai.q(byte[],Vector) @ ai.java:3869）
-export function handlePList(params) {
-  const m = world.getMap(1);
-  return searchListResponse(m?.playerSearch || []);
+export function handlePList(params = {}) {
+  // ★ r=25 不是玩家搜索，而是「国战列表」：`ai.t()`（ai.java:1609）→
+  //   bi.java:6904 case 25 → `b(Vector)` 渲染 p 行（bi.java:6727-6771）。
+  //   旧的 playerSearch 会让窗口 25 显示一批与国战无关的玩家。
+  const battlefieldOf = nation => {
+    const maps = (world.allMaps?.() || []).filter(x => Number(x.id) > 0);
+    const nations = social.listNations();
+    const idx = nations.findIndex(x => String(x.id) === String(nation.id));
+    const map = maps[idx % Math.max(1, maps.length)] || {};
+    return `${map.name || '王城'}据点`;
+  };
+  return warListResponse(social.warListRows({ battlefieldOf }));
 }
 
 // r=26 世界大战国家列表（ai.c(byte[]) @ ai.java:3919 → p；窗口 ad(127)）
@@ -3508,7 +3518,8 @@ export function handleRemovePlayer(params = {}, ctx = {}) {
 
 // r=69 注册验证码/辅助数据（ai.b(byte[],Vector,StringBuffer) @6314）
 export function handleCaptcha(params = {}) {
-  return captchaResponse(Buffer.alloc(0));
+  const { png } = issueCaptcha(String(params.pid ?? '0'));
+  return captchaResponse(png);
 }
 
 // r=91 活动/任务窗口（ai.a(byte[],Vector) @1702 → cq / ah）
@@ -3684,47 +3695,58 @@ export function handleVersionCheck() {
 //   op=1 改密（opwd → pwd）  op=2 改角色名（cn）
 //   op=3 找回验证码确认       op=4 用验证码重置密码（由 HTTP /api/auth/reset 发码）
 // 错误包与客户端 ai.h 解析器一致：[68][i16 status][i32][UTF msg]。
+// r=68 账号操作（注册账号 / 设角色名 / 设密码）
+//
+// 客户端证据：
+//   ai.java:1685  请求 `r=68&op=&pid=&un=&oun=&pwd=&opwd=&cn=&acode=`
+//   ai.java:4299  响应 `[68][u8 op][i16 status][UTF value]`：
+//                 op=1 → ac=value、op=2 → 角色名=value、op=4 → ad=value
+//   bi.java:1995  注册流程：ai.ae==1 先请求 r=69 验证码图片
+//   bi.java:4340  op=1 提交账号+验证码；op=2 提交角色名；op=4 提交密码
 export function handleAccountOp(params = {}, ctx = {}) {
   const op = Number.parseInt(params.op ?? '0', 10) || 0;
   const pid = String(params.pid ?? '0');
-  const un = String(params.un ?? params.oun ?? '');
+  const player = accounts.findPlayer(pid);
   const tokenRec = ctx.token ? sessionTokens.verify(ctx.token) : null;
-  const acc = un ? accounts.findByName(un) : (tokenRec ? accounts.findAccountByUid(tokenRec.uid) : null);
+  const uid = player?.uid || tokenRec?.uid || '';
+  const un = String(params.un ?? params.oun ?? '').trim();
+  const acc = un ? accounts.findByName(un) : (uid ? accounts.findAccountByUid(uid) : null);
 
   if (op === 1) {
-    if (!acc) return accountOpError(-105, '账号不存在');
-    const r = accounts.changePassword(accNameOf(acc), String(params.opwd ?? ''), String(params.pwd ?? ''));
-    if (!r.ok) return accountOpError(r.code ?? -1, r.error || '改密失败');
-    return accountOpResponse();
+    // 注册账号：游客账号升级为实名账号（验证码由 r=69 下发）
+    if (!player) return accountOpError(op, -104, '角色不存在');
+    if (!verifyCaptcha(pid, params.acode)) return accountOpError(op, -111, '验证码错误或已过期');
+    if (un.length < 3) return accountOpError(op, -107, '账号至少 3 位');
+    const r = accounts.registerAccountName(uid, un);
+    if (!r.ok) return accountOpError(op, r.code ?? -1, r.error || '注册失败');
+    return accountOpResponse(op, r.un);
   }
   if (op === 2) {
-    const p = accounts.findPlayer(pid);
-    if (!p) return accountOpError(-104, '角色不存在');
-    if (!acc) return accountOpError(-110, '缺少会话凭据');
-    if (String(acc.uid) !== String(p.uid)) return accountOpError(-113, '无权修改该角色');
-    const r = accounts.renamePlayer(pid, String(params.cn ?? ''));
-    if (!r.ok) return accountOpError(r.code ?? -1, r.error || '改名失败');
-    return accountOpResponse();
+    // 设角色名：注册流程第 2 步（renamePlayer 会校验重名）
+    if (!player) return accountOpError(op, -104, '角色不存在');
+    const name = String(params.cn ?? '');
+    const r = accounts.renamePlayer(pid, name);
+    if (!r.ok) return accountOpError(op, r.code ?? -1, r.error || '改名失败');
+    return accountOpResponse(op, name.trim());
   }
   if (op === 3) {
-    return accountOpResponse();
+    return accountOpResponse(op, '');
   }
   if (op === 4) {
-    if (!acc) return accountOpError(-105, '账号不存在');
+    // 设密码：注册流程第 3 步；也用于登录后按当前会话改密。
     const pwd = String(params.pwd ?? '');
-    if (!pwd || pwd.length < 4) return accountOpError(-106, '新密码至少 4 位');
-    if (!consumeResetCode(un, String(params.acode ?? ''))) {
-      return accountOpError(-110, '验证码错误或已过期');
-    }
-    const r = accounts.resetPassword(un, pwd);
-    if (!r.ok) return accountOpError(r.code ?? -1, r.error || '重置失败');
-    return accountOpResponse();
+    if (!pwd || pwd.length < 4) return accountOpError(op, -106, '新密码至少 4 位');
+    if (!acc) return accountOpError(op, -105, '账号不存在');
+    const name = accNameOf(acc);
+    const r = accounts.resetPassword(name, pwd);
+    if (!r.ok) return accountOpError(op, r.code ?? -1, r.error || '设置密码失败');
+    return accountOpResponse(op, pwd);
   }
-  return accountOpResponse();
+  return accountOpResponse(op, '');
 }
 
-function accountOpError(code, msg) {
-  return Buffer.concat([u8(68), i16(code), i32(0), utf(String(msg || ''))]);
+function accountOpError(op, code, msg) {
+  return Buffer.concat([u8(68), u8(op & 0xff), i16(code), utf(String(msg || ''))]);
 }
 
 function accNameOf(acc) {

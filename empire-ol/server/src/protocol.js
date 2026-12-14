@@ -1271,14 +1271,16 @@ export function mercenaryDetailResponse(d = {}) {
 // [u8 25][i16 n] + 每条: a(i32) m(i32) i(UTF) n(i32) e(UTF) d(UTF)
 //                       j k l (i32×3) h(UTF) o(i32) bl(bool→r=1)
 // 注意：这里 count 前**没有** <0 判错误分支（与 r=26 不同）
-export function searchListResponse(rows = []) {
-  const parts = [u8(25), i16(rows.length)];
+// r=25「国战列表」（ai.q(byte[],Vector) @ ai.java:3869）：p 行 + 末位 bool。
+// 字段顺序必须与 p 类一致：a/m/i/n/e/d/j/k/l/h/o/bl（窗口中列 = d/i/e）。
+export function warListResponse(rows = []) {
+  const parts = [u8(25), i16(Math.min(rows.length, 32767))];
   for (const r of rows) {
     parts.push(
       i32(r.a ?? 0), i32(r.m ?? 0), utf(r.i ?? ''), i32(r.n ?? 0),
       utf(r.e ?? ''), utf(r.d ?? ''),
       i32(r.j ?? 0), i32(r.k ?? 0), i32(r.l ?? 0),
-      utf(r.h ?? ''), i32(r.o ?? 0),
+      utf(r.h ?? ''), i32(r.o ?? -1),
       u8(r.bl ? 1 : 0),
     );
   }
@@ -2019,12 +2021,12 @@ export function versionCheckResponse(bb = '', bc = '') {
 // 最小成功结构（by2=1、s3=0 → 解析器最后 return 11）：
 //   [68][i16 1][i32 丢弃][u8 by2][i16 s3][i32 n3][i32 n4][i16 s4=0]
 //   [背包 u8 0][u8 n5=0][i32 n5=0]
-export function accountOpResponse() {
-  return Buffer.concat([
-    u8(68), i16(1),
-    i32(0), u8(1), i16(0), i32(0), i32(0), i16(0),
-    u8(0), u8(0), i32(0),
-  ]);
+// r=68 账号操作回包（ai.h(byte[]) @ ai.java:4299）：
+//   [68][u8 op][i16 status][UTF value]
+// op=1 注册返回账号名、op=2 改名返回新角色名、op=4 设密返回新密码；
+// 客户端按这三个字段更新 ac/bl/ad，旧实现的 26 字节结构会被解析成乱码。
+export function accountOpResponse(op = 0, value = '') {
+  return Buffer.concat([u8(68), u8(op & 0xff), i16(1), utf(String(value ?? ''))]);
 }
 
 // ── r=90 地图切换（ai.b(byte[],Vector) @ ai.java:1770）──

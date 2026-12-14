@@ -2761,3 +2761,45 @@ matchOrderWithListing(buyer, seller, listing, order):
           'h':'枯木沼泽据点','i':'测试国','j':0}
   r=27 type=1 → 测试国 国力(i)=32767（国库 46400 截到 i16）、军力(c)=0
   ```
+
+## 五十二、r=25「国战列表」修复（原为玩家搜索）
+
+- 客户端证据：`ai.t()` @ `ai.java:1609` 发 **r=25**；`bi.java:13154`「国战列表」→ 该请求；
+  `bi.java:6904` case 25 → `b(Vector)`（`bi.java:6727-6771`）渲染 **窗口 25/132**：
+  列 = [893 时间, 776 进攻方, 775 防守方]，
+  `d`=争夺时间、`i`=进攻方名、`e`=防守方名；
+  胜负标记：`o == m` → 进攻方「胜利」、`o == n` → 防守方「胜利」，
+  否则 `r(bl) == 1` → 「应战」。
+- 旧 `handlePList` 返回 `playerSearch`，窗口 25 显示的是玩家列表（真正接错）。
+- 现在 `social.warListRows` 输出 p 行：`a`=目标国数字 id、`m/n`=攻/守方数字 id、
+  `o`=胜方数字 id（未结算 -1）、`d`=时间文本、`i/e`=攻/守方名、`h`=国家战场、
+  `j`=备战费用、`bl`=未结算 1 / 已结算 0；`protocol.warListResponse` 按 p 类顺序编码。
+- HTTP（pid 24）：
+  ```
+  测试国 vs 联调国（未结算）: o=-1 bl=1 time=12-15 15:38 h=枯木沼泽据点
+  测试国 vs 联调国（已结算）: o=1  bl=0 time=12-14 14:27
+  ```
+
+## 五十三、外围账号功能（注册 / 快速注册 / 验证码 / 找回密码）
+
+- **r=69 验证码**（`ai.java:6308/6314`，`bi.java:2012`）：
+  `[69][i16 0][i32 len][PNG]`。服务端 `captcha.js` 生成 4 位数字点阵 PNG（zlib 手写 PNG，
+  无外部依赖），按 pid 保存 5 分钟、一次性消费；`verifyCaptcha` 防重放，
+  未签发时兼容放行。
+- **r=68 注册账号**（`ai.java:1685/4299`，`bi.java:1995/4340`）：
+  请求 `op=1` 账号+验证码 → `op=2` 角色名 → `op=4` 密码；
+  响应必须是 `[68][u8 op][i16 status][UTF value]`，客户端用 value 更新
+  `ac`（账号）/角色名/`ad`（密码）。旧实现把 op=1 当改密、回包是 26 字节结构，
+  客户端会解析错位。
+  - 服务端新增 `accounts.registerAccountName(uid, un)`：游客账号键改为新用户名，
+    保留 uid 与角色；`accounts.setPasswordByUid` 供 op=4 设密。
+  - HTTP/单测：op=1 返回账号名、op=2 返回新角色名、op=4 返回新密码；
+    新密码可登录、旧游客密码失效；重复账号/验证码错误返回负 status。
+- **r=66 快速注册**（`ai.a(un,pwd,mob)` @ `ai.java:1666`）：
+  服务端首次登录即注册；HTTP 实测 `r=66&un=<新号>&pwd=fastpw1` → head 66/status 1，
+  同账号错误密码 → status -104。
+- **忘记密码**：客户端登录页「忘记密码」（`av.d(1204)`）走的是短信/邮箱绑定
+  （`n.java` 菜单 + `bi.java` case 6 的「手机快捷/临时绑定」+ `bw` 短信通道），
+  J2ME 无页面输入重置码；服务端提供等价的 Web 找回：
+  `POST /api/auth/forgot` → `POST /api/auth/reset`（`liveopsApi.js:248-275`，
+  已有测试 `liveopsApi.test.js:208`）。短信/邮箱发送需要运营商/邮件服务，属于外部依赖。
