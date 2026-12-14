@@ -145,3 +145,41 @@ test('任务图鉴完成度：done/claimed 计入', () => {
   const all = parseList(handleList23({ r: '23', pid: String(p.id), type: '1', page: '0' }));
   assert.equal(all.percent, Math.round(100 / ensureQuests().length), '完成度按已完成任务算');
 });
+test('图鉴过滤：stype=1 只看已完成、stype=2 只看未完成（b 仍为绝对下标）', () => {
+  const p = newPlayer('filter');
+  const groups = world.getMap(1).monsterGroups || [];
+  const g1 = groups.find(g => (g.members || []).length > 0);
+  assert.ok(g1);
+  bestiary.recordKill(p, { groups }, g1.id);
+  const doneIds = new Set((g1.members || []).map(x => Number(x.id)));
+
+  const all = parseList(handleList23({ r: '23', pid: String(p.id), type: '0', page: '0', stype: '0' }));
+  const done = parseList(handleList23({ r: '23', pid: String(p.id), type: '0', page: '0', stype: '1' }));
+  const undone = parseList(handleList23({ r: '23', pid: String(p.id), type: '0', page: '0', stype: '2' }));
+  assert.ok(done.rows.length < all.rows.length, '已完成应过滤掉未击杀');
+  assert.ok(undone.rows.length < all.rows.length, '未完成应过滤掉已击杀');
+  assert.equal(done.rows.length + undone.rows.length, all.rows.length, '两种过滤互补');
+  // b 仍是原始绝对下标：详情按 b 能查到正确怪物
+  for (const row of done.rows) {
+    const d = parseDetail(handleList23({ r: '24', pid: String(p.id), type: '0', bookid: String(row.b) }));
+    assert.ok(d.d.length > 0);
+  }
+  const doneNames = new Set(done.rows.map(r => r.d));
+  const monsters = world.getMap(1).monsterDefs;
+  for (const id of doneIds) {
+    const m = monsters.find(x => Number(x.id) === id);
+    if (m && doneNames.size) assert.ok(doneNames.has(m.name), `已完成应含 ${m.name}`);
+  }
+});
+
+test('任务图鉴过滤：stype=1/2 按完成状态过滤，b 保留绝对下标', () => {
+  const p = newPlayer('qfilter');
+  const quests = ensureQuests();
+  // 直接把第一条标记完成（quests.js 状态字段与 isQuestDone 同源）
+  if (typeof p.quests !== 'object' || !p.quests) p.quests = {};
+  p.quests[String(quests[0].id)] = { state: 'claimed' };
+  const done = parseList(handleList23({ r: '23', pid: String(p.id), type: '1', page: '0', stype: '1' }));
+  const undone = parseList(handleList23({ r: '23', pid: String(p.id), type: '1', page: '0', stype: '2' }));
+  assert.ok(done.rows.every(r => r.b === 0), '已完成只有第一条');
+  assert.ok(undone.rows.every(r => r.b !== 0), '未完成不含第一条');
+});

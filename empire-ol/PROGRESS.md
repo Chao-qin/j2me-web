@@ -1,5 +1,17 @@
 # 烬野 / Emberwild 逆向复活进度
 
+## 最新进展（2026-12-15 续 21：合并回归 + 剩余细节）
+
+- 修复 studio-v2 合并覆盖的路由：r26 世界大战、r77 摆摊、r108 锻造。
+- 恢复家园图 121 商城多分类（shopItemsFor 单 shop 回退 → 6 分类 + 时装）。
+- 修复 r=87 属性面板：内容无 attributes 时按角色属性下发 value/name，不再空包。
+- 补齐 r=93 部位过滤（av.x 分类 → 物品名关键字）与图鉴 stype 1/2 过滤。
+- 修正 protocol bit13/17 测试对内容顺序/partCode 的硬编码假设。
+- 全量 735 条（734 通过 + 1 PG 跳过）。
+
+---
+
+
 ## 最新进展（2026-12-15 续 20：忘记密码处置闭环）
 
 - 新增管理员重置密码 `POST /api/admin/account/reset`（审计 admin_account_reset）。
