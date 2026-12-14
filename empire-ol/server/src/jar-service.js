@@ -20,6 +20,8 @@ const ROOT = path.resolve(HERE, '../..');
 const CACHE_DIR = path.join(ROOT, 'server', '.cache');
 const SRC_JAR = process.env.EMPIRE_SRC_JAR
   || '/Users/huangqinchao/Downloads/empireonli_fzakjph5.jar';
+/** P2：创作台注入后的 JAR；存在时 /empire.jar 直接返回它。 */
+const ART_JAR = process.env.EMPIRE_ART_JAR || path.join(ROOT, 'server', '.data', 'art.jar');
 
 const built = new Map();   // hostAddr -> Buffer
 
@@ -116,6 +118,8 @@ function buildJar(hostAddr) {
 }
 
 export function getPatchedJar(hostHeader) {
+  // P2：创作台「启用」后的 JAR 优先；删除它即回到常规 patch 流程。
+  if (fs.existsSync(ART_JAR)) return fs.readFileSync(ART_JAR);
   // hostHeader 形如 "host.docker.internal:<port>" 或 "127.0.0.1:<port>"
   let hostAddr = (hostHeader || '').trim();
   if (!hostAddr) hostAddr = `127.0.0.1:${process.env.EMPIRE_SERVER_PORT || 18790}`;
@@ -137,4 +141,4 @@ export function getPatchedJar(hostHeader) {
   return buf;
 }
 
-export const JAR_INFO = { srcJar: SRC_JAR, cacheDir: CACHE_DIR };
+export const JAR_INFO = { srcJar: SRC_JAR, cacheDir: CACHE_DIR, artJar: ART_JAR };

@@ -36,11 +36,15 @@ const BUILTIN = [
 let DEFS = new Map(BUILTIN.map(q => [q.id, { ...q }]));
 
 export function setQuestDefs(list = []) {
+  // 内容表非空时以内容为准（删掉内置任务才真的会消失）；为空时保留内置示例任务。
   DEFS = new Map(BUILTIN.map(q => [q.id, { ...q }]));
-  for (const raw of list) {
-    const id = Number(raw?.id ?? 0);
-    if (!id) continue;
-    DEFS.set(id, { ...DEFS.get(id), ...raw, id });
+  if (Array.isArray(list) && list.length > 0) {
+    DEFS = new Map();
+    for (const raw of list) {
+      const id = Number(raw?.id ?? 0);
+      if (!id) continue;
+      DEFS.set(id, { ...DEFS.get(id), ...raw, id });
+    }
   }
   return DEFS.size;
 }

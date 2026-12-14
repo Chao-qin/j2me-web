@@ -209,6 +209,43 @@ export function validateContent(content) {
     for (const [i, po] of asArray(pl.portals).entries()) {
       if (!ids.map.has(intOr(po.targetMapId))) err(`${p}.placements.portals[${i}]`, `目标地图 ${po.targetMapId} 不存在`);
     }
+    // ★ 传送门必须保持可见、可踩：怪物与门同格时客户端会先触发战斗，
+    //   而且门的位置看起来像“站了一个战斗 NPC”，玩家根本找不到传送点。
+    const portalTiles = new Set(asArray(pl.portals).map(po => `${intOr(po.x)},${intOr(po.y)}`));
+    if (portalTiles.size) {
+      for (const [i, mo] of asArray(pl.mobs).entries()) {
+        if (portalTiles.has(`${intOr(mo.x)},${intOr(mo.y)}`)) {
+          err(`${p}.placements.mobs[${i}]`, `坐标 (${mo.x},${mo.y}) 与传送门同格，会挡住传送门`);
+        }
+      }
+      for (const [i, n] of asArray(pl.npcs).entries()) {
+        if (portalTiles.has(`${Math.floor(intOr(n.x) / 24)},${Math.floor(intOr(n.y) / 24)}`)) {
+          warn(`${p}.placements.npcs[${i}]`, 'NPC 与传送门同格，可能挡住门');
+        }
+      }
+    }
+    // sprite<=0 的 NPC 客户端不加载模型（bg=null），但 type>0 仍会画交互图标
+    // → 地图上只剩一个悬空图标。占位的空锚点不应摆进地图。
+    for (const [i, n] of asArray(pl.npcs).entries()) {
+      const npc = asArray(cat.npcs).find(x => idOf(x) === intOr(n.npcId ?? n.id));
+      if (!npc) continue;
+      const sp = intOr(npc.sprite ?? npc.modelId);
+      if (sp <= 0) {
+        err(`${p}.placements.npcs[${i}]`, `NPC ${npc.id} 的 sprite<=0，客户端画不出形象（只剩交互图标）`);
+      } else if (sp < 200) {
+        // 客户端 /ani 的 1..136 是道具/特效模型（火把、卷轴、刀光…），
+        // 人形/怪物模型在 200 以上。用错会出现“脚下一堆图标”。
+        warn(`${p}.placements.npcs[${i}]`, `NPC ${npc.id} 的 sprite=${sp} 属于道具/特效模型段，通常不是人形`);
+      }
+    }
+    for (const [i, o] of asArray(pl.objects).entries()) {
+      if (o.kind !== 'npc') continue;
+      const npc = asArray(cat.npcs).find(x => idOf(x) === intOr(o.refId));
+      if (!npc) continue;
+      if (intOr(npc.sprite ?? npc.modelId) <= 0) {
+        err(`${p}.placements.objects[${i}]`, `NPC ${npc.id} 的 sprite<=0，客户端画不出形象`);
+      }
+    }
   });
 
   const stats = {

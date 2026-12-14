@@ -44,16 +44,44 @@ export const TILE_CATALOG = [
 //   J2ME JAR 只有 /m/6k(45 张地面) + /ani/(182 条)，这些 sprite 是手游版才有。
 //   两套客户端的 /m/6k 与 /ani/0 完全相同，所以这些资源可直接用于我们的 J2ME 协议。
 export const PROP_CATALOG = [
-  { id: 9001, w: 88, h: 72,  kind: 'building', desc: '建筑群(风车+矿车) [spr 11163]', files: ['real_building.png'] },
-  { id: 9002, w: 48, h: 64,  kind: 'chest',    desc: '资源宝箱 [spr 11164]',         files: ['real_chest.png'] },
-  { id: 9003, w: 40, h: 46,  kind: 'castle',   desc: '城堡图标 [icon_castle]',       files: ['real_castle.png'] },
-  { id: 9004, w: 104,h: 80,  kind: 'gate',     desc: '金色传送门 [spr 11176，4 帧脉冲]', files: ['real_gate_1.png','real_gate_2.png','real_gate_3.png','real_gate_4.png'] },
-  { id: 9005, w: 90, h: 95,  kind: 'monster',  desc: '巨龙 [spr 18755]',             files: ['real_monster.png'] },
+  { id: 9001, w: 0, h: 0,  kind: 'sheet',    desc: '建筑部件图集（未合成）', files: [], unsupported: true },
+  { id: 9002, w: 24, h: 32,  kind: 'chest',    desc: '资源宝箱（绿色单帧）',         files: ['sprites/chest_green.png'] },
+  { id: 9003, w: 40, h: 46,  kind: 'castle',   desc: '城堡图标 [icon_castle]',       files: ['sprites/castle.png'] },
+  { id: 9004, w: 52, h: 80,  kind: 'gate',     desc: '金色传送门（左门单帧，4 帧脉冲）', files: ['sprites/gate_left_1.png','sprites/gate_left_2.png','sprites/gate_left_3.png','sprites/gate_left_4.png'] },
+  { id: 9005, w: 0, h: 0,  kind: 'sheet',    desc: '巨龙分件图集（未合成）',       files: [], unsupported: true },
   // 宝石四色：同一 ap id 的多帧（co.w[9006][1..4]），可用于闪烁动画
   { id: 9006, w: 14, h: 16,  kind: 'gem',      desc: '宝石(4色) [spr 513-516]',
-    files: ['real_gem_red.png', 'real_gem_green.png', 'real_gem_blue.png', 'real_gem_purple.png'] },
-  { id: 9007, w: 24, h: 24,  kind: 'npc',      desc: 'NPC 头像 [spr 6000]',          files: ['real_npc.png'] },
+    files: ['sprites/gem_red.png', 'sprites/gem_green.png', 'sprites/gem_blue.png', 'sprites/gem_purple.png'] },
+  { id: 9007, w: 24, h: 24,  kind: 'npc',      desc: 'NPC 头像 [spr 6000]',          files: ['sprites/npc_face.png'] },
 ];
+
+// ap 装饰的 ar 模型描述（单帧静态）。格式见 WorldStore.propArt 注释。
+// ★ 动作段是「段数 → 每段的帧数 → 每帧 4 字节」，少写中间的帧数会被读成
+//   n2=0（空动作）→ 模型存在但一帧都不画（inject-art 的 .spr 就踩了这个坑）。
+function apSpriteModel(frameId) {
+  return Buffer.from([
+    1,                                          // 帧组数
+    0, (frameId >> 8) & 0xff, frameId & 0xff,   // kind=0 + 子图 id（co.v/co.u 的 key）
+    1,                                          // 动作段数
+    1,                                          // 动作段 0 的帧数
+    0, 1, 0, 0,                                 // 组类型 0 / 帧号 1 / x=0 / y=0（每帧 4 字节）
+    1,                                          // 状态段数（ar.e 必须非空）
+    1, 0, 0, 0, 1,                              // 状态 1 条 + 4 字节（帧间隔 1）
+    0,                                          // 覆盖数
+  ]);
+}
+
+// 帧矩形表（.fr 同格式）：[帧数=1][flag=1][x=0][y=0][w][h]；w/h 取自 PNG IHDR。
+function apFrameTable(png) {
+  let w = 24, h = 24;
+  try {
+    if (png.length >= 24 && png.readUInt32BE(12) === 0x49484452) { // "IHDR"
+      w = png.readUInt32BE(16);
+      h = png.readUInt32BE(20);
+    }
+  } catch { /* 保持默认 */ }
+  return Buffer.from([1, 1, 0, 0, Math.min(255, w), Math.min(255, h)]);
+}
 
 // 默认地图：16x12 格，中央水塘 + 石板环 + 草地 + 花点
 function defaultMap() {
@@ -475,6 +503,7 @@ function denormalizeV2(content) {
         id: m.id, name: m.name,
         width: m.width, height: m.height, layers: m.layers ?? 1,
         tiles: m.tiles, grid: m.grid,
+        walk: m.walk,
         spawn: m.spawn || m.entry, entry: m.entry,
         mapX: m.world?.x ?? 0, mapY: m.world?.y ?? 0,
         levelMin: m.world?.levelMin ?? 1, levelMax: m.world?.levelMax ?? 10,
@@ -532,7 +561,7 @@ function denormalizeV2(content) {
           //   否则 attackGroupIds/windows 在真实内容包里根本不生效。
           const menu = npcMenuRows(d, cat);
           map.bas.push({
-            id: d.id, name: d.name, kind: 0, type: d.type ?? 0, x: tileOf(o.x), y: tileOf(o.y),
+            id: d.id, name: d.name, kind: 0, type: d.type ?? 0, x: Number(o.x) || 0, y: Number(o.y) || 0,
             b: 0, J: true, F: true, sprite: d.sprite,
             d: d.dialogue?.d ?? '', e: d.dialogue?.e ?? '', f: d.dialogue?.f ?? '', g: d.dialogue?.g ?? '',
             shopId: d.shopId, questIds: d.questIds || [], activityIds: d.activityIds || [],
@@ -543,7 +572,7 @@ function denormalizeV2(content) {
           if (!d) continue;
           map.bas.push({
             id: o.instanceId ?? d.id, name: d.name, kind: d.kind, type: d.type ?? 0,
-            x: tileOf(o.x), y: tileOf(o.y), b: d.b, J: true, F: true, sprite: d.sprite,
+            x: Number(o.x) || 0, y: Number(o.y) || 0, b: d.b, J: true, F: true, sprite: d.sprite,
             d: d.dialogue?.d ?? '', e: d.dialogue?.e ?? '', f: d.dialogue?.f ?? '', g: d.dialogue?.g ?? '',
             options: d.options || [], actions: d.actions || [], extra: [],
           });
@@ -695,6 +724,15 @@ export class WorldStore {
     return this.isV2 ? (this.content?.catalogs || null) : null;
   }
 
+  /** P0：热重载 world.json（创作台发布/回滚后调用），不重启进程。 */
+  reload() {
+    this.customProps = this.#loadCustomProps();
+    this.isV2 = false;
+    this.content = null;
+    this.state = this.#load();
+    return this.contentStats();
+  }
+
   questDefs() {
     return this.catalogs()?.quests || null;
   }
@@ -758,6 +796,8 @@ export class WorldStore {
     if (x < 0 || y < 0 || x >= w || y >= h) return false;
     const idx = map.grid?.[y]?.[x];
     if (idx == null) return false;
+    // P4：碰撞笔刷的显式覆盖优先；没有配置时才退回图块组 walk 语义。
+    if (Array.isArray(map.walk) && typeof map.walk[y]?.[x] === 'boolean') return map.walk[y][x];
     let base = 0;
     for (const t of (map.tiles || [])) {
       const count = (t.cols ?? 1) * (t.rows ?? 1);
@@ -834,7 +874,70 @@ export class WorldStore {
     return [...PROP_CATALOG, ...this.customProps];
   }
 
-  // 读取 ap 装饰的多帧 PNG（bit19 / ai.k 段下发用 → co.w[id][j]）
+  /**
+   * 场景 ap 列表 + 传送门 gate 兜底。
+   *
+   * 内容包 denormalizeV2 会给每个 portal 补 9004，但 PG/旧 world.json 里的
+   * 地图数据可能没补（服务端以 PG 为权威）。这里查询时再兜底一次：
+   * 只要地图上有 portal，就保证对应格有 gate 装饰，玩家踩上去能看到门。
+   */
+  mapProps(map) {
+    const props = [...(map?.props || [])];
+    for (const p of (map?.portals || [])) {
+      const gx = Number(p.x), gy = Number(p.y);
+      const has = props.some(pr => Number(pr.id) === 9004
+        && Number(pr.gx) === gx && Number(pr.gy) === gy);
+      if (!has) props.push({ id: 9004, gx, gy, frame: 1, anim: true });
+    }
+    return props;
+  }
+
+  /**
+   * ap 装饰的 ar 模型描述（ar.java:711 `a(DataInputStream,...)` 的字节格式）。
+   *
+   * ★ 过去 bit19 的 co.w[id][frame] 直接塞 PNG，客户端 `bo.a(8)` 会把它当成
+   *   ar 模型解析（先读 u8 帧组数、每组 u8 kind + i16 子图 id，再读动作段/
+   *   状态段/覆盖段），PNG 头对不上 → ap.j 保持 null → 传送门等装饰整栋不绘制。
+   *   这里按客户端格式发一份单帧静态模型：
+   *     [帧组数=1][kind=0][i16 子图id]
+   *     [动作段数=1][帧数=1][组类型=0, 帧号=1, x=0, y=0]
+   *     [状态段数=1][状态条数=1 + 4 字节]   ← ar.e 必须非空，否则 r.a() 直接 return
+   *     [覆盖数=0]
+   *   子图 id 同时出现在 bit19 第二段 co.v(帧矩形表)/co.u(PNG)。
+   */
+  propArt(map) {
+    const assetsDir = path.join(HERE, '..', 'assets');
+    // 只发场景里真正用到的帧：客户端 co.t 累计到 15000 字节会 co.e() 清空
+    // 全部装饰资源（co.java:212），把用不到的动画帧也发过去会提前触发。
+    const wanted = new Map();          // id -> Set(frame)
+    for (const p of this.mapProps(map)) {
+      const id = Number(p.id);
+      if (!wanted.has(id)) wanted.set(id, new Set());
+      wanted.get(id).add(Math.max(1, Number(p.frame) || 1));
+    }
+    const catalog = this.propCatalog();
+    const props = [];
+    const spriteArt = [];
+    let nextFrameId = 20000;           // i16 范围；避开角色/怪物模型 id
+    for (const [id, frameSet] of wanted) {
+      const entry = catalog.find(p => p.id === id);
+      if (!entry) continue;
+      const frames = [];
+      for (const frame of [...frameSet].sort((a, b) => a - b)) {
+        const file = (entry.files || [])[frame - 1];
+        let png;
+        try { png = fs.readFileSync(path.join(assetsDir, file)); } catch { continue; }
+        if (nextFrameId > 32760) break;
+        const frameId = nextFrameId++;
+        frames.push({ j: frame, model: apSpriteModel(frameId) });
+        spriteArt.push({ id: frameId, v: apFrameTable(png), u: png });
+      }
+      if (frames.length) props.push({ id, frames });
+    }
+    return { props, spriteArt };
+  }
+
+  // 读取 ap 装饰的多帧 PNG（旧接口；新代码用 propArt，PNG 不再进 co.w）
   propResources(map) {
     const assetsDir = path.join(HERE, '..', 'assets');
     const ids = [...new Set((map.props || []).map(p => Number(p.id)))];

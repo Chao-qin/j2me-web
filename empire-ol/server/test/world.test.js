@@ -23,7 +23,8 @@ test('瓦片目录含全部实测地面瓦片', () => {
   for (const id of [362, 399, 401, 407, 447, 491, 492, 516, 517]) {
     assert.ok(ids.includes(id), `缺瓦片 ${id}`);
   }
-  assert.ok(PROP_CATALOG.some(p => p.kind === 'building'));   // APK 实抽 sprite
+  assert.ok(PROP_CATALOG.some(p => p.kind === 'gate' && p.files.length === 4)); // 传送门 4 帧
+  assert.ok(PROP_CATALOG.some(p => p.unsupported && p.files.length === 0));  // 未切片图集不会直接画
   assert.ok(PROP_CATALOG.some(p => p.files.length > 1));      // 宝石多帧
 });
 

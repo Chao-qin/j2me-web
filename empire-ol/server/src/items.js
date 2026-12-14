@@ -589,9 +589,33 @@ export function equipRowsOf(player) {
       durability: row.durability,
       maxDurability: row.maxDurability,
       gemSlots: Array.isArray(row.gemSlots) ? [...row.gemSlots] : [],
+      // P3：时装/换装部件编码（8 bit），由装备定义显式配置。
+      partCode: Math.max(0, Math.min(255, Math.trunc(Number(def.partCode) || 0))),
     });
   }
   return rows;
+}
+
+/**
+ * P3：把已穿戴装备的 partCode 合成到 bz 高字节。
+ *
+ * bz = (partCode << 8) | baseModel。低字节必须保留原值（客户端用它选基础模型）；
+ * 高 2 位（bit30-31）是 face，和 bit8-15 不冲突。
+ * 只有一件装备能提供 partCode：按 r=40 的槽位顺序取第一个非 0。
+ */
+export function partCodeOf(player) {
+  const rows = equipRowsOf(player);
+  for (const slot of SLOTS) {
+    const row = rows.find(r => r.slot === SLOTS.indexOf(slot));
+    const pc = Math.trunc(Number(row?.partCode) || 0);
+    if (pc > 0) return pc & 0xff;
+  }
+  return 0;
+}
+
+/** 把 partCode 写入 bz 的 bit8-15，其他位原样保留。 */
+export function applyPartCode(bz, partCode) {
+  return ((Number(bz) || 0) & 0xffff00ff) | ((Math.trunc(Number(partCode) || 0) & 0xff) << 8);
 }
 
 export function slotLabel(slot) {

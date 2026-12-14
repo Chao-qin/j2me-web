@@ -35,6 +35,26 @@ function load() {
 }
 
 TABLE = load();
+const BUILTIN = { ...TABLE };
+
+/**
+ * 用内容包覆盖经验表（catalogs.levelCurve）。
+ * 未写的等级沿用内置 exp-table.json；空数组 = 恢复内置表。
+ */
+export function setExpTable(list = []) {
+  const next = { ...BUILTIN };
+  for (const raw of Array.isArray(list) ? list : []) {
+    const lv = Number(raw?.level);
+    const exp = Number(raw?.exp);
+    if (Number.isInteger(lv) && lv > 0 && Number.isFinite(exp) && exp > 0) next[lv] = Math.round(exp);
+  }
+  TABLE = next;
+  return Object.keys(TABLE).length;
+}
+
+export function builtinExpTable() {
+  return { ...BUILTIN };
+}
 
 export function hasTable() {
   return Object.keys(TABLE).length > 0;
