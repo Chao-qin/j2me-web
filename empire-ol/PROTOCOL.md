@@ -2823,3 +2823,14 @@ matchOrderWithListing(buyer, seller, listing, order):
   /api/admin/tickets → {title:'客服/举报',
     body:'HTTP ticket test\n附件/数量：gold:100, item1:1', status:'open'}
   ```
+
+## 五十五、忘记密码的处置闭环
+
+- 客户端登录页「忘记密码」只能走短信/邮箱绑定（见 §53），J2ME 内无重置码输入页；
+  私服没有短信/邮件网关时，实际处置路径是：
+  1. 玩家在游戏内「联系客服」提交「账号/密码问题」工单（r=21，→ GM 工单，见 §54）；
+  2. 客服核对身份后调用 **`POST /api/admin/account/reset`**（管理员 token）重置密码；
+  3. 审计记录 `admin_account_reset`。
+- 自助路径仍保留：`POST /api/auth/forgot` → `POST /api/auth/reset`
+  （`EMPIRE_SHOW_RESET_CODE=1` 时回验证码，生产应接短信/邮件网关）。
+- 测试：`liveopsApi.test.js` 新增「管理员重置账号密码」——旧密码失效、新密码可登录。
