@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Emberwild branding configuration",
+  "title": "King's Empire branding configuration",
   "type": "object",
   "required": ["schemaVersion", "id", "product", "studio", "legal", "theme", "assets", "client", "legacy"],
   "properties": {

@@ -89,6 +89,14 @@ export function ItemPage() {
     { title: '名称', dataIndex: 'name', width: 170, render: (v, _r, i) => <StrCell width={160} value={v} onChange={x => updateCatalog(c => { c.equipment[i].name = x; })} /> },
     { title: 'title', dataIndex: 'title', width: 180, render: (v, _r, i) => <StrCell width={170} value={v} onChange={x => updateCatalog(c => { c.equipment[i].title = x; })} /> },
     { title: 'level', dataIndex: 'level', width: 80, render: (v, _r, i) => <NumCell value={v ?? 0} onChange={x => updateCatalog(c => { c.equipment[i].level = x; })} /> },
+    {
+      title: 'partCode', dataIndex: 'partCode', width: 110,
+      render: (v, _r, i) => (
+        <NumCell value={v ?? 0} onChange={x => updateCatalog(c => {
+          c.equipment[i].partCode = x ? Math.max(0, Math.min(255, Math.trunc(x))) : undefined;
+        })} />
+      ),
+    },
     { title: 'gx', dataIndex: 'gx', width: 70, render: (v, _r, i) => <NumCell value={v ?? 0} onChange={x => updateCatalog(c => { c.equipment[i].gx = x; })} /> },
     { title: 'gy', dataIndex: 'gy', width: 70, render: (v, _r, i) => <NumCell value={v ?? 0} onChange={x => updateCatalog(c => { c.equipment[i].gy = x; })} /> },
     {
@@ -161,6 +169,10 @@ export function ItemPage() {
                   新增装备
                 </Button>
                 <Table size="small" rowKey="id" pagination={false} scroll={{ x: 'max-content' }} dataSource={catalog.equipment} columns={equipColumns} />
+                <InlineHint>
+                  partCode 是时装部件编码：`partCode = (group &lt;&lt; 2) | variant`，服务端写进 bz 高字节；
+                  0 = 不换装。多件装备同时带 partCode 时按武器 → 护甲 → 头盔 → 靴 → 戒指 → 项链取第一个。
+                </InlineHint>
               </>
             ),
           },

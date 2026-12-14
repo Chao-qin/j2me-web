@@ -2574,11 +2574,32 @@ const LEVEL_RANGES = [[0, 9], [10, 19], [20, 29], [30, 39], [40, 49], [50, 59], 
 
 /**
  * r=93 type=3 的四字节过滤（证据：av.x/u/v/w 的标签数组 @ av.java:1603-1606）。
- * 下标 0 = 「全部」；货币我们只支持金币，所以「银币/铜币」筛选必然为空。
- * 部位过滤暂不实现（av.x 的 38 个槽位名到 slot id 的映射未验证），只记录参数。
+ * 下标 0 = 「全部」；货币只支持金币，所以「银币/铜币」筛选必然为空。
+ * 部位：av.x 38 个分类标签（bu.e @ bu.java:582 按下标取 av.x[n]）；
+ * 内容包没有更细的子类型字段，用物品名关键字匹配（剑类单/双/双手共用「剑」）。
  */
-function matchesAuctionFilter(def = {}, f = [0, 0, 0, 0]) {
-  const [, qualityIdx, levelIdx, currencyIdx] = f;
+const AUCTION_CATEGORY = {
+  1: /护肩/, 2: /头盔|盔/, 3: /衣|袍|甲/, 4: /护腕|腕/, 5: /护符|符/,
+  6: /护腿|腿/, 7: /靴|鞋/, 8: /项链/, 9: /耳环/, 10: /戒指|戒/,
+  11: /盾/, 12: /剑/, 13: /剑/, 14: /剑/, 15: /斧/, 16: /斧/, 17: /斧/,
+  18: /刀/, 19: /刀/, 20: /刀/, 21: /长枪|长柄|戟|棍|矛/, 22: /弓/,
+  23: /吹管|笛|管/, 24: /副手|盾/, 25: /法杖|杖/, 26: /坐骑/, 27: /宠/,
+  28: /任务/, 29: /战斗/, 30: /道具|药|丹|草/, 31: /野外/, 32: /时装/,
+  33: /附魔卷轴|消除附魔/, 34: /材料|矿|晶|精华|核心|碎片|羽|铁/,
+  35: /农场/, 36: /枪械|步枪|手枪/,
+};
+
+function matchesAuctionCategory(def = {}, idx = 0) {
+  if (!idx) return true;                       // 0 = 全部
+  if (idx === 37) return false;                // 「返回」不是筛选项
+  const re = AUCTION_CATEGORY[idx];
+  if (!re) return true;
+  return re.test(String(def.name || ''));
+}
+
+export function matchesAuctionFilter(def = {}, f = [0, 0, 0, 0]) {
+  const [categoryIdx, qualityIdx, levelIdx, currencyIdx] = f;
+  if (!matchesAuctionCategory(def, categoryIdx)) return false;
   if (currencyIdx === 2 || currencyIdx === 3) return false;   // 银币/铜币
   if (qualityIdx > 0) {
     const want = QUALITY_ORDER[qualityIdx - 1];

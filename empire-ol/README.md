@@ -1,6 +1,6 @@
-# 烬野 / Emberwild 逆向工程与重制工作目录
+# 王者帝国 / King's Empire 逆向工程与重制工作目录
 
-> **品牌**：交付产物统一使用 **烬野 / Emberwild**（烬野纪元 / Emberwild Chronicles），
+> **品牌**：交付产物统一使用 **王者帝国 / King's Empire**（王者帝国OL / King's Empire Online），制作商 xiaochao，
 > 配置与原创 Logo 资源在 [`branding/`](branding/README.md)。
 > 下文出现的 `Empire Online`、`lakoo`、`帝国OL` 等名称只用于标识被研究的原作，
 > 已通过 `tools/apply-branding.mjs` 在客户端 / 服务端 / 创作台出口处替换。
@@ -53,8 +53,10 @@ empire-ol/
 ## 已落地的基础设施
 
 - **本地服务端**：`server/`，Node.js，环境变量配置，请求原样抓包落盘
-- **创作工作台**：`studio/`，独立前后端；编辑地图/NPC/怪物/战斗/物品/技能，
-  产出 `server/.data/world.json` 供游戏服务端消费（`studio/README.md`）
+- **创作工作台**：`studio/`，独立前后端；编辑地图/NPC/怪物/战斗/物品/技能/任务/等级，
+  产出 `server/.data/world.json` 供游戏服务端消费；「美术创作」页做索引色精灵
+  编辑、动画/部件预览、P2 JAR 注入与资产包导出；发布页做 revision/diff/回滚/门禁
+  （`studio/README.md`、`ART-SYSTEM.md`）
 - **JAR patch**：`tools/patch-jar.mjs`（URL 常量）+ `tools/patch-av-static.mjs`（区服表静态初始化）
 - **协议校验**：`tools/verify-response.mjs` 用客户端解析逻辑反向验证响应字节
 - **一键脚本**：`tools/e2e.sh`（patch → 部署 → 校验 → 打印操作指引）

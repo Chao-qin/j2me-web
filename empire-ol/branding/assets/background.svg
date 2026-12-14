@@ -1,26 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="130" height="130" viewBox="0 0 512 512">
-  <defs>
-    <linearGradient id="ember" x1="0" y1="1" x2="0" y2="0">
-      <stop offset="0" stop-color="#c93c17"/>
-      <stop offset="0.55" stop-color="#f0703a"/>
-      <stop offset="1" stop-color="#f6c453"/>
-    </linearGradient>
-    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#f6c453"/>
-      <stop offset="0.5" stop-color="#f0703a"/>
-      <stop offset="1" stop-color="#7a2a12"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="50%" cy="58%" r="50%">
-      <stop offset="0" stop-color="#f0703a" stop-opacity="0.45"/>
-      <stop offset="1" stop-color="#f0703a" stop-opacity="0"/>
-    </radialGradient>
-  </defs>
-  <path d="M256 26 455 141v230L256 486 57 371V141Z" fill="#14161b"/>
-  <path d="M256 26 455 141v230L256 486 57 371V141Z" fill="none" stroke="url(#rim)" stroke-width="16" stroke-linejoin="round"/>
-  <circle cx="256" cy="286" r="150" fill="url(#glow)"/>
-  <path d="M256 120c26 50 79 92 79 160 0 52-36 92-79 111-43-19-79-59-79-111 0-38 17-67 38-95 3 31 13 48 25 58 6-42 2-83 16-123Z" fill="url(#ember)"/>
-  <path d="M256 236c12 27 38 48 38 85 0 27-17 47-38 57-21-10-38-30-38-57 0-36 25-58 38-85Z" fill="#14161b" opacity="0.72"/>
-  <circle cx="256" cy="338" r="15" fill="#2a1409"/>
-  <path d="M256 78v36" stroke="#f6c453" stroke-width="10" stroke-linecap="round"/>
-  <path d="M190 96l18 24M322 96l-18 24" stroke="#f6c453" stroke-width="8" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="130" height="130" viewBox="0 0 130 130">
+  <g transform="rotate(-18 65 61)" opacity=".93">
+    <text x="65" y="57" text-anchor="middle" font-family="Songti SC, STSong, Noto Serif SC, serif" font-weight="900" font-size="31" letter-spacing="1.6" fill="#a8341f">王者帝国</text>
+    <path d="M17 69h96" stroke="#b5432a" stroke-width=".8" opacity=".45"/>
+    <path d="M65 66.6l2.2 2.2-2.2 2.2-2.2-2.2z" fill="#b5432a" opacity=".75"/>
+    <text x="65" y="84" text-anchor="middle" font-family="Copperplate, Big Caslon, serif" font-size="7.2" letter-spacing="1.5" fill="#8c2418">KING'S EMPIRE ONLINE</text>
+    <text x="65" y="97" text-anchor="middle" font-family="Songti SC, STSong, Noto Serif SC, serif" font-size="6.4" letter-spacing="1.2" fill="#8c2418" opacity=".85">xiaochao</text>
+  </g>
 </svg>

@@ -54,4 +54,22 @@ describe('WorldStore', () => {
   it('拒绝路径穿越的备份名', () => {
     expect(() => store.readBackup('../../etc/passwd')).toThrow();
   });
+
+  it('actor 外观改动保存后投影进 npcs/monsters，重启读取不回退', () => {
+    const state = store.load();
+    expect(state.catalogs.actors?.length).toBeGreaterThan(0);
+    const npc = state.catalogs.actors!.find(a => a.kind === 'npc')!;
+    const mon = state.catalogs.actors!.find(a => a.kind === 'monster')!;
+    npc.appearance = { ...(npc.appearance ?? {}), descId: 219 };
+    mon.appearance = { ...(mon.appearance ?? {}), descId: 405 };
+    store.save(state);
+
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    expect(raw.catalogs.npcs.find((n: { id: number }) => n.id === npc.id).sprite).toBe(219);
+    expect(raw.catalogs.monsters.find((m: { id: number }) => m.id === mon.id).bz).toBe(405);
+
+    const reloaded = store.load();
+    expect(reloaded.catalogs.npcs.find(n => n.id === npc.id)?.sprite).toBe(219);
+    expect(reloaded.catalogs.actors?.find(a => a.kind === 'npc' && a.id === npc.id)?.appearance?.descId).toBe(219);
+  });
 });

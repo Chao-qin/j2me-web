@@ -369,3 +369,31 @@ test('r=94 op=4：撤销我的求购单并退还托管金币（av.d(827)）', ()
   assert.equal(auction.listOrders({ buyerPid: buyer.id }).length, 0, '求购单已关闭');
   assert.equal(Number(accounts.findPlayer(buyer.id).gold), 1000, '托管金币退回');
 });
+
+
+test('r=93 type=3 部位过滤：分类映射 + 真实挂单过滤', async () => {
+  const seller = makePlayer('auc-cat');
+  items.addItem(seller, 10093, 2);   // 精铁剑（type 12，名称含「剑」）
+  items.addItem(seller, 20001, 2);   // 金创药（type 27，名称含「药」）
+  assert.equal(handleAuctionConfirm({ pid: seller.id, type: '1', sl: slHex({ count: 1, gold: 100, defId: 10093 }) }).readInt16BE(1), 0);
+  assert.equal(handleAuctionConfirm({ pid: seller.id, type: '1', sl: slHex({ count: 1, gold: 100, defId: 20001 }) }).readInt16BE(1), 0);
+
+  const pack = (cat, quality = 0, level = 0, currency = 0) =>
+    ((cat << 24) | (quality << 16) | (level << 8) | currency) >>> 0;
+
+  // 默认测试内容里 10093 只有 id/type、没有名字，用合成 def 验证部位映射
+  const { matchesAuctionFilter } = await import('../src/handlers.js');
+  const swordDef = { name: '精铁剑', type: 12, level: 12 };
+  const bowDef = { name: '猎风弓', type: 12, level: 12 };
+  assert.equal(matchesAuctionFilter(swordDef, [12, 0, 0, 0]), true, '剑类命中剑');
+  assert.equal(matchesAuctionFilter(bowDef, [12, 0, 0, 0]), false, '剑类不命中弓');
+  assert.equal(matchesAuctionFilter(bowDef, [22, 0, 0, 0]), true, '弓类命中弓');
+  assert.equal(matchesAuctionFilter(swordDef, [0, 0, 0, 0]), true, '全部不过滤');
+
+  // 其他用例也会留下 open 挂单，这里只断言「分类内全部是药」且包含本用例的挂单
+  const potion = parseR93(handleItemDetail({ pid: seller.id, type: '3', value: String(pack(30)), page: '0' }));
+  assert.ok(potion.rows.length >= 1, '道具类至少命中本用例的药');
+  assert.ok(potion.rows.every(r => r.defId === 20001), '道具类结果只能是药');
+  const all = parseR93(handleItemDetail({ pid: seller.id, type: '3', value: String(pack(0)), page: '0' }));
+  assert.ok(all.rows.length >= potion.rows.length, '全部不过滤');
+});

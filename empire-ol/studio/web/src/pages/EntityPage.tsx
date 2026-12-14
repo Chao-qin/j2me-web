@@ -116,7 +116,7 @@ export function EntityPage({ onNavigate }: Props) {
       title: '', width: 96,
       render: (_v, r) => (
         <Space size={2}>
-          <Tooltip title="放到当前地图"><Button type="text" size="small" icon={<EnvironmentOutlined />} onClick={() => { setPlace('npc', r.id); onNavigate('map'); }} /></Tooltip>
+          <Tooltip title="放到当前地图"><Button type="text" size="small" icon={<EnvironmentOutlined />} onClick={() => { setPlace('npc', r.id); onNavigate('scene'); }} /></Tooltip>
           <Button type="text" size="small" danger icon={<DeleteOutlined />} onClick={() => confirmDelete('npc', r.id, r.name)} />
         </Space>
       ),
@@ -151,7 +151,7 @@ export function EntityPage({ onNavigate }: Props) {
       title: '', width: 96,
       render: (_v, r) => (
         <Space size={2}>
-          <Tooltip title="放到当前地图"><Button type="text" size="small" icon={<EnvironmentOutlined />} onClick={() => { setPlace('object', r.id); onNavigate('map'); }} /></Tooltip>
+          <Tooltip title="放到当前地图"><Button type="text" size="small" icon={<EnvironmentOutlined />} onClick={() => { setPlace('object', r.id); onNavigate('scene'); }} /></Tooltip>
           <Button type="text" size="small" danger icon={<DeleteOutlined />} onClick={() => confirmDelete('object', r.id, r.name)} />
         </Space>
       ),

@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  App, Alert, Button, Divider, InputNumber, List, Select, Space, Tag,
+  App, Alert, Button, Checkbox, Divider, Input, InputNumber, List, Select, Space, Table, Tag,
 } from 'antd';
 import {
   CloudUploadOutlined, DownloadOutlined, PlayCircleOutlined, ReloadOutlined,
@@ -49,6 +49,33 @@ export function PublishPage() {
   const [preview, setPreview] = useState<PreviewR13 | PreviewR90 | null>(null);
   const [previewMap, setPreviewMap] = useState<number>(maps[0]?.id ?? 1);
   const fileInput = useRef<HTMLInputElement>(null);
+
+  type RevMeta = { id: string; version: number; author: string; note: string; createdAt: string; bytes: number; sha256: string };
+  type Gate = {
+    ok?: boolean;
+    reload?: { ok: boolean; url?: string; error?: string };
+    golden?: {
+      before?: { ok: boolean; skipped?: boolean; error?: string };
+      after?: { ok: boolean; skipped?: boolean; error?: string };
+      byteIdentical?: boolean;
+    };
+  };
+  const [revs, setRevs] = useState<RevMeta[]>([]);
+  const [activeRev, setActiveRev] = useState<{ id: string; activatedAt: string } | null>(null);
+  const [publishNote, setPublishNote] = useState('');
+  const [strict, setStrict] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [gate, setGate] = useState<Gate | null>(null);
+  const [diff, setDiff] = useState<Array<{ path: string; kind: string; before?: unknown; after?: unknown }>>([]);
+
+  const loadRevisions = async () => {
+    try {
+      const r = await api.revisions();
+      setRevs(r.revisions);
+      setActiveRev(r.active ? { id: r.active.id, activatedAt: r.active.activatedAt } : null);
+    } catch { /* 游戏端/版本库不可用时不阻塞页面 */ }
+  };
+  useEffect(() => { void loadRevisions(); }, []);
 
   if (!world) return null;
 
@@ -158,6 +185,60 @@ export function PublishPage() {
     } catch (e) { message.error((e as Error).message); }
   };
 
+  const runPublish = async () => {
+    setPublishing(true);
+    try {
+      const r = await api.publish({ state: world, note: publishNote, strict });
+      setGate((r.gate ?? null) as Gate | null);
+      setDiff((r.diff ?? []) as typeof diff);
+      if (r.published) {
+        markSaved();
+        message.success('已发布：world.json 已写入，游戏端 reload 已下发');
+        await loadRevisions();
+      } else {
+        message.error(r.error || `发布失败（${r.stage ?? 'unknown'}）`);
+      }
+    } catch (e) {
+      const data = e instanceof ApiError ? (e.data as { gate?: Gate; error?: string }) : null;
+      if (data?.gate) setGate(data.gate);
+      message.error(`发布失败：${data?.error || (e as Error).message}`);
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const rollbackRev = (id: string) => {
+    modal.confirm({
+      title: `回滚到 ${id}？`,
+      content: '当前 world.json 会先自动备份，然后被该 revision 覆盖，并触发游戏端 reload。',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        try {
+          const r = await api.rollback(id);
+          if (r.restored) {
+            const fresh = await refetch();
+            if (fresh.data?.state) replaceWorld(fresh.data.state);
+            markSaved();
+            setGate((r.gate ?? null) as Gate | null);
+            setDiff((r.diff ?? []) as typeof diff);
+            await loadRevisions();
+            message.success(`已回滚到 ${id}`);
+          } else {
+            message.error(r.error || '回滚失败');
+          }
+        } catch (e) { message.error(`回滚失败：${(e as Error).message}`); }
+      },
+    });
+  };
+
+  const showDiff = async (id: string) => {
+    try {
+      const r = await api.revisionDiff(id, 'current');
+      setDiff(r.diff as typeof diff);
+      message.info(`与 ${id} 的差异 ${r.diff.length} 条（显示在发布面板）`);
+    } catch (e) { message.error((e as Error).message); }
+  };
+
   return (
     <div className="studio-page-grid publish-layout">
       <Panel title="校验" extra={<Button size="small" onClick={runValidate} loading={validate.isPending}>运行校验</Button>}>
@@ -189,7 +270,7 @@ export function PublishPage() {
           />
         </Space>
         <Divider style={{ margin: '12px 0' }} />
-        <InlineHint>保存会写入游戏服务端的 world.json，游戏服务端下次启动/重启后消费。</InlineHint>
+        <InlineHint>「保存并备份」只写 world.json；要让游戏端立刻生效，用下方「发布并 reload」。游戏端未运行时发布会成功但门禁会显示 SKIP。</InlineHint>
         <List
           size="small"
           dataSource={backups}
@@ -206,6 +287,85 @@ export function PublishPage() {
             </List.Item>
           )}
         />
+      </Panel>
+
+      <Panel
+        title={(
+          <Space>
+            版本 / 发布
+            {activeRev && <Tag color="green">active {activeRev.id}</Tag>}
+          </Space>
+        )}
+      >
+        <Space direction="vertical" style={{ width: '100%' }} size={8}>
+          <Input.TextArea
+            value={publishNote}
+            onChange={e => setPublishNote(e.target.value)}
+            placeholder="发布备注（写进 revision，便于回滚时判断）"
+            autoSize={{ minRows: 2, maxRows: 4 }}
+          />
+          <Space wrap>
+            <Checkbox checked={strict} onChange={e => setStrict(e.target.checked)}>
+              严格门禁（游戏端 reload 或 r13/r90 冒烟失败则拒绝发布并回滚 world.json）
+            </Checkbox>
+            <Button type="primary" loading={publishing} onClick={() => void runPublish()}>
+              发布并 reload
+            </Button>
+            <InlineHint>发布 = 校验 → 写 revision → 写 world.json → 游戏端 /__admin/reload → r13/r90 冒烟 → diff</InlineHint>
+          </Space>
+
+          {gate && (
+            <Alert
+              type={gate.ok ? 'success' : 'warning'}
+              showIcon
+              message={gate.ok ? '发布门禁通过' : '发布门禁未完全通过'}
+              description={(
+                <div className="mono" style={{ fontSize: 12 }}>
+                  <div>reload: {gate.reload?.ok ? `OK ${gate.reload.url ?? ''}` : `FAIL ${gate.reload?.error ?? ''}`}</div>
+                  <div>golden before: {gate.golden?.before?.ok ? 'OK' : gate.golden?.before?.skipped ? `SKIP ${gate.golden?.before?.error ?? ''}` : 'FAIL'}</div>
+                  <div>golden after: {gate.golden?.after?.ok ? 'OK' : gate.golden?.after?.skipped ? `SKIP ${gate.golden?.after?.error ?? ''}` : 'FAIL'}</div>
+                  <div>r13 byte-identical: {gate.golden?.byteIdentical ? 'yes' : 'no'}</div>
+                </div>
+              )}
+            />
+          )}
+
+          {diff.length > 0 && (
+            <div className="output-box">
+              <div style={{ marginBottom: 4 }}>diff {diff.length} 条</div>
+              {diff.slice(0, 60).map((d, i) => (
+                <div key={`${d.path}-${i}`} style={{ color: d.kind === 'added' ? '#4cc38a' : d.kind === 'removed' ? '#ef6b6b' : '#e0b341' }}>
+                  {d.kind} {d.path} {d.kind === 'changed' ? `: ${JSON.stringify(d.before)} → ${JSON.stringify(d.after)}` : ''}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <Table
+            size="small"
+            rowKey="id"
+            pagination={{ pageSize: 8 }}
+            dataSource={revs}
+            columns={[
+              { title: 'ver', dataIndex: 'version', width: 60 },
+              {
+                title: 'revision', dataIndex: 'id', width: 230,
+                render: (v: string) => <Space size={4}><span className="mono">{v}</span>{activeRev?.id === v && <Tag color="green">active</Tag>}</Space>,
+              },
+              { title: '备注', dataIndex: 'note', ellipsis: true },
+              { title: '时间', dataIndex: 'createdAt', width: 170, render: (v: string) => <span className="mono">{v.replace('T', ' ').slice(0, 19)}</span> },
+              {
+                title: '操作', width: 150,
+                render: (_v, r) => (
+                  <Space size={2}>
+                    <Button size="small" type="link" onClick={() => void showDiff(r.id)}>diff</Button>
+                    <Button size="small" type="link" danger disabled={activeRev?.id === r.id} onClick={() => rollbackRev(r.id)}>回滚</Button>
+                  </Space>
+                ),
+              },
+            ]}
+          />
+        </Space>
       </Panel>
 
       <Panel title="游戏服务端">

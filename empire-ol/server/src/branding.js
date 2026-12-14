@@ -61,18 +61,66 @@ export function loadBranding({ env = process.env, configPath } = {}) {
 export const branding = loadBranding();
 
 /**
+ * 当前品牌自身的词。迁移时先保护它们，避免“王者帝国”里的“帝国”被再次
+ * 前缀成“王者王者帝国”，或 “King's Empire” 里的 “Empire” 被二次替换。
+ * 长词优先，避免 “王者帝国” 抢在 “王者帝国OL” 前面匹配。
+ */
+export const BRAND_TOKENS = [
+  branding.product?.fullName,
+  branding.product?.fullNameEn,
+  branding.product?.name,
+  branding.product?.nameEn,
+  branding.studio?.name,
+  branding.studio?.nameEn,
+  branding.legal?.company,
+  branding.legal?.companyEn,
+].filter(Boolean).sort((a, b) => b.length - a.length);
+
+const TOKEN_OPEN = '\uE000';
+const TOKEN_CLOSE = '\uE001';
+
+function protectBrandTokens(text) {
+  let out = text;
+  BRAND_TOKENS.forEach((token, i) => {
+    out = out.split(token).join(`${TOKEN_OPEN}${i}${TOKEN_CLOSE}`);
+  });
+  return out;
+}
+
+function restoreBrandTokens(text) {
+  let out = text;
+  BRAND_TOKENS.forEach((token, i) => {
+    out = out.split(`${TOKEN_OPEN}${i}${TOKEN_CLOSE}`).join(token);
+  });
+  return out;
+}
+
+/** 去掉当前品牌词，供残留检查使用：剩下的 “帝国 / Empire” 才是真残留。 */
+export function stripBrandText(text) {
+  if (text == null) return '';
+  return protectBrandTokens(String(text)).replace(
+    new RegExp(`${TOKEN_OPEN}\\d+${TOKEN_CLOSE}`, 'g'),
+    '',
+  );
+}
+
+/**
  * 把历史遗留的品牌/商标文本替换成当前品牌。
  * 规则来自 branding.json 的 legacy.replacements，按数组顺序执行；
  * 调用方只应对「展示文案 / manifest」使用，不要用于协议字段或代码标识。
+ * 幂等：已经是当前品牌的文本不会被再次前缀 / 二次替换。
  */
 export function applyBrandText(text) {
   if (text == null) return text;
-  let out = String(text);
+  let out = protectBrandTokens(String(text));
   for (const rule of branding.legacy?.replacements || []) {
     if (!rule?.find) continue;
     out = out.split(rule.find).join(rule.replace ?? '');
+    // 新插入的替换结果可能又命中后续规则（如 “lakoo” → “King's Empire”
+    // 之后的 “Empire” 规则），每步之后重新保护。
+    out = protectBrandTokens(out);
   }
-  return out;
+  return restoreBrandTokens(out);
 }
 
 /** 客户端可能展示的默认名称。 */

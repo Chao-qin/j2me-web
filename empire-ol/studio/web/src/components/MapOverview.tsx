@@ -167,7 +167,7 @@ export function MapOverview({ maps, catalog, currentIndex, onEdit, onDuplicate, 
           >
             <div style={{ display: 'flex', gap: 10 }}>
               <div style={{ background: '#0a0c10', borderRadius: 6, padding: 4, lineHeight: 0 }}>
-                <MapCanvas map={m} catalog={catalog} zoom={0.45} tool="select" place={null} mini />
+                <MapCanvas map={m} catalog={catalog} tool="select" place={null} mini />
               </div>
               <div style={{ fontSize: 12, color: tokens.color.textMuted, lineHeight: 1.9 }}>
                 <div>尺寸：{m.width}×{m.height}</div>
