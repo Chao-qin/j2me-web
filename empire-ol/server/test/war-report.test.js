@@ -105,6 +105,10 @@ test('r=27 type=2：观战行 = 每场战争双方的 3×UTF；type=3 仍为空'
   const b3 = handleBattleReport({ type: '3' });
   const got3 = parseR27(b3);
   assert.equal(got3.mode, 3);
-  assert.equal(got3.rows.length, 0);
+  assert.equal(got3.rows.length, social.listNations().length, '信息库每个国家一行（据点/国家名/坐标）');
+  for (const row of got3.rows) {
+    assert.equal(row.length, 3);
+    assert.ok(row[2].includes(','), '坐标 x,y');
+  }
   assert.equal(got3.consumed, b3.length);
 });

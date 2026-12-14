@@ -193,6 +193,28 @@ export function setActive(player, sid, active) {
 }
 
 /**
+ * 战斗结算用的佣兵单位（出战中的才参战）。
+ * 数值按等级给确定性值，技能取租用时记录；战斗中由 battle.js 作为额外出手方。
+ */
+export function battleAllies(player) {
+  return listOf(player).filter(m => m.active).map(m => {
+    const level = Math.max(1, Number(m.level) || 1);
+    return {
+      name: String(m.name || ''),
+      level,
+      atk: 8 + level * 2,
+      def: level,
+      hp: Math.max(1, Number(m.maxHp) || level * 30),
+      maxHp: Math.max(1, Number(m.maxHp) || level * 30),
+      mp: Number(m.mp) || 0,
+      maxMp: Math.max(1, Number(m.maxMp) || 50),
+      skills: (m.skills || []).map(id => ({ id: Number(id) || 0, level: 1 })).filter(x => x.id),
+      slot: 15,
+    };
+  });
+}
+
+/**
  * r13 bit8 的佣兵实体（只给主人自己看）。
  * @param {object} player 主人
  * @param {{x:number,y:number,width:number,height:number}} pos 主人格坐标

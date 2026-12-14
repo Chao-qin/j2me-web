@@ -1,5 +1,17 @@
 # 烬野 / Emberwild 逆向复活进度
 
+## 最新进展（2026-12-14 续 13：佣兵战斗 + 国战据点 + 宠物技能）
+
+- 佣兵战斗：`battleAllies`（仅 active）→ `battle.start` 的 `session.allies`，
+  玩家出手后佣兵各追加一次普攻（槽位 15 播放）；单测 2 条。
+- 国战信息库：`r=27 type=3` 返回每国 `[据点名, 国家名, "x,y"]`；真机 4 行。
+- 宠物技能：聊天命令 `xpetlearn <id>` / `xpetforget <id>`；真机 pid24
+  学冰霜箭后 `pet.skills` 增加、金币 2618→2318，重复不叠加，forget 可移除。
+- 全量 737 条（736 通过 + 1 PG 跳过）。
+
+---
+
+
 ## 最新进展（2026-12-14 续 12：世界大战自动结算与收益）
 
 - `advanceWars` 在 battle 结束（`now > battleEndsAt`）自动判胜负：

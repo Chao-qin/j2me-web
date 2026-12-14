@@ -437,6 +437,20 @@ export function dispatchXCommand(player, raw, deps = {}) {
     case 'xenter':
       result = deps.enterMap ? deps.enterMap(player, num(args[0])) : { ok: false, reason: 'unsupported' };
       break;
+    case 'xpetlearn': {
+      // 聊天框学习宠物技能：`xpetlearn <skillId>`（窗口 58 菜单数据未接，先用聊天入口）
+      result = pets.learnSkill(player, num(args[0]));
+      break;
+    }
+    case 'xpetforget': {
+      const pet = pets.activeOf(player);
+      const id = num(args[0]);
+      if (!pet) { result = { ok: false, reason: 'no_active_pet' }; break; }
+      const list = pets.skillsOf(pet).filter(x => Number(x.id) !== id);
+      pet.skills = list;
+      result = { ok: true, petId: pet.id, removed: id, skills: list };
+      break;
+    }
     case 'xpetname': {
       const pet = pets.activeOf(player);
       const petName = args.join(' ').slice(0, 16);

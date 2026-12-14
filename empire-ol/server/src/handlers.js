@@ -2174,8 +2174,20 @@ export function handleBattleReport(params = {}) {
     return battleReportResponse(rows, 2);
   }
   if (type === 3) {
-    // 资料库（据点/坐标）：没有据点内容，返回空列表（客户端不弹窗）。
-    return battleReportResponse([], 3);
+    // 信息库（据点/坐标）：每个国家一行 `[据点名, 国家名, "x,y"]`。
+    // 客户端表头 = 据点 / 国家名 / 坐标（bi.java:6975-6985）；据点取国家排序对应的地图。
+    const maps = (world.allMaps?.() || []).filter(m => Number(m.id) > 0);
+    const nations = social.listNations();
+    const rows = nations.map((n, i) => {
+      const map = maps[i % Math.max(1, maps.length)] || {};
+      const entry = map.entry || map.spawn || { x: 48, y: 48 };
+      return [
+        `${map.name || '王城'}据点`,
+        n.name || '',
+        `${Math.floor((Number(entry.x) || 48) / 24)},${Math.floor((Number(entry.y) || 48) / 24)}`,
+      ];
+    });
+    return battleReportResponse(rows, 3);
   }
   const rows = social.warRows().map(r => ({
     a: r.nationId,
@@ -3415,7 +3427,7 @@ export function handleBattleAction(params = {}) {
   if (!resp) {
     // 没有会话（重连/直接进战斗）：用当前地图的怪物组补开一场
     const gid = Number(params.mgid ?? (map?.monsterGroups?.[0]?.id ?? 1)) || 1;
-    battles.start({ pid, map, player: accounts.findPlayer(pid) || {}, groupId: gid });
+    battles.start({ pid, map, player: accounts.findPlayer(pid) || {}, groupId: gid, mercenaries: mercenary.battleAllies(accounts.findPlayer(pid)) });
     resp = battles.round(pid, { skillId, heal, order });
   }
   const reqHead = Number.parseInt(params.r ?? '30', 10) === 36 ? 36 : 30;

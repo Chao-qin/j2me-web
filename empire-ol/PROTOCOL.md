@@ -2640,3 +2640,30 @@ matchOrderWithListing(buyer, seller, listing, order):
   - 到点后 `/api/nations/wars` 返回 `state=settled`、`payout=5000`，
     国库回到 `46400`；
   - `r=27 type=2` 返回 `['测试国', '测试国 胜 联调国', '+5000']`。
+
+## 四十五、佣兵参与战斗结算
+
+- `mercenary.battleAllies(player)`：只取出战中（`active`）的佣兵，转成战斗单位
+  （atk = 8+等级×2、def = 等级、hp/mp 取租用快照、skills 取租用记录，slot=15）。
+- `battle.start({ mercenaries })` 写入 `session.allies`；`#roundPve` 在玩家出手后，
+  每个存活佣兵对第一个存活敌人追加一次普攻（`ceActionHeader/ceHit` 用槽位 15 播放）。
+- `handleBattleAction` 的补开战斗路径传入 `mercenary.battleAllies(player)`。
+- 单测：`merc-battle.test.js` 2 条（active 佣兵进 allies 且回合内额外命中；
+  未出战佣兵不进战斗）。
+
+## 四十六、国战信息库（r=27 type=3）
+
+- `handleBattleReport type=3` 返回 `[据点名, 国家名, "x,y"]`：
+  每个国家按 `numId` 顺序对应一张地图，据点名 = 地图名+「据点」，
+  坐标 = 地图 `entry` 的格坐标（像素/24）。
+- 验证：`r=27&pid=24&type=3` 返回 4 行
+  `['荒村据点','实测建筑国','2,2'] …`。
+
+## 四十七、宠物技能学习（聊天命令）
+
+- 客户端窗口 58 的菜单数据来自 NPC 的 `ba.j/k/l` 数组（内容包未建模），
+  因此提供客户端内可执行入口：聊天框 `xpetlearn <skillId>` / `xpetforget <skillId>`。
+- `pets.learnSkill`：要求出战宠物、技能定义存在、最多 4 个、每个 300 金；
+  写入 `pet.skills`（下次 r=43 详情/宠物技能窗可见）。
+- 真机命令（pid 24，荒野幼狼）：`xpetlearn 5` → `pet.skills=[{3},{5}]`、
+  金币 2618→2318；重复学习不叠加；`xpetforget 5` → 只剩 `{3}`。
