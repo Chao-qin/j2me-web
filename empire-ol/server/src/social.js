@@ -1097,13 +1097,22 @@ export function warRows({ now = Date.now() } = {}) {
   return rows;
 }
 
+/** 「国战时间」文本：`MM-DD HH:mm`（客户端只显示字符串，不解析）。 */
+function warTimeText(ts) {
+  const d = new Date(Number(ts) || Date.now());
+  const p2 = x => String(x).padStart(2, '0');
+  return `${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+}
+
 /**
- * r=26 世界大战窗口（ad）的国家行：
- *   a=数字国家 id（xjoinworldwar 回传这个值）、b=状态、c=争夺时间、d=国家名、
- *   j/k/l=备战费用（客户端「备战费用」显示 p.a(false)）。
- * 没有国家时返回所有国家 + bc=-1（客户端仍可看世界局势，不能参战）。
+ * r=26 世界大战窗口（ad）的国家行。字段语义按客户端读取顺序：
+ *   ad.java:20-29  列表两列 = `p.d`（时间）/ `p.b + av.d(895)`（战区）
+ *   bi.java:1015-1031 详情 = 国战时间 p.d、国家战场 p.h、进攻方 p.i、
+ *                            防守方 p.e、备战费用 p.a(false)=j/k/l + m/n/o
+ *   a=数字国家 id（xjoinworldwar 回传）、c=争夺时间毫秒（big64）
+ *   h 由调用方用地图名补（`battlefieldOf`），social 不依赖 world。
  */
-export function warNationRows(player, { now = Date.now() } = {}) {
+export function warNationRows(player, { now = Date.now(), battlefieldOf = null } = {}) {
   advanceWars(now);
   const mine = player ? nationOf(player) : null;
   const all = Object.values(liveops.state.nations);
@@ -1114,19 +1123,23 @@ export function warNationRows(player, { now = Date.now() } = {}) {
       syncNation(n);
       const war = activeWars.find(w =>
         String(w.attackerNationId) === String(n.id) || String(w.defenderNationId) === String(n.id));
+      const attacker = war ? liveops.state.nations[String(war.attackerNationId)] : mine;
+      const defender = war ? liveops.state.nations[String(war.defenderNationId)] : n;
       const numId = nationNumId(n);
       return {
         a: numId,
-        // 客户端列表第二列渲染成 `p.b + av.d(895)`（895='战斗'）→ 用「正在」拼成「正在战斗」
+        // 列表第二列 = `b + "战斗"`：交战时显示「正在战斗」
         b: war ? '正在' : '',
-        c: war ? Number(war.createdAt || now) : now,
-        d: n.name || '',
-        e: war ? new Date(Number(war.prepEndsAt || now)).toISOString().slice(0, 10) : '-',
+        c: war ? Number(war.battleStartedAt || war.prepEndsAt || war.createdAt || now) : now + WAR_PREP_MS,
+        d: warTimeText(war ? (war.battleStartedAt || war.prepEndsAt || war.createdAt) : now + WAR_PREP_MS),
+        e: defender?.name || '',
         f: 1,
         g: 99,
-        h: '20:00-22:00',
-        i: '无',
-        j: 0, k: 0, l: 0,
+        h: battlefieldOf ? battlefieldOf(n) : '',
+        i: attacker?.name || '',
+        // 备战费用：已交的战争储备放在「金」
+        j: war ? Math.max(0, Math.trunc(Number(war.reserveGold) || 0)) : 0,
+        k: 0, l: 0,
         m: 0, n: 0, o: 0,
         p: Math.max(0, all.length - 1),
         q: war ? 1 : 0,

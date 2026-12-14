@@ -279,7 +279,16 @@ export function handleWorldWarList(params = {}) {
   const pid = String(params.pid ?? '0');
   const p = accounts.findPlayer(pid);
   const mine = p ? social.nationOf(p) : null;
-  const rows = social.warNationRows(p);
+  // 国家战场名：与 r=27 type=3 的据点映射同一套（国家序号 → 地图），
+  // 客户端详情窗「国家战场」读 p.h（bi.java:1016）。
+  const maps = (world.allMaps?.() || []).filter(m => Number(m.id) > 0);
+  const nations = social.listNations();
+  const battlefieldOf = nation => {
+    const idx = nations.findIndex(x => String(x.id) === String(nation.id));
+    const map = maps[idx % Math.max(1, maps.length)] || {};
+    return `${map.name || '王城'}据点`;
+  };
+  const rows = social.warNationRows(p, { battlefieldOf });
   const myNumId = mine ? social.nationNumId(mine) : -1;
   return worldWarNationListResponse(rows, myNumId);
 }
@@ -2192,11 +2201,14 @@ export function handleBattleReport(params = {}) {
     });
     return battleReportResponse(rows, 3);
   }
+  // ★ 客户端读取顺序（bi.java:6947-6954）：
+  //   列 = [382 国家名, 383 国力, 920 军力]，row[1]=bf.i、row[2]=bf.c。
+  //   所以 i=国力（国库）、c=军力（战争储备）；旧实现写反，窗口里两列互换。
   const rows = social.warRows().map(r => ({
     a: r.nationId,
     b: r.name,
-    c: Math.max(0, Math.min(32767, Math.trunc(r.treasury))),      // 国力（国库）
-    i: Math.max(0, Math.min(32767, Math.trunc(r.troops))),        // 兵力（战争储备）
+    c: Math.max(0, Math.min(32767, Math.trunc(r.troops))),        // 军力（战争储备）
+    i: Math.max(0, Math.min(32767, Math.trunc(r.treasury))),      // 国力（国库）
   }));
   return battleReportResponse(rows, 1);
 }
