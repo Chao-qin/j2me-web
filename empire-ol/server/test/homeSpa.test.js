@@ -6,6 +6,7 @@ import { accounts, playerFor, handleHomeInfo, handleRank52 } from '../src/handle
 import { dispatchXCommand } from '../src/xcommands.js';
 import { world } from '../src/world.js';
 import { homeOf, SPA_ITEMS } from '../src/home.js';
+import { grantGold } from '../src/economy.js';
 
 function newPlayer(tag = 'home') {
   const t = `${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -54,8 +55,9 @@ test('r=52：有 pid 时回温泉可领物品列表', () => {
   assert.deepEqual(rows, SPA_ITEMS.map(x => [x.id, x.name]));
 });
 
-test('xhome_upgrade2 提升温泉等级；xhome_get_item 每日只领一次', () => {
+test('xhome_upgrade2 提升温泉等级并扣金币；xhome_get_item 每日只领一次', () => {
   const p = newPlayer('spacmd');
+  grantGold(p, 5000, { reason: 'test' });
   const deps = { resolvePlayer: id => accounts.findPlayer(id), players: accounts.state.players || [] };
   const up = dispatchXCommand(p, 'xhome_upgrade2', deps);
   assert.equal(up.result.ok, true);
@@ -71,4 +73,13 @@ test('xhome_upgrade2 提升温泉等级；xhome_get_item 每日只领一次', ()
   const again = dispatchXCommand(p, `xhome_get_item ${SPA_ITEMS[0].id}`, deps);
   assert.equal(again.result.ok, false);
   assert.equal(again.result.reason, 'already_today');
+});
+test('金币不足时温泉升级失败且不升级', () => {
+  const p = newPlayer('poor');
+  const deps = { resolvePlayer: id => accounts.findPlayer(id), players: accounts.state.players || [] };
+  const before = homeOf(p).spaLevel;
+  const res = dispatchXCommand(p, 'xhome_upgrade2', deps);
+  assert.equal(res.result.ok, false);
+  assert.equal(res.result.reason, 'insufficient_gold');
+  assert.equal(homeOf(p).spaLevel, before);
 });

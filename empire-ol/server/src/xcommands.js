@@ -347,10 +347,20 @@ export function dispatchXCommand(player, raw, deps = {}) {
     case 'xhome_upgrade2': {
       const h = homeOf(player);
       if (!h) { result = { ok: false, reason: 'no_player' }; break; }
-      if (name === 'xhome_upgrade1') h.warehouseLevel = Number(h.warehouseLevel || 1) + 1;
-      else h.spaLevel = Number(h.spaLevel || 1) + 1;
+      // 窗口 222 显示的「Development costs: Gold N」来自 r=51 的 f 字段，
+      // 服务端必须同样扣费，否则客户端显示扣钱、实际白升一级。
+      const level = name === 'xhome_upgrade1'
+        ? Number(h.warehouseLevel || 1) : Number(h.spaLevel || 1);
+      const cost = 1000 * Math.max(1, level);
+      const paid = economy.spendGold(player, cost, { reason: name === 'xhome_upgrade1' ? 'home_warehouse' : 'home_spa' });
+      if (!paid.ok) {
+        result = { ok: false, reason: paid.reason || 'insufficient_gold', cost };
+        break;
+      }
+      if (name === 'xhome_upgrade1') h.warehouseLevel = level + 1;
+      else h.spaLevel = level + 1;
       result = {
-        ok: true,
+        ok: true, cost, gold: paid.balance,
         warehouseLevel: h.warehouseLevel, spaLevel: h.spaLevel,
       };
       break;

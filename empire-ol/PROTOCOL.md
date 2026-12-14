@@ -2233,3 +2233,46 @@ matchOrderWithListing(buyer, seller, listing, order):
   邀请 → 客户端收到 ce41 + 聊天提示 → `xi 24` → 服务端 `nationId` 置位、
   客户端 `bG=1 bI=1 bH=测试国`；leader `xk 1000` → 服务端清空、
   客户端 `bG=0 bI=0 bH=""`。
+
+## 三十五、温泉/家园客户端入口（NPC 内置窗口 50）
+
+### 35.1 入口链路（真机已验证）
+
+- 客户端自带家园系统窗口：`bi.a(short) @ bi.java:5610`
+  - `case 49` → 家园仓库菜单（j=221）
+  - `case 50` → **温泉菜单（j=223）**：`Upgrade Home Spa` / `Get spa items` / 返回
+- 这个 `bi.a(short)` 有两个调用点：
+  1. 顶部菜单表 `av.a(false)`（只有商城/时装）→ 1..6，够不到 50；
+  2. **NPC 菜单 type-40 动作**：`bp.java:298-324` `MainMidlet.c.a(this.i)`，
+     `i` 就是内容里 NPC 的 `windows[].code`。所以 **code=50 可直达温泉窗口**。
+- 窗口 223 的两个按钮（`bi.java:9065-9090`）：
+  - `Upgrade Home Spa` → `ai.a((byte)2)` = `r=51&type=2`（取升级信息）
+    → 客户端弹窗口 222；选「确定」→ `ai.f("xhome_upgrade2")`（走 `&cmd=`）。
+  - `Get spa items` → `ai.I()` = `r=52`（温泉物品列表）→ 窗口 225；
+    选中某项 → `xhome_get_item <defId>`。
+- 窗口 222 确认按钮 `bi.java:9095-9119`：选中的文本等于 `av.d(54)` 才发命令，
+  另一个按钮是 `av.d(55)`（取消）。命令按 `bt.k` 区分温泉/仓库：
+  `k==2 ? xhome_upgrade2 : xhome_upgrade1`。
+
+### 35.2 内容与服务端
+
+- `content/world.v2.json` 新增 NPC **8204 温泉管理员**：
+  `dialogue` + `windows:[{name:"温泉", code:50}]`，
+  放在 1 号图出生点正下方 (2,3) 与家园图 121 的 (9,10)。
+- `npcMenuRows()` 会把 `windows` 写进 `ba.extra`，客户端菜单因此多出「温泉」项
+  （另一项是 `dialogue.e` 的对话）。
+- `r=51 type=2` 的 `f` 字段 = 下一级花费（窗口 222 的 "Development costs: Gold N"），
+  现在按 `1000 × 当前等级` 下发；`xhome_upgrade1/2` 用
+  `economy.spendGold` 扣同样的钱，金币不足返回 `insufficient_gold` 且不升级。
+- `r=52` 行 = `[i32 defId][UTF 名称]`（`ai.l @ ai.java:2951`，注意先读 i16 status
+  再读 **i32 条数**）；`xhome_get_item` 每日一次，成功后物品进背包。
+
+### 35.3 真机闭环（pid 1000）
+
+1. 出生点下方按「下」面向 → 5 → 温泉管理员对话 → 5 → 菜单
+   `对话 / 温泉 / 离开` → 选「温泉」→ 窗口 223。
+2. 选 `Get spa items` → 窗口 225 列出 `金创药 / 凝神丹` → 选第一项 →
+   服务端 `home.lastSpaDay=2026-12-14`，背包 `20001` 数量 5→6。
+3. 选 `Upgrade Home Spa` → 窗口 222 显示 `(2level) Development costs: Gold 1000`
+   → 选「确定」→ `spaLevel 1→2`，金币 3100→2100。
+   再升一级：`2→3`，金币 2100→100（花费 2000）。
