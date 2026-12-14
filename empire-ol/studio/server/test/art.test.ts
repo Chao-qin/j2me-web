@@ -167,7 +167,7 @@ describe('ani 数据链（需要仓库内 jar/ani）', () => {
     expect(r.counts.imageSprites).toBe(0);
     expect(r.models.length).toBe(0);
     expect(r.warnings.some(w => w.includes('找不到 JAR ani'))).toBe(true);
-    expect(r.counts.tiles).toBeGreaterThan(0);
+    if (fs.existsSync(TILES)) expect(r.counts.tiles).toBeGreaterThan(0);
   });
 });
 
