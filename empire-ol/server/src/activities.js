@@ -22,6 +22,7 @@ import * as skills from './skills.js';
 import * as forge from './forge.js';
 import * as stall from './stall.js';
 import * as enchant from './enchant.js';
+import * as pets from './pets.js';
 import * as attr from './attr.js';
 import { ID as ATTR_ID } from './powers.js';
 
@@ -217,6 +218,18 @@ export function dispatchCommands(player, commands = [], deps = {}) {
       const target = Number(f.m ?? 0) || 0;
       const gx = Number(f.e ?? 0) || 0;
       const gy = Number(f.f ?? 0) || 0;
+      // ★ NPC 原生菜单动作：bp 的 type-9 节点选中 → `ce.b(ba.k, ba.l, pid, ba.j)`
+      //   = ce type4 e=ba.k f=ba.l m=ba.j（bp.java case 9）。内容里宠物训练师的
+      //   技能条目用 e=99/f=1/m=技能id 表示「学习宠物技能」。
+      if (gx === 99 && gy === 1 && target) {
+        result = pets.learnSkill(player, target);
+        if (result?.ok) {
+          try { push.notify(player.id, `宠物学会：${result.name}`, { name: '宠物' }); } catch { /* ignore */ }
+          if (deps.persist) deps.persist(player);
+        }
+        results.push({ type, ...(result || { ok: false }) });
+        continue;
+      }
       // 「Enter event map」= ce type4：(e,f)=格坐标、m=目标地图 id
       // （cq.java:151 / bi.java:16714；执行时 bx.b(e,f) 设 bp/bq）。
       // 先按地图解析；不是地图时才回落到活动/任务目标 id。

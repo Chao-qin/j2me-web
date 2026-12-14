@@ -2667,3 +2667,17 @@ matchOrderWithListing(buyer, seller, listing, order):
   写入 `pet.skills`（下次 r=43 详情/宠物技能窗可见）。
 - 真机命令（pid 24，荒野幼狼）：`xpetlearn 5` → `pet.skills=[{3},{5}]`、
   金币 2618→2318；重复学习不叠加；`xpetforget 5` → 只剩 `{3}`。
+
+## 四十八、宠物训练师原生技能菜单（窗口 58 真入口）
+
+- 内容包 `npcs[].actions` → ba 的 `j/k/l/i` 数组（`baSegment`：`i16 id + utf name + i16 x + i16 y + i16 m + u8 n`）。
+- 客户端在 NPC 对话里把非空条目渲染成「学习 XXX」；选中后走 `bp` case 9：
+  `ce.b(ba.k, ba.l, pid, ba.j)` → **ce type4 e=99 f=1 m=技能id**。
+- `activities.dispatchCommands` 在 type4 开头识别 `e===99 && f===1`：调 `pets.learnSkill`
+  （出战宠物、最多 4 技能、每个 300 金），成功后 `push.notify` 并持久化。
+- 内容：宠物训练师 8200 增加三条 `actions`（冰霜箭 5 / 治疗术 4 / 守护 6）；
+  位置从 `(72,48)` 移到出生点下方 `(48,72)`，锻造师 8206 让位到 `(96,72)`。
+- 真机（duiwu2/pid1000，荒野幼狼）：
+  - 截图菜单：`对话 / 学习 冰霜箭（300金） / 学习 治疗术（300金） / 学习 守护（300金） / 宠物融合 / 离开`；
+  - 选「学习 治疗术」后金币 **17700 → 17400**，`pet.skills` **[{3}] → [{3},{4}]**。
+- 聊天命令 `xpetlearn/xpetforget/xpetadopt` 保留为调试入口。
