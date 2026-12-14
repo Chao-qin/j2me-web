@@ -7,6 +7,8 @@ import { M6K_TILE_INDEX, TILE_CATALOG } from '@empire/studio-shared';
 import { buildCatalogPatch, mergeCatalogPatch, reverseMap } from '../src/pgImport.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const has5k = fs.existsSync(path.join(HERE, '..', '..', '..', 'jar', 'm', '5k'));
+const has6k = fs.existsSync(path.join(HERE, '..', '..', '..', 'jar', 'm', '6k'));
 
 const catalogs = {
   tiles: TILE_CATALOG,
@@ -37,7 +39,7 @@ describe('P4 map import / tile preview', () => {
     expect(M6K_TILE_INDEX[399]).toBe(19); // 草地 7x2
   });
 
-  it('硬编码 M6K_TILE_INDEX 与 JAR /m/5k 完全一致（防漂移）', () => {
+  it.skipIf(!has5k)('硬编码 M6K_TILE_INDEX 与 JAR /m/5k 完全一致（防漂移）', () => {
     const buf = fs.readFileSync(path.join(HERE, '..', '..', '..', 'jar', 'm', '5k'));
     const count = buf.readUInt16BE(0);
     const built: Record<number, number> = {};
@@ -45,7 +47,7 @@ describe('P4 map import / tile preview', () => {
     expect(built).toEqual(M6K_TILE_INDEX);
   });
 
-  it('TILE_CATALOG 的 cols×rows 与 /m/6k 实际 PNG 尺寸一致', () => {
+  it.skipIf(!has6k)('TILE_CATALOG 的 cols×rows 与 /m/6k 实际 PNG 尺寸一致', () => {
     const buf = fs.readFileSync(path.join(HERE, '..', '..', '..', 'jar', 'm', '6k'));
     const count = buf.readUInt16BE(0);
     let off = 2;

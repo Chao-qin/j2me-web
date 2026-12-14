@@ -23,7 +23,7 @@ beforeAll(async () => {
 afterAll(async () => { await app.close(); });
 
 describe('studio resources', () => {
-  it('分页列出 manifest 条目，并按 category 过滤', async () => {
+  it.skipIf(!packId)('分页列出 manifest 条目，并按 category 过滤', async () => {
     expect(packId).toBeTruthy();
     const res = await app.inject({
       method: 'GET',
@@ -38,7 +38,7 @@ describe('studio resources', () => {
     expect(body.entries[0].height).toBeGreaterThan(0);
   });
 
-  it('只服务 manifest 内的文件，带正确 content-type', async () => {
+  it.skipIf(!packId)('只服务 manifest 内的文件，带正确 content-type', async () => {
     const body = (await app.inject({
       method: 'GET',
       url: `/studio/api/resources/${encodeURIComponent(packId)}/entries?category=sprite&limit=1`,
