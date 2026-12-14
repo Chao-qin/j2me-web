@@ -26,7 +26,10 @@ export function i16(v) {
   return b;
 }
 export function u16(v) {
-  const b = Buffer.alloc(2); b.writeUInt16BE(v & 0xff, 0); return b;
+  // ★ 必须保留 16 位：这里同时用于 UTF 长度前缀（protocol.utf）和列表条数，
+  //   旧实现 `v & 0xff` 只写低字节，>255 字节的文本（图鉴/任务描述）会让
+  //   客户端 readUTF 截断并连带后面的字段整段错位（12-14 真机排查图鉴时发现）。
+  const b = Buffer.alloc(2); b.writeUInt16BE(v & 0xffff, 0); return b;
 }
 export function big64(v) {
   const b = Buffer.alloc(8);

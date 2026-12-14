@@ -12,6 +12,17 @@ test('响应信封大端序解析', () => {
   assert.equal(r.error, null);
 });
 
+test('utf 长度前缀保留 16 位：>255 字节文本不被截断（12-14 图鉴排查）', () => {
+  // 旧实现 u16 写成 `v & 0xff`，471 字节的描述会在客户端 readUTF 处截断，
+  // 并把后续字段整段读错位（图鉴详情/任务描述都中招）。
+  const long = '出现：' + '王者帝国 · 荒原起点、'.repeat(11);
+  const bytes = Buffer.byteLength(long, 'utf8');
+  assert.ok(bytes > 255, '用例必须超过 255 字节');
+  const b = utf(long);
+  assert.equal(b.readUInt16BE(0), bytes, '长度前缀 = 字节数');
+  assert.equal(b.subarray(2).toString('utf8'), long, '内容完整往返');
+});
+
 test('错误响应含 UTF 消息', () => {
   const b = Buffer.concat([u8(28), i16(-1), utf('失败')]);
   const r = readEnvelope(b);

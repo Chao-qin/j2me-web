@@ -19,6 +19,7 @@ import { battleSeed } from './rng.js';
 import { replayBattle, verifySettlement, verifyBattleClaim } from './clientReplay.js';
 import { fighterOf } from './stats.js';
 import * as skills from './skills.js';
+import * as bestiary from './bestiary.js';
 import { battlePermits, battlePermitMode } from './battlePermit.js';
 import { pvpPending } from './pvpPending.js';
 import { sessionBindings } from './sessionBinding.js';
@@ -2061,15 +2062,22 @@ export function handleAttack(params) {
   return combatCommandResponse([]);
 }
 
-// r=23/24 列表（ai.q/t 解析器）
+// r=23/24 图鉴列表/详情（ai.s @ ai.java:4080 / ai.t @ ai.java:4109）
+// 客户端证据：bi.java:13551-13570（图鉴子菜单发 r=23）、br.java:29-140（列表渲染）、
+// l.java:31-58（detail 字段按 by3 分支）。
 export function handleList23(params) {
-  // r=23/24 列表（ai.s @ ai.java:4080 / ai.t @ ai.java:4109）
-  const m = world.getMap(1);
+  const pid = String(params.pid ?? '0');
+  const p = accounts.findPlayer(pid);
+  const type = Number.parseInt(params.type ?? '0', 10) || 0;
   if (params.r === '24') {
-    const by3 = Number.parseInt(params.type ?? m?.list24Type ?? '0', 10) || 0;
-    return list24Response(by3, (m?.list24 || [])[0] || {});
+    const d = bestiary.detail({ type, bookid: params.bookid, player: p, world });
+    return list24Response(d.by3, d.row);
   }
-  return list23Response(m?.list23 || [], m?.list23Type ?? 0, m?.list23Head || [0, 0, 0]);
+  const res = bestiary.list({
+    type, page: params.page, stype: params.stype, value: params.value,
+    player: p, world,
+  });
+  return list23Response(res.rows, res.by3, res.head);
 }
 
 // 最近一次解码出的战斗日志（pid → {at, count, orders}），排障/校验用
@@ -3088,6 +3096,10 @@ export function handleBattleEnd(params = {}) {
       // 回包只带本次新增的物品行（客户端据此弹"获得物品"）
       lootRows = items.bagRowsOf(me).filter(r => touched.includes(Number(r.id)));
     }
+    // 图鉴：击杀怪物组 → 记录 bestiary（r=23 怪物图鉴完成度）
+    try {
+      bestiary.recordKill(acc, { groups: map?.monsterGroups || [] }, effectiveGroupId);
+    } catch { /* 图鉴记录失败不影响结算 */ }
   }
 
   // ── 战斗种子校验（ai.aF）──────────────────────────────────────────
