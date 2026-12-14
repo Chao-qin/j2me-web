@@ -1199,6 +1199,16 @@ function mapSegmentPayload(type, mapId = 1, pid = 1) {
           x: Math.floor((self.x ?? 48) / TILE_PX),
           y: Math.floor((self.y ?? 48) / TILE_PX),
         });
+        // ★ 出战中的佣兵：以独立 bx 实体下发，bF=主人 pid。
+        //   客户端 ai.g() @ ai.java:686 会把 bF=主人 的实体收进主人的 bJ，
+        //   窗口 e 的 e.b(bv) 再按 bk==bv.bk 显示 "Play"（e.java:88）。
+        //   只发给主人自己，别人看不到我的佣兵。
+        list.push(...mercenary.entityRows(p, {
+          x: Math.floor((self.x ?? 48) / TILE_PX),
+          y: Math.floor((self.y ?? 48) / TILE_PX),
+          width: m?.width ?? 16,
+          height: m?.height ?? 12,
+        }, sid => accounts.findPlayer(sid)));
       }
       // ★ 怪物不再走 bit8；bit8 只给「其他玩家」。
       //   同地图在线玩家的位置来自各自会话（r12/r13 的 d 队列落地时记录）。
@@ -1222,6 +1232,16 @@ function mapSegmentPayload(type, mapId = 1, pid = 1) {
         id: Number(p.id) || 1, name: p.name ?? '', title: p.title ?? '',
         level: p.level ?? 1, bG: p.bG ?? 0, bH: p.bH ?? '', bI: p.bI ?? 0, bo: p.bo ?? 0,
       });
+      // bit9 也要带佣兵名字/等级，否则实体只有模型没有名字
+      if (p) {
+        const selfPos = playerPosition(pid, world.getMap(mapId));
+        for (const me of mercenary.entityRows(p, {
+          x: Math.floor((selfPos.x ?? 48) / TILE_PX),
+          y: Math.floor((selfPos.y ?? 48) / TILE_PX),
+        }, sid => accounts.findPlayer(sid))) {
+          list.push({ id: me.id, name: me.name, title: '', level: me.level, bG: 0, bH: '', bI: 0, bo: 0 });
+        }
+      }
       // 同地图其他玩家：名字/等级（bit9 在 bit8 之后合并）
       for (const s of sessions.others(mapId, pid)) {
         const op = accounts.findPlayer(s.pid) || {};

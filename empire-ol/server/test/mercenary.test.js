@@ -2,7 +2,7 @@
 // 客户端证据：bi.java:13124/5772/5779/11515/11572/11589、ai.java:2194/2235/2262。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accounts, playerFor, handleMercenary } from '../src/handlers.js';
+import { accounts, playerFor, handleMercenary, handleMap } from '../src/handlers.js';
 import { dispatchXCommand } from '../src/xcommands.js';
 import * as mercenary from '../src/mercenary.js';
 import { goldOf, grantGold } from '../src/economy.js';
@@ -76,7 +76,9 @@ test('r=45 我的佣兵：初始为空；租用后出现（窗口 e 的 bv 行�
   assert.equal(buf[0], 45);
   assert.equal(buf[4], 1, '1 个佣兵');
   const id = buf.readInt32BE(5);
-  assert.equal(id, Number(target.id));
+  assert.ok(id >= 1000, 'bv 行 id = 佣兵实体 id（>=1000，ai.g() 只处理 bk>=1000）');
+  assert.notEqual(id, Number(target.id), '不能直接用目标 pid（和真实角色实体撞号/可能 <1000）');
+  assert.equal(id, mercenary.listHired(me)[0].id, 'r=45 行 id 必须等于实体 id（窗口 e 据此显示 Play）');
   const len = buf.readUInt16BE(14);
   assert.equal(buf.subarray(16, 16 + len).toString('utf8'), target.name, 'bv 行名字 = 被租角色');
 });
@@ -142,14 +144,42 @@ test('xremovesoldier：解雇后列表减少；重复解雇返回 not_hired', ()
   assert.equal(mercenary.listHired(me).length, 0);
   assert.equal(dispatchXCommand(me, `xremovesoldier ${target.id}`, deps()).result.reason, 'not_hired');
 });
+test('出战佣兵以 r13 bit8 实体下发：bF=主人、bk = r45 行 id（窗口 e 显示 Play）', () => {
+  const me = newPlayer('merc-follow');
+  const target = newPlayer('merc-follow-t');
+  playerFor(target.id, world.getMap(1));
+  grantGold(me, 5000, { reason: 'test' });
+  assert.equal(dispatchXCommand(me, `xrentplayer ${target.id} 1 1 2 1 500 0 0 x`, deps()).result.ok, true);
+  const row = mercenary.listHired(me)[0];
+  // 未出战：不下发实体
+  assert.equal(mercenary.entityRows(me, { x: 4, y: 6 }, () => target).length, 0);
+  assert.equal(dispatchXCommand(me, `xsoldierjoin ${row.id}`, deps()).result.ok, true);
+  const ents = mercenary.entityRows(me, { x: 4, y: 6, width: 16, height: 12 }, () => target);
+  assert.equal(ents.length, 1);
+  assert.equal(ents[0].id, row.id, '实体 bk = r=45 行 id');
+  assert.ok(ents[0].id >= 1000);
+  assert.equal(ents[0].bF, Number(me.id), 'bF = 主人 pid → 客户端 ai.g() 收进 bJ');
+  assert.equal(ents[0].name, target.name);
+  assert.equal(ents[0].x, 5, '站在主人右边一格');
+  // r13 bit8/9 里必须真的带这个实体（客户端渲染/名字）
+  const me2 = accounts.findPlayer(me.id);
+  const buf = handleMap({ r: '13', pid: String(me.id), map: '1', b: '768' });
+  const eid = Buffer.alloc(4); eid.writeInt32BE(row.id);
+  const owner = Buffer.alloc(4); owner.writeInt32BE(Number(me.id));
+  assert.ok(buf.includes(eid), 'bit8/9 段应包含佣兵实体 id');
+  assert.ok(buf.includes(owner), 'bit8 段应包含主人 pid（bF）');
+  assert.ok(me2.mercenaries[0].active === true);
+});
+
 test('xsoldierjoin / xsoldierkick：出战状态切换（窗口 e 的已加入/离开队伍）', () => {
   const me = newPlayer('active');
   const target = newPlayer('active-t');
   grantGold(me, 5000, { reason: 'test' });
   dispatchXCommand(me, `xrentplayer ${target.id} 1 1 2 1 500 0 0 x`, deps());
-  assert.equal(dispatchXCommand(me, `xsoldierjoin ${target.id}`, deps()).result.ok, true);
+  const eid = mercenary.listHired(me)[0].id;
+  assert.equal(dispatchXCommand(me, `xsoldierjoin ${eid}`, deps()).result.ok, true);
   assert.equal(me.mercenaries[0].active, true);
-  assert.equal(dispatchXCommand(me, `xsoldierkick ${target.id}`, deps()).result.ok, true);
+  assert.equal(dispatchXCommand(me, `xsoldierkick ${eid}`, deps()).result.ok, true);
   assert.equal(me.mercenaries[0].active, false);
   assert.equal(dispatchXCommand(me, 'xsoldierjoin 999999', deps()).result.reason, 'not_hired');
 });

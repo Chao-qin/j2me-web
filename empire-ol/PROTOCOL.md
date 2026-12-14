@@ -2412,8 +2412,8 @@ matchOrderWithListing(buyer, seller, listing, order):
   `r=46 type=2` 返回技能（`bz`）+ 三币种租金 / 税率 10% / 租期 180 分 / 广告时长 60。
 - `xrentplayer`：租金 = `max(500, 目标等级×50)`，用 `economy.spendGold` 扣金币
   （ref=`merc:sid:时间戳`），校验不能租自己 / 重复租 / 超过 3 个。
-- `xsoldierjoin/kick` 只切换 `active`（客户端自己维护 `ai.g.bJ` 的「Play/Not played」）。
-- 心跳持久化补 `mercenaries` 字段。
+- `xsoldierjoin/kick` 切换 `active`；出战中的佣兵会以 **r13 bit8 实体**下发（见 38.4）。
+- 心跳持久化补 `mercenaries` 字段；老存档没有 `eid` 时按 `1000000 + owner×10 + n` 补发。
 
 ### 38.3 真机验证（pid 1000）
 
@@ -2464,3 +2464,19 @@ matchOrderWithListing(buyer, seller, listing, order):
 - 角色 → 装备 → 项链格 → 列表显示「时装·赤焰」→ 装备 → 服务端
   `worn.necklace = it_…`，且物品仍在背包；重登后 `ai.g.bz = 0x100`（bit8-15 = 1），
   客户端按 `partCode=1` 换外观部件。
+
+
+### 38.4 佣兵出战（r13 bit8 的 `bx.bJ` / 窗口 e 的 Play）
+
+- 客户端 `ai.g()` @ `ai.java:686`：遍历 bit8 实体，`bF == bk` 的是队长；
+  其它实体的 `bF` 指向队长时进入队长的 `bJ` Vector。`ai.java:692` 会**跳过 `bk < 1000`**。
+- 窗口 e 的 `e.b(bv)` @ `e.java:88`：`ai.g.bJ` 里存在 `bx.bk == bv.bk` 才显示 **Play**，
+  否则 `Not played`。
+- 服务端：`mercenary.entityRows(owner, pos, resolve)` 把 `active` 的佣兵展开成 bit8 实体：
+  - `id = eid`（≥1000，`1000000 + owner×10 + n`），与 r=45 行的 `id` **完全一致**；
+  - `bF = owner.id`，`x/y` = 主人所在格右侧一格（每次 r13 重发，天然跟随）；
+  - 外观用租用时的快照 `face/bz/bA/by`，bit9 同时补名字/等级。
+- 命令回传的 `bv.bk` 现在是 `eid`，`xsoldierjoin / xsoldierkick / xremovesoldier`
+  同时接受 `sid` 与 `eid`（兼容旧数据）。
+- 真机：佣兵窗口 e 从 `Not played` 变为 **`Play`**，客户端内存
+  `ai.g.bJ = [{id: 1010000, bF: 1000}]`；解雇后 `mercenaries=[]`。
