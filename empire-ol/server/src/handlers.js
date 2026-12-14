@@ -396,6 +396,14 @@ function activityDeps(map) {
     enterMap: (p, id, gx, gy) => enterMapFromGrid(p, id, gx, gy),
     // ce type4 m=0x20000000|pid：进入农场（bi.java:19201，e/f=10/10 固定落点）。
     enterFarm: (p, owner) => enterMapFor(p.id, farm.farmMapId(owner), { x: 10 * TILE_PX, y: 10 * TILE_PX }),
+    // 商城/商店可能不在当前地图（如家园图 121 上的商城分类 1..6），
+    // 购买时按 shop id 或物品 id 反查所在图。
+    shopMap: ({ shopId = 0, defId = 0 } = {}) => {
+      const sid = Number(shopId) || 0;
+      const did = Number(defId) || 0;
+      return (world.allMaps?.() || []).find(m => (m.shopItems || []).some(it =>
+        (sid && Number(it.shopId) === sid) || (did && Number(it.id ?? it.defId) === did))) || null;
+    },
   };
 }
 
@@ -1313,12 +1321,18 @@ function mapSegmentPayload(type, mapId = 1, pid = 1) {
       //   训练师融合窗的“主宠/副宠”列表只有“返回”。这里把玩家宠物
       //   转成 bu 行一起下发；宠物 id 放在 bu.e，使 `bu.v()`（d<<24|c<<16|e）
       //   恰好等于 defId，xcombinepet/r=44 都按 defId 匹配。
-      const template = world.getMap(mapId)?.inventory || [];
+      // ★ 必须发**角色自己的背包**（bagRowsOf），不能发地图模板：
+      //   模板只有初始 6 件，买到的/任务给的物品在背包窗里永远看不见
+      //   （商城里买完时装、重登后背包没有它 —— 12-14 真机踩过）。
+      //   新角色首次登录时 playerFor 已把模板迁进 bag，所以这里直接用 bag。
       const p = accounts.findPlayer(pid);
-      const usedSlots = template.map(it => Number(it.slot ?? it.i)).filter(Number.isFinite);
+      const isCard = r => { const id = Number(r.id ?? r.defId); return id >= 46581 && id <= 46584; };
+      // 交易卡单独由 cardBagRows 排槽，避免和背包行重复下发
+      const bagRows = (p ? items.bagRowsOf(p) : []).filter(r => !isCard(r));
+      const usedSlots = bagRows.map(it => Number(it.slot ?? it.i)).filter(Number.isFinite);
       const pets = petBagRows(p, usedSlots);
       const cards = cardBagRows(p, [...usedSlots, ...pets.map(x => Number(x.slot))]);
-      const rows = [...template, ...pets, ...cards];
+      const rows = [...bagRows, ...pets, ...cards];
       return rows.length ? inventorySegment(rows) : u8(0);
     }
     case 'stats': {
@@ -3766,6 +3780,12 @@ export function handleShop(params = {}) {
   const u = Number.parseInt(params.u ?? params.type ?? '0', 10) || 0;
   const acc = playerFor(String(params.pid ?? '0'), m);
   if (!acc) return shopListResponse(m?.shopItems || [], u & 0xff);
+  // 一张图有多个商店时，只回请求的那个 shop（否则商城 6 个分类会混在一起）。
+  // 老内容（内置默认/无 shopId 的商店）没有 shopId 字段 → 保持原样，不过滤。
+  if (shopId > 0 && Array.isArray(m.shopItems)) {
+    const hasShopId = m.shopItems.some(it => Number(it.shopId) === shopId);
+    if (hasShopId) m = { ...m, shopItems: m.shopItems.filter(it => Number(it.shopId) === shopId) };
+  }
   const rows = shop.listShop(m, acc).map(r => ({
     ...(r.raw || {}),
     id: r.defId,

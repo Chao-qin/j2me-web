@@ -2426,3 +2426,41 @@ matchOrderWithListing(buyer, seller, listing, order):
   「取消雇佣」→ 确认 → 服务端 `mercenaries=[]`。
 - 已知：佣兵作为战斗随从（r13 bit8 的 `bx.bJ` 实体）尚未下发，窗口里固定显示 `Not played`
   的原因在客户端本地列表；本轮完成的是列表 → 租用/解雇 → 状态落库。
+
+## 三十九、商城分类 / 时装外观 / 背包同步（r=80 shop=1..6 + ce14 e=2/3）
+
+### 39.1 客户端入口
+
+- 主菜单「商城」（`av.O[1]`，`av.java:1623`）→ `av.a(false)`（`av.java:510-524`）给出 6 个分类：
+  `热门货品(127) / 精品推荐(128) / 抽奖娱乐(129) / 辅助道具(130) / 奇珍异宝(131) / 时装商店(848)`。
+- 选中分类 → `bi.java:13232 av.a(false, string)` 得到下标 1..6 → `bi.a((short)n)`
+  → 未命中专用窗口码时走默认分支 `ai.p(n)`（`bi.java:5915`）= `r=80&pid=&shop=n&type=1`。
+- 购买：商店网格 `cg(j=12)` 选物品 → 菜单「购买」→ `ce.b((byte)1, count, 0, shopId, shelf, pid)`
+  （`bi.java:15599`）→ 服务端 `ce type15 e=1`（`ai.c(j)` 是**货架下标**）。
+- 外观：角色 → 装备（`new w(3,...)`，`bi.java:13407`）→ 槽位由 `w.e[]`（`w.java:13`）
+  映射到 `am.g(slot)`；`am.d[]`（`am.java:7`）里 `type 8 = 项链`、`12 = 武器` 等。
+  穿/脱：`ce.b((byte)2/3, 0, amSlot, pid, defId)`（`w.java:17049/17084`）→
+  `ce.b(byte,byte,byte,int,int)`（`ce.java:570`）= **type14**，字段 `e=2/3、g=槽、m=defId`。
+
+### 39.2 服务端
+
+- `world.shopItemsFor` 改为**一张图聚合所有商店**（家园图 121 有 1..6 六个分类）；
+  `handleShop`/`type15 e=1` 按 `shopId` 过滤货架，玩家不在该图时按 shopId 反查地图。
+- `items.bagRowsOf`：背包槽从 **20** 起（`am.b[]` 下标 20..h）；装备类补默认耐久
+  （否则客户端显示「已损坏」并拒绝穿戴）；不再采用物品定义里的 `slot`
+  （商店会塞 `slot=20+i`，多件商品会挤在同一槽）。
+- `r13 bit4 inventory` 改为下发**角色自己的背包** `items.bagRowsOf(p)`（新角色首次登录
+  由 `playerFor` 迁移模板），不再下发地图模板；交易卡仍由 `cardBagRows` 单独排槽。
+- `ce type14`：`e=2 且 m>0` = 装备（`items.equip`），`e=3 且 m>0` = 卸下
+  （`items.unequip`）；`m=0` 的旧语义保留为按槽丢弃。
+- 外观时装/坐骑用 `type 8`（客户端「项链」槽），`partCode` 写进 r13 `bz` 的 bit8-15
+  （`bx.k()` → `ar.a(partCode)`），与造型 face（bit30-31）互不影响。
+
+### 39.3 真机验证（pid 1000，duiwu2）
+
+- 主菜单 → 商城 → 时装商店 → `r=80&shop=6` 返回 `50 00000000 01 03 2af9 …`（3 件，首件 11001）；
+  选「时装·赤焰」→ 购买 → 金币 **14600 → 13800**，背包新增 `11001`。
+- 重登后背包仍显示 7 件（r13 bit4 = 角色背包）；此前只发地图模板，重登后买到的物品会消失。
+- 角色 → 装备 → 项链格 → 列表显示「时装·赤焰」→ 装备 → 服务端
+  `worn.necklace = it_…`，且物品仍在背包；重登后 `ai.g.bz = 0x100`（bit8-15 = 1），
+  客户端按 `partCode=1` 换外观部件。
