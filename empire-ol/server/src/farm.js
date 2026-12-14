@@ -128,10 +128,14 @@ export function listRows(farm) {
   return farm.buildings.map(b => {
     const kind = KIND[b.kind] || KIND[4];
     const sec = remainingSeconds(b);
+    // 升级方案（cs.b()/c() @ cs.java:80-114）：
+    //   Mode 1 = 农场点（u 配 av.d(929)）；Mode 2 = 矿洞水晶 ×v（w 是物品名）。
+    const pointsNeed = Math.max(1, Number(b.level) || 1) * 100;
+    const itemNeed = Math.max(1, Number(b.level) || 1);
     return {
       a: b.slot, c: b.kind, b: b.level, p: sec, s: 0,
-      t: 0, u: 0, v: 0, w: '', x: 0, y: '',
-      B: 0, z: 0, A: 0,
+      t: 0, u: pointsNeed, v: itemNeed, w: '矿洞水晶', x: 0, y: '',
+      B: 1, z: 0, A: 0,
       // 额外字段供 status=3 使用（csRecord 会忽略多余键）
       kind, kindName: kind.name, state: b.state,
     };
@@ -269,4 +273,111 @@ export function segment(farm, ownerPid) {
     parts.push(u8(b.state === 'growing' ? 1 : 0)); // by6
   }
   return Buffer.concat(parts);
+}
+// ── 农场玩法：升级 / 守卫 / 偷菜 ─────────────────────────────────────
+//
+// 客户端证据：
+//   · 守卫：窗口 158（bi.java:15904 C()）列出 t.b(1..4) + t.a(1..4) 农场点，
+//     确认后 `xfarmguarder <type>`（bi.java:11854）。
+//     t.a = 1000/3000/5000/10000（t.java:64），t.b = 初级/中级/高级/超级守卫。
+//   · 偷菜：访问他人农场，窗口 157 确认后 `xfarmsteal <slot>`（bi.java:11880；
+//     slot 来自 cs.a，即建筑槽位）。守卫保护 24 小时（t5 295）。
+//   · 升级：窗口 155 两个选项 av.d(1305)=用积分升级 / av.d(1306)=使用道具升级，
+//     确认后 `xfarmupgrade <slot> <1|2>`（bi.java:11928/11934）。
+export const GUARD_TYPES = {
+  1: { name: '初级守卫', points: 1000, hp: 40 },
+  2: { name: '中级守卫', points: 3000, hp: 80 },
+  3: { name: '高级守卫', points: 5000, hp: 140 },
+  4: { name: '超级守卫', points: 10000, hp: 220 },
+};
+
+export const FARM_MAX_LEVEL = 10;
+export const FARM_UPGRADE_ITEM = 20006;   // 矿洞水晶（升级道具）
+
+export function guardInfo(farm) {
+  if (!farm || !farm.guard) return null;
+  if (Number(farm.guard.expiresAt || 0) <= Date.now()) {
+    farm.guard = null;
+    return null;
+  }
+  return farm.guard;
+}
+
+/** 雇佣守卫：扣农场点，24 小时有效。 */
+export function hireGuard(player, type = 1) {
+  const farm = farmOf(player);
+  if (!farm) return { ok: false, reason: 'no_farm' };
+  const def = GUARD_TYPES[Number(type)];
+  if (!def) return { ok: false, reason: 'unknown_guard' };
+  farm.points = Math.max(0, Number(farm.points) || 0);
+  if (farm.points < def.points) {
+    return { ok: false, reason: 'insufficient_points', need: def.points, points: farm.points };
+  }
+  farm.points -= def.points;
+  farm.guard = {
+    type: Number(type), name: def.name, hp: def.hp, maxHp: def.hp,
+    points: def.points, hiredAt: Date.now(), expiresAt: Date.now() + 24 * 3600_000,
+  };
+  return {
+    ok: true, guard: farm.guard, points: farm.points,
+    message: `雇佣${def.name}，24 小时内保护农场`,
+  };
+}
+
+/** 升级建筑：mode 1 = 农场点，mode 2 = 矿洞水晶。 */
+export function upgrade(player, slot, mode = 1) {
+  const farm = farmOf(player);
+  if (!farm) return { ok: false, reason: 'no_farm' };
+  const b = buildingAt(farm, slot);
+  if (!b) return { ok: false, reason: 'no_building' };
+  const level = Math.max(1, Number(b.level) || 1);
+  if (level >= FARM_MAX_LEVEL) return { ok: false, reason: 'max_level', level };
+  if (Number(mode) === 2) {
+    const need = level;
+    const row = items.findInBagByDefId(player, FARM_UPGRADE_ITEM);
+    if (!row || Number(row.count) < need) {
+      return { ok: false, reason: 'insufficient_item', need, defId: FARM_UPGRADE_ITEM };
+    }
+    items.removeItem(player, row.uid, need);
+    if (typeof items.syncPlayerRows === 'function') items.syncPlayerRows(player);
+  } else {
+    const need = level * 100;
+    farm.points = Math.max(0, Number(farm.points) || 0);
+    if (farm.points < need) {
+      return { ok: false, reason: 'insufficient_points', need, points: farm.points };
+    }
+    farm.points -= need;
+  }
+  b.level = level + 1;
+  return { ok: true, slot: b.slot, level: b.level, mode: Number(mode) === 2 ? 2 : 1, points: farm.points };
+}
+
+/** 偷菜：必须正在该玩家农场（enterFarm 记录 farmVisitOwner），守卫需先击败。 */
+export function steal(thief, owner, slot) {
+  const farm = farmOf(owner);
+  if (!farm) return { ok: false, reason: 'no_farm' };
+  if (String(thief?.id) === String(owner?.id)) return { ok: false, reason: 'own_farm' };
+  const b = buildingAt(farm, slot);
+  if (!b) return { ok: false, reason: 'no_building' };
+  if (b.state !== 'growing' || remainingSeconds(b) > 0) {
+    return { ok: false, reason: 'not_ready', remaining: remainingSeconds(b) };
+  }
+  const guard = guardInfo(farm);
+  if (guard) {
+    // 简单确定性战斗：等级×10 伤害，打空守卫 HP 才能偷；否则失败并留残血。
+    const dmg = Math.max(1, (Number(thief.level) || 1) * 10);
+    guard.hp = Math.max(0, Number(guard.hp) || 0);
+    if (dmg < guard.hp) {
+      guard.hp -= dmg;
+      return { ok: false, reason: 'guard', guard: { ...guard }, damage: dmg };
+    }
+    farm.guard = null;
+  }
+  const product = b.product || { ...KIND[b.kind].product, count: 1 };
+  const count = Math.max(1, Number(product.count) || 1);
+  const row = items.addItem(thief, product.defId, count);
+  if (row && typeof items.syncPlayerRows === 'function') items.syncPlayerRows(thief);
+  b.state = 'idle';
+  b.endAt = 0;
+  return { ok: true, message: `偷到 ${product.name} x${count}`, defId: product.defId, name: product.name, count, slot: b.slot };
 }

@@ -1026,8 +1026,19 @@ bu + (i16 aj, utf ak, i8 al) ×3（三种材料） + i32 as, i32 at, i32 au（�
     （c,b,a,g,h,i/UTF k,j/UTF l,o,秒,f,d,bi.e,bi.h）。
   - type3 的请求 `tid` = 农场主人（`ai.aW`），`pos` = 建筑 slot。
 - **命令**：`xfarmcreate <1..5>`、`xfarmdelete`、
-  `xfarmproduce <slot> <workers> <item1> <item2>`、
-  `xfarmharvest <slot>`、`xfarmupgrade|guarder|steal`（暂回 unsupported）。
+  `xfarmproduce <slot> <workers> <item1> <item2>`、`xfarmharvest <slot>`、
+  `xfarmupgrade <slot> <1|2>`、`xfarmguarder <1..4>`、`xfarmsteal <slot>`。
+- **升级**（窗口 155，`bi.java:11928/11934`）：
+  mode 1 = 农场点（`等级×100`），mode 2 = 矿洞水晶 ×等级（`t5 305/306`）。
+  r105 type=2 的 cs 行带 `s>=0` 与 `u/v/w`（积分/道具需求/道具名），
+  客户端 `cs.b()/c()` 才会显示真实升级费用；最高 10 级。
+- **守卫**（窗口 158，`bi.java:15904`）：`t.a(1..4)` 1000/3000/5000/10000 农场点，
+  `t.b` 初级/中级/高级/超级守卫；雇佣后 24 小时保护（t5 295），
+  守卫 HP=40/80/140/220，偷菜伤害 = 小偷等级×10。
+- **偷菜**（窗口 157，`bi.java:11880`）：只能偷当前参观的他人农场
+  （`enterFarm` 记录 `player.farmVisitOwner`）；建筑已成熟才可偷，
+  无守卫或击败守卫后产物进小偷背包、目标建筑置 idle；自家人不可偷。
+- 测试：`farm-minigame.test.js` 4 条（升级两模式、守卫、偷菜/守卫战、命令通道）。
 
 ## 十七·家园（12-15）
 

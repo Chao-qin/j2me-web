@@ -428,7 +428,11 @@ function activityDeps(map) {
     isMap: id => world.allMaps().some(x => Number(x.id) === Number(id)),
     enterMap: (p, id, gx, gy) => enterMapFromGrid(p, id, gx, gy),
     // ce type4 m=0x20000000|pid：进入农场（bi.java:19201，e/f=10/10 固定落点）。
-    enterFarm: (p, owner) => enterMapFor(p.id, farm.farmMapId(owner), { x: 10 * TILE_PX, y: 10 * TILE_PX }),
+    enterFarm: (p, owner) => {
+      // 记录当前参观的农场主，xfarmsteal 只带 slot，需要据此找到目标农场。
+      p.farmVisitOwner = Number(owner) || 0;
+      return enterMapFor(p.id, farm.farmMapId(owner), { x: 10 * TILE_PX, y: 10 * TILE_PX });
+    },
     // 商城/商店可能不在当前地图（如家园图 121 上的商城分类 1..6），
     // 购买时按 shop id 或物品 id 反查所在图。
     shopMap: ({ shopId = 0, defId = 0 } = {}) => {
