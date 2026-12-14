@@ -9,9 +9,10 @@
 //   ai.java:1620   r=27 type=1&wmap=&warDate=；ai.java:3961 解析战况表
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accounts, handleWorldWarList, handleBattleReport } from '../src/handlers.js';
+import { accounts, handleWorldWarList, handleBattleReport, handlePList } from '../src/handlers.js';
 import { dispatchXCommand } from '../src/xcommands.js';
 import * as social from '../src/social.js';
+import { liveops } from '../src/liveopsStore.js';
 
 function newPlayer(tag) {
   const t = `${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -109,4 +110,65 @@ test('xjoinworldwar <国家数字id> <日期>：国王宣战成功，列表变�
   assert.equal(t1[0], 27);
   const mode = t1.readUInt8(3);
   assert.equal(mode, 2);
+});
+
+
+function parseR25(buf) {
+  let p = 0;
+  assert.equal(buf.readUInt8(p++), 25);
+  const n = buf.readInt16BE(p); p += 2;
+  const rows = [];
+  for (let k = 0; k < n; k++) {
+    const a = buf.readInt32BE(p); p += 4;
+    const m = buf.readInt32BE(p); p += 4;
+    let len = buf.readUInt16BE(p); p += 2;
+    const i = buf.subarray(p, p + len).toString('utf8'); p += len;
+    const nn = buf.readInt32BE(p); p += 4;
+    len = buf.readUInt16BE(p); p += 2;
+    const e = buf.subarray(p, p + len).toString('utf8'); p += len;
+    len = buf.readUInt16BE(p); p += 2;
+    const d = buf.subarray(p, p + len).toString('utf8'); p += len;
+    const j = buf.readInt32BE(p); p += 4;
+    p += 4 + 4;
+    len = buf.readUInt16BE(p); p += 2;
+    const h = buf.subarray(p, p + len).toString('utf8'); p += len;
+    const o = buf.readInt32BE(p); p += 4;
+    const bl = buf.readUInt8(p); p += 1;
+    rows.push({ a, m, i, n: nn, e, d, j, h, o, bl });
+  }
+  return { rows, consumed: p, total: buf.length };
+}
+
+test('r=25 国战列表：时间/进攻方/防守方 + 应战/胜利标记', () => {
+  const a = newPlayer('l25-a');
+  const b = newPlayer('l25-b');
+  const na = social.createNation(a, `攻${Date.now() % 100000}`);
+  const nb = social.createNation(b, `守${Date.now() % 100000}`);
+  assert.equal(na.ok, true);
+  assert.equal(nb.ok, true);
+  const numA = social.nationNumId(na.nation);
+  const numB = social.nationNumId(nb.nation);
+  liveops.state.nations[na.nation.id].treasury = 500;
+  const decl = social.declareWar(a, nb.nation.id, 100);
+  assert.equal(decl.ok, true, JSON.stringify(decl));
+
+  const got = parseR25(handlePList({ pid: String(a.id) }));
+  assert.equal(got.consumed, got.total, 'r25 字节完全消费');
+  const row = got.rows.find(r => r.i === na.nation.name && r.e === nb.nation.name);
+  assert.ok(row, '国战列表应含本场战争');
+  assert.match(row.d, /^\d{2}-\d{2} \d{2}:\d{2}$/, 'd = 争夺时间文本');
+  assert.equal(row.m, numA, 'm = 进攻方数字 id');
+  assert.equal(row.n, numB, 'n = 防守方数字 id');
+  assert.equal(row.o, -1, '未结算时 o = -1');
+  assert.equal(row.bl, 1, '未结算 → 客户端显示「应战」');
+  assert.equal(row.j, 100, '备战费用');
+  assert.ok(row.h.endsWith('据点'), 'h = 国家战场');
+
+  // 结算后：o = 胜方数字 id（客户端按 o==m/n 显示胜利）
+  social.settleWar(decl.war.id, na.nation.id);
+  const after = parseR25(handlePList({ pid: String(a.id) })).rows
+    .find(r => r.i === na.nation.name && r.e === nb.nation.name);
+  assert.ok(after);
+  assert.equal(after.o, numA, '胜方数字 id');
+  assert.equal(after.bl, 0, '已结算不再显示「应战」');
 });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readEnvelope, loginResponse, stringTableResponse, u8, i16, utf, resourceSegment, propSegment, coScene, bxListResponse, playerDetailListResponse, bxNameListResponse, inventorySegment, packFaceCoords, unpackFaceCoords, zoneLoginResponse, bxDetailEntity, shopFarmResponse } from '../src/protocol.js';
+import { readEnvelope, loginResponse, stringTableResponse, u8, i16, utf, resourceSegment, propSegment, coScene, bxListResponse, playerDetailListResponse, bxNameListResponse, inventorySegment, packFaceCoords, unpackFaceCoords, zoneLoginResponse, bxDetailEntity, shopFarmResponse, warListResponse } from '../src/protocol.js';
 import { handleLogin, handleStringTable, handleMove, handleHeartbeat, handlePList, handleNation, handleQuery28, resetPlayerPosition, handleMainLogin, playerDataFor, playerFor, handleMap, accounts } from '../src/handlers.js';
 import { world } from '../src/world.js';
 import * as farmMod from '../src/farm.js';
@@ -705,21 +705,31 @@ test('r46 简单玩家列表（bk/bl/bu/bw）', () => {
 });
 
 
-test('r25 玩家搜索（p 结构，末位 bool）字节完全消费', () => {
-  const b = handlePList({ r: '25' });
+test('r25 国战列表（p 行，列 时间/进攻方/防守方 + 末位 bool）字节完全消费', () => {
+  const b = warListResponse([{
+    a: 3, m: 1, i: '甲国', n: 3, e: '乙国', d: '12-15 20:00',
+    j: 100, k: 0, l: 0, h: '荒村据点', o: -1, bl: 1,
+  }]);
   assert.equal(b[0], 25);
   const n = b.readInt16BE(1);
+  assert.equal(n, 1);
   let p = 3;
-  for (let i = 0; i < n; i++) {
-    p += 4 + 4;
-    let len = b.readUInt16BE(p); p += 2 + len;
-    p += 4;
-    len = b.readUInt16BE(p); p += 2 + len;
-    len = b.readUInt16BE(p); p += 2 + len;
-    p += 4 + 4 + 4;
-    len = b.readUInt16BE(p); p += 2 + len;
-    p += 4 + 1;
-  }
+  const a = b.readInt32BE(p); p += 4;
+  const m = b.readInt32BE(p); p += 4;
+  let len = b.readUInt16BE(p); p += 2;
+  const i = b.subarray(p, p + len).toString('utf8'); p += len;
+  const nn = b.readInt32BE(p); p += 4;
+  len = b.readUInt16BE(p); p += 2;
+  const e = b.subarray(p, p + len).toString('utf8'); p += len;
+  len = b.readUInt16BE(p); p += 2;
+  const d = b.subarray(p, p + len).toString('utf8'); p += len;
+  p += 4 + 4 + 4;
+  len = b.readUInt16BE(p); p += 2;
+  const h = b.subarray(p, p + len).toString('utf8'); p += len;
+  const o = b.readInt32BE(p); p += 4;
+  const bl = b.readUInt8(p); p += 1;
+  assert.deepEqual({ a, m, i, n: nn, e, d, h, o, bl },
+    { a: 3, m: 1, i: '甲国', n: 3, e: '乙国', d: '12-15 20:00', h: '荒村据点', o: -1, bl: 1 });
   assert.equal(p, b.length, 'r25 字节完全消费');
 });
 
@@ -1251,12 +1261,14 @@ test('r64 删除角色 [64][0][i32]，需会话且只能删自己的角色', () 
   assert.equal(accounts.findPlayer(p.id), null);
 });
 
-test('r69 验证码 [69][0][i32 len][bytes]', () => {
-  const b = handleCaptcha({});
+test('r69 验证码 [69][0][i32 len][PNG]', () => {
+  const b = handleCaptcha({ pid: `cap-${Date.now()}` });
   assert.equal(b[0], 69);
   assert.equal(b.readInt16BE(1), 0);
-  assert.equal(b.readInt32BE(3), 0);
-  assert.equal(b.length, 7);
+  const len = b.readInt32BE(3);
+  assert.ok(len > 0, '必须返回真实验证码图片');
+  assert.equal(b.length, 7 + len);
+  assert.deepEqual([...b.subarray(7, 15)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 });
 
 test('r91 技能信息模式 1', () => {
@@ -1324,14 +1336,16 @@ test('r57 版本校验：[57][0][UTF][UTF][UTF]', () => {
   assert.equal(p, b.length, 'r57 字节完全消费');
 });
 
-test('r68 账号操作最小成功结构（ai.h @5411）', () => {
+test('r68 账号操作 [68][u8 op][i16 status][UTF value]（ai.h @ ai.java:4299）', () => {
   const b = handleAccountOp();
   assert.equal(b[0], 68);
-  assert.equal(b.readInt16BE(1), 1);
-  const p = reader(b, 3);
-  p.i32(); p.u8(); p.i16(); p.i32(); p.i32(); p.i16();
-  p.u8(); p.u8(); p.i32();
-  assert.equal(p.pos, b.length, 'r68 字节完全消费');
+  const op = b.readUInt8(1);
+  const status = b.readInt16BE(2);
+  const len = b.readUInt16BE(4);
+  assert.equal(op, 0);
+  assert.equal(status, 1);
+  assert.equal(len, 0);
+  assert.equal(b.length, 6, 'r68 字节完全消费');
 });
 
 test('r90 世界地图列表 + 选图挂起（ai.b @ ai.java:1770）', () => {

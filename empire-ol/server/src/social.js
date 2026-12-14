@@ -1105,6 +1105,44 @@ function warTimeText(ts) {
 }
 
 /**
+ * r=25「国战列表」行（窗口 25/132，`bi.java:6727-6771`）：
+ *   列 = [893 时间, 776 进攻方, 775 防守方]，行字段：
+ *   `d`=争夺时间文本、`i`=进攻方名、`e`=防守方名；
+ *   胜负标记按客户端比较：`o == m` → 进攻方胜、`o == n` → 防守方胜，
+ *   否则 `r == 1` 显示「应战」、`r != 1` 显示「不接受战争」。
+ * 已结算的战争也保留在列表里，用于展示胜负（与战报一致）。
+ */
+export function warListRows({ now = Date.now(), battlefieldOf = null } = {}) {
+  advanceWars(now);
+  const all = Object.values(liveops.state.nations);
+  const rows = [];
+  for (const w of warStore()) {
+    const a = liveops.state.nations[String(w.attackerNationId)];
+    const d = liveops.state.nations[String(w.defenderNationId)];
+    if (!a || !d) continue;
+    syncNation(a);
+    syncNation(d);
+    const winnerId = w.report?.winnerNationId || w.winnerNationId || null;
+    const winner = winnerId ? liveops.state.nations[String(winnerId)] : null;
+    rows.push({
+      a: nationNumId(d),
+      m: nationNumId(a),
+      i: a.name || '',
+      n: nationNumId(d),
+      e: d.name || '',
+      d: warTimeText(w.battleStartedAt || w.prepEndsAt || w.createdAt || now),
+      j: Math.max(0, Math.trunc(Number(w.reserveGold) || 0)),
+      k: 0, l: 0,
+      h: battlefieldOf ? battlefieldOf(d) : '',
+      o: winner ? nationNumId(winner) : -1,
+      bl: w.state !== 'settled' ? 1 : 0,
+    });
+  }
+  // 最近的战争在前，避免窗口太长时看不到新战况
+  return rows.reverse().slice(0, 30);
+}
+
+/**
  * r=26 世界大战窗口（ad）的国家行。字段语义按客户端读取顺序：
  *   ad.java:20-29  列表两列 = `p.d`（时间）/ `p.b + av.d(895)`（战区）
  *   bi.java:1015-1031 详情 = 国战时间 p.d、国家战场 p.h、进攻方 p.i、

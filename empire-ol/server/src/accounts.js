@@ -332,6 +332,44 @@ export class AccountStore {
     return { ok: true, uid: a.uid, key: a.key };
   }
 
+  /**
+   * 游客账号升级为注册账号（r=68 op=1）：把当前 uid 的账号键改成新用户名。
+   * 保留 uid / 已绑定角色 / 密码哈希，客户端随后用 op=4 设置新密码。
+   */
+  registerAccountName(uid, un) {
+    const name = String(un || '').trim();
+    if (!name) return { ok: false, error: '账号不能为空', code: -105 };
+    if (name.length < 3 || name.length > 20 || !/^[A-Za-z0-9_]+$/.test(name)) {
+      return { ok: false, error: '账号格式不合法', code: -107 };
+    }
+    if (this.state.accounts[name]) return { ok: false, error: '账号重复', code: -102 };
+    const entry = Object.entries(this.state.accounts)
+      .find(([, a]) => String(a.uid) === String(uid));
+    if (!entry) return { ok: false, error: '账号不存在', code: -105 };
+    const [oldName, acc] = entry;
+    delete this.state.accounts[oldName];
+    this.state.accounts[name] = acc;
+    this.#markAccount(oldName);
+    this.#markAccount(name);
+    this.#save();
+    return { ok: true, un: name, uid: acc.uid, renamedFrom: oldName };
+  }
+
+  /** r=68 op=4：注册流程设置密码（按 uid，不要求旧密码）。 */
+  setPasswordByUid(uid, newPwd) {
+    const acc = this.findAccountByUid(uid);
+    if (!acc) return { ok: false, error: '账号不存在', code: -105 };
+    const pwd = String(newPwd ?? '');
+    if (pwd.length < 4) return { ok: false, error: '新密码至少 4 位', code: -106 };
+    if (acc.secondaryHash && !acc.secondarySalt) acc.secondarySalt = acc.salt;
+    AccountStore.#setPassword(acc, pwd);
+    acc.key = crypto.randomBytes(16).toString('hex');
+    const un = Object.keys(this.state.accounts).find(k => this.state.accounts[k] === acc) || '';
+    this.#markAccount(un);
+    this.#save();
+    return { ok: true, uid: acc.uid, un, key: acc.key };
+  }
+
   /** 改密：旧密码校验通过后换 salt/hash/key，并作废旧 key。 */
   changePassword(un, oldPwd, newPwd) {
     const name = String(un || '').trim();
