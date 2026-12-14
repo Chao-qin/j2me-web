@@ -75,9 +75,14 @@ empire-ol/
 - NPC/地图怪 `partCode`：NPC 没有可用通道，编辑器标成“仅预览”；怪物标成“仅战斗生效”。
 - `npc.modelId`：旧 bit3 场景字段；当前 `map.npcs` 没有被 r13 消费，运行时以 `ba.sprite` 为准。
   保留字段是为了兼容旧内容，不参与选择器判断。
-- 双数据源：游戏端优先读 `server/.data/world.json`；`server/content/world.v2.json` 只有
+- 数据源优先级：设置了 `EMPIRE_PG_URL` 时，完整 V2 内容（catalogs + maps + playerDefaults）
+  存在 PG `world_content` 单行 JSONB，登录/启动以它为准；创作台发布并 reload 时会同时写
+  `world_maps` 与 `world_content`。没接 PG 时才回落到文件。
+- 文件回落：游戏端优先读 `server/.data/world.json`；`server/content/world.v2.json` 只有
   显式 `EMPIRE_CONTENT_FILE` 才优先。创作台 `GET /status` 会返回两边路径/mtime，
   选择器页在内容包更新但运行时未更新时给出提示。
+- 强制内容包：`EMPIRE_WORLD_SOURCE=content` 会忽略 PG 的 `world_content/world_maps`，
+  以内容包/内置默认启动（调试用，库里数据不会被删除）。
 
 ## 已落地的基础设施
 

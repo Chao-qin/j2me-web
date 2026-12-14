@@ -25,6 +25,7 @@ const DEFAULT_DIR = path.join(HERE, '..', '.data');
 // 每个条目：{ id, cols, rows, kind }
 export const TILE_CATALOG = [
   { id: 362, cols: 1, rows: 1, kind: 'grass',     desc: '纯草地' },
+  { id: 398, cols: 2, rows: 2, kind: 'grass',     desc: '无缝草地（48×48 原生）' },
   { id: 399, cols: 7, rows: 2, kind: 'grass',     desc: '草地+碎石变化' },
   { id: 401, cols: 2, rows: 2, kind: 'sand',      desc: '沙地' },
   { id: 407, cols: 9, rows: 3, kind: 'sandstone', desc: '沙石砖' },
@@ -33,6 +34,9 @@ export const TILE_CATALOG = [
   { id: 492, cols: 4, rows: 2, kind: 'road',      desc: '石板路变体' },
   { id: 516, cols: 4, rows: 2, kind: 'road',      desc: '砖路' },
   { id: 517, cols: 4, rows: 2, kind: 'road',      desc: '砖路变体' },
+  // 服务端 PNG（r13 bit20）下发的单格无缝瓦片：原 399/491 是变化图集，
+  // 每个 24x24 单元自带暗边，整片铺会看到方格；这两张是羽化后的无缝版。
+  { id: 601, cols: 1, rows: 1, kind: 'road',      desc: '无缝石板路（服务端 PNG）' },
 ];
 
 // 装饰/建筑（ap 段，co.a(dis) @ co.java:563）
@@ -92,6 +96,8 @@ function defaultMap() {
     // 以下主题地面贴图从 APK 的 world 大地图实抽，服务端经 bit20 下发
     { id: 500, cols: 4, rows: 2 },   // L94-101 城堡区沙地
     { id: 510, cols: 4, rows: 2 },   // L102-109 荒村区荒地
+    { id: 398, cols: 2, rows: 2, kind: 'grass' },  // L110-113 无缝草地（JAR 原生 48x48）
+    { id: 601, cols: 1, rows: 1, kind: 'road' },   // L114 无缝石板（bit20 PNG）
   ];
   const grid = [];
   for (let y = 0; y < 12; y++) {
@@ -102,9 +108,9 @@ function defaultMap() {
       //   所以整张地图都铺成草地/石板路，水面只留右上角 2x2 小块，避免战斗底板
       //   出现突兀的碎石/水面纹理。
       if (x >= 14 && y <= 1) row.push(14 + (x * 3 + y * 5) % 12);   // 右上角小水塘
-      else if (x === 8 || y === 6) row.push(86 + (x + y) % 8);       // 十字石板路
+      else if (x === 8 || y === 6) row.push(114);                    // 十字石板路（无缝 601）
       else if (x >= 13 && y <= 2) row.push(94 + (x - 13) % 4 + (y % 2) * 4); // 右上城堡区
-      else row.push((x * 7 + y * 3) % 14);                           // 其余草地
+      else row.push(110 + (y % 2) * 2 + (x % 2));                    // 其余草地（原生 398 的 2x2 图案）
     }
     grid.push(row);
   }
@@ -216,6 +222,7 @@ function defaultMap() {
       { id: 501, file: 'real_ground_pale.png' },   // 浅沙地
       { id: 510, file: 'real_ground_brown.png' },  // 荒村区荒地
       { id: 511, file: 'real_ground_grass.png' },  // 草地变化
+      { id: 601, file: 'seamless_stone.png' },     // 无缝石板
     ],
     // ── 角色详情 r=41 / 装备 r=40（bx.a(dis,3) 扩展字段）──
     profile: {
@@ -381,7 +388,7 @@ function secondMap() {
       const d2 = (x - 8) * (x - 8) + (y - 6) * (y - 6);
       if (d2 < 9) row.push(102 + (x + y) % 8);            // 中央荒地
       else if (d2 < 20) row.push(94 + (x - 12) % 4 + (y % 2) * 4);  // 城堡砖环
-      else row.push((x * 5 + y * 3) % 8);                  // 草地变化
+      else row.push(110 + (y % 2) * 2 + (x % 2));           // 无缝草地（398 的 2x2 图案）
     }
     grid.push(row);
   }
@@ -476,11 +483,9 @@ export function npcMenuRows(d = {}, cat = {}) {
 }
 
 function shopItemsFor(mapId, catalogs) {
-  // ★ 一张图可能有多个商店（如家园图 121 上的「商城」分类 1..6）。
-  //   旧实现只取第一个 shop，后加的商店永远不会出现在 shopItems 里。
-  const shops = (catalogs.shops || []).filter(s => Number(s.mapId) === Number(mapId));
-  if (!shops.length) return [];
-  return shops.flatMap(shop => (shop.items || []).flatMap((ref, i) => {
+  const shop = (catalogs.shops || []).find(s => Number(s.mapId) === Number(mapId));
+  if (!shop) return [];
+  return (shop.items || []).flatMap((ref, i) => {
     const t = (catalogs.items || []).find(x => Number(x.id) === Number(ref.itemId));
     if (!t) return [];
     return [{
@@ -489,7 +494,7 @@ function shopItemsFor(mapId, catalogs) {
       stock: ref.stock, restockSec: ref.restockSec, shopId: shop.id,
       sellRate: shop.sellRate, currency: shop.currency, currencyItemId: shop.currencyItemId,
     }];
-  }));
+  });
 }
 
 function denormalizeV2(content) {
@@ -980,6 +985,21 @@ export class WorldStore {
     }
     this.state.maps = list;
     return this.state.maps.length;
+  }
+
+  /** 导出完整 V2 内容（给 PG world_content 用）；V1 返回 null。 */
+  snapshotWorldContent() {
+    if (!this.isV2 || !this.content) return null;
+    return JSON.parse(JSON.stringify(this.content));
+  }
+
+  /** 用 PG 里的完整 V2 内容替换内存世界（启动时调用）；非法内容返回 false。 */
+  applyDbWorldContent(content) {
+    if (!isWorldV2(content)) return false;
+    this.isV2 = true;
+    this.content = content;
+    this.state = denormalizeV2(content);
+    return true;
   }
 
   /** 导出当前地图（给 PG 播种用） */
