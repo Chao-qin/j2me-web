@@ -242,7 +242,8 @@ export function dispatchCommands(player, commands = [], deps = {}) {
         if (code === 3) return learnSkill(player, id, amount);
         // e=6 按商店定义买（ai.d(id) 的 as/at/au 三段价，ce.java:1416-1470）
         if (code === 6) {
-          const map = deps.map || null;
+          // 商城等「不在当前图」的商店：按 defId 反查商品所在图
+          const map = (deps.shopMap && deps.shopMap({ defId: id })) || deps.map || null;
           return map ? shop.buy(player, map, { defId: id, count: amount })
             : { ok: false, reason: 'no_map' };
         }
@@ -252,10 +253,18 @@ export function dispatchCommands(player, commands = [], deps = {}) {
         //   e=1 f=1 g=1 i=1001 j=2 → 买 shop 1001 货架第 3 件（交易卡 46581）。
         //   老样本（j 直接是 defId）保留兜底。
         if (code === 1) {
-          const map = deps.map || null;
-          if (!map) return { ok: false, reason: 'no_map' };
-          const rows = Array.isArray(map.shopItems) ? map.shopItems : [];
           const shopId = Number(f.i ?? 0) || 0;
+          // 商城分类 1..6 在家园图 121 上；玩家在别的地图时按 shop id 反查
+          let map = deps.map || null;
+          if (shopId && (!map || !(map.shopItems || []).some(r => Number(r.shopId) === shopId))) {
+            map = (deps.shopMap && deps.shopMap({ shopId })) || map;
+          }
+          if (!map) return { ok: false, reason: 'no_map' };
+          // 货架下标 j 只在该商店自己的行里有效；老内容没有 shopId → 不过滤。
+          const all = Array.isArray(map.shopItems) ? map.shopItems : [];
+          const rows = shopId && all.some(r => Number(r.shopId) === shopId)
+            ? all.filter(r => Number(r.shopId) === shopId)
+            : all;
           const idx = Number(f.j ?? 0);
           let defId = 0;
           if (shopId && Number.isInteger(idx) && idx >= 0 && idx < rows.length) {
@@ -376,6 +385,32 @@ function syncItemCommand(player, f = {}) {
       return { ok: false, reason: 'not_enough_items' };
     }
   }
+  // ★ e=2 带 m（物品 defId）是**装备**，不是丢弃：
+  //   w.java:17049 `ce.b((byte)2,(byte)0,(byte)slot,pid,itemId)` 走
+  //   ce.b(byte,byte,byte,int,int) → o=14（ce.java:570），字段 e=2/g=槽/m=defId。
+  //   以前一律当 drop，客户端一穿装备服务端就把物品删了（12-14 真机：时装消失）。
+  if (code === 2 && defId > 0) {
+    const row = (player.bag || []).find(r => Number(r.defId) === defId)
+      || (player.bag || [])[slot >= 20 ? slot - 20 : slot];
+    if (!row) return { ok: false, reason: 'not_in_bag' };
+    const r = items.equip(player, row.uid);
+    items.syncPlayerRows(player);
+    return r.ok
+      ? { ok: true, kind: 'item_equip', defId: Number(row.defId), slot: r.slot }
+      : { ok: false, reason: r.reason };
+  }
+  // e=3 带 m：卸下（ce.b((byte)3,...) 同一构造，bi.java:17084）
+  if (code === 3 && defId > 0) {
+    const row = (player.bag || []).find(r => Number(r.defId) === defId)
+      || (player.bag || [])[slot >= 20 ? slot - 20 : slot];
+    if (!row) return { ok: false, reason: 'not_in_bag' };
+    const r = items.unequip(player, { uid: row.uid });
+    items.syncPlayerRows(player);
+    return r.ok
+      ? { ok: true, kind: 'item_unequip', defId: Number(row.defId), slot: r.slot }
+      : { ok: false, reason: r.reason };
+  }
+  // 老语义（m=0）：按槽位移除/丢弃，保留给旧客户端/测试
   if (code === 2) {
     const row = (player.bag || [])[slot];
     if (row && items.removeItem(player, row.uid, Number(row.count) || 1)) {

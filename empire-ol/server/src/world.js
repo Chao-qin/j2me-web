@@ -476,9 +476,11 @@ export function npcMenuRows(d = {}, cat = {}) {
 }
 
 function shopItemsFor(mapId, catalogs) {
-  const shop = (catalogs.shops || []).find(s => Number(s.mapId) === Number(mapId));
-  if (!shop) return [];
-  return (shop.items || []).flatMap((ref, i) => {
+  // ★ 一张图可能有多个商店（如家园图 121 上的「商城」分类 1..6）。
+  //   旧实现只取第一个 shop，后加的商店永远不会出现在 shopItems 里。
+  const shops = (catalogs.shops || []).filter(s => Number(s.mapId) === Number(mapId));
+  if (!shops.length) return [];
+  return shops.flatMap(shop => (shop.items || []).flatMap((ref, i) => {
     const t = (catalogs.items || []).find(x => Number(x.id) === Number(ref.itemId));
     if (!t) return [];
     return [{
@@ -487,7 +489,7 @@ function shopItemsFor(mapId, catalogs) {
       stock: ref.stock, restockSec: ref.restockSec, shopId: shop.id,
       sellRate: shop.sellRate, currency: shop.currency, currencyItemId: shop.currencyItemId,
     }];
-  });
+  }));
 }
 
 function denormalizeV2(content) {

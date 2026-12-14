@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readEnvelope, loginResponse, stringTableResponse, u8, i16, utf, resourceSegment, propSegment, coScene, bxListResponse, bxNameListResponse, inventorySegment, packFaceCoords, unpackFaceCoords, zoneLoginResponse, bxDetailEntity, shopFarmResponse } from '../src/protocol.js';
-import { handleLogin, handleStringTable, handleMove, handleHeartbeat, handlePList, handleNation, handleQuery28, resetPlayerPosition, handleMainLogin, playerDataFor, handleMap, accounts } from '../src/handlers.js';
+import { handleLogin, handleStringTable, handleMove, handleHeartbeat, handlePList, handleNation, handleQuery28, resetPlayerPosition, handleMainLogin, playerDataFor, playerFor, handleMap, accounts } from '../src/handlers.js';
 import { world } from '../src/world.js';
 import * as farmMod from '../src/farm.js';
 
@@ -1522,7 +1522,13 @@ test('r33 战斗结束最小成功包完全消费', () => {
 // 1) 背包必须是 flag=16（bit4），不是 65536；65536 是 ai.i() 属性表。
 // 2) 段必须按 bit 升序写入：客户端 ai.n 是 j=0..31 顺序读，写错顺序会整条流错位。
 test('r13 背包用 bit4，属性表用 bit16，且段按 bit 升序', () => {
-  const b = handleMap({ map: '-1', b: '2304', pid: '19' });
+  // bit4 发的是**角色自己的背包**（不是地图模板）：先造一个角色并迁移初始物品。
+  const owner = accounts.findOrCreate('r13bag', 'pw');
+  const pl = accounts.createPlayer(owner.uid, `包${Date.now()}`).player;
+  playerFor(pl.id, world.getMap(1));
+  const bagCount = accounts.findPlayer(pl.id).bag.length;
+  assert.ok(bagCount > 0, '初始背包不能为空');
+  const b = handleMap({ map: '-1', b: '2304', pid: String(pl.id) });
   const flags = b.readInt32BE(29);
   assert.ok(flags & 16, '必须包含 bit4（flag=16 背包）');
   assert.ok(flags & 0x10000, '包含 bit16（flag=65536 空属性表）');
@@ -1549,7 +1555,7 @@ test('r13 背包用 bit4，属性表用 bit16，且段按 bit 升序', () => {
     p += 1 + 1 + 1;                        // ac, ad, ae
     p += 24;                               // af ag ar as at au
   }
-  assert.equal(b.readUInt8(p), 3, `inventory 必须在 bit4 位置（offset ${p}）`);
+  assert.equal(b.readUInt8(p), bagCount, `inventory 必须在 bit4 位置（offset ${p}），且条数 = 角色背包`);
 });
 
 test('r12 心跳里的 d 队列也推动服务端坐标（实机链路）', () => {
