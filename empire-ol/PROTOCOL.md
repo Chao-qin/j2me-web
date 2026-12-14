@@ -2803,3 +2803,23 @@ matchOrderWithListing(buyer, seller, listing, order):
   J2ME 无页面输入重置码；服务端提供等价的 Web 找回：
   `POST /api/auth/forgot` → `POST /api/auth/reset`（`liveopsApi.js:248-275`，
   已有测试 `liveopsApi.test.js:208`）。短信/邮箱发送需要运营商/邮件服务，属于外部依赖。
+
+## 五十四、客服 / 举报 / 角色恢复工单（r=21）
+
+- 客户端证据：`ai.a(cf)` @ `ai.java:1891` 构造
+  `r=21&pid=<pid>&att=<hex 30B>&msg=<hex>`；
+  表单入口在 `bi.java:14211`（窗口 207，`f` 类），菜单「联系客服」`av.d(751)`
+  → `av.au`（充值问题/BUG/账号/密码/缺少物品/角色恢复/举报/网络/建议，`av.java:1657`）。
+- `att` 30 字节：6×i32（金/银/铜 + 3 组物品数量）+ u8 g + i32 h + u8 k；
+  `msg` 是 `av.c(String)` 的 UTF-16BE hex（`decodeClientText` 还原）。
+- 服务端 `handleAttack`（r=21）现在写入 `gm.createTicket`：
+  标题「客服/举报」，正文 = 消息 + `附件/数量: gold:.., item1:..`，
+  可在 `/api/admin/tickets` 查看/回复/关闭。
+- 回包：成功 `[21][i16 0][i16 0]`（客户端显示「发送成功」av.d(500)）；
+  空内容/角色不存在 → `[21][i16 -1][UTF]`。
+- HTTP 实测（pid 24，att=gold100/item1×1）：
+  ```
+  r21 → head 21 status 0 n 0
+  /api/admin/tickets → {title:'客服/举报',
+    body:'HTTP ticket test\n附件/数量：gold:100, item1:1', status:'open'}
+  ```

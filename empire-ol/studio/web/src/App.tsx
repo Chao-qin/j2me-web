@@ -1,34 +1,48 @@
 import { useEffect, useMemo, useState } from 'react';
+import { App as AntApp, Button, Input, Modal, Spin, Tag, Tooltip } from 'antd';
 import {
-  App as AntApp, Badge, Button, Layout, Menu, Result, Space, Spin, Tag, Typography,
-} from 'antd';
-import {
-  ApartmentOutlined, AppstoreOutlined, CheckCircleOutlined, ExperimentOutlined,
-  FileImageOutlined, SaveOutlined, ThunderboltOutlined,
+  ApartmentOutlined, AppstoreOutlined, EnvironmentOutlined, DashboardOutlined,
+  PictureOutlined, RedoOutlined, RocketOutlined, SaveOutlined,
+  SearchOutlined, SettingOutlined, TeamOutlined, UndoOutlined,
 } from '@ant-design/icons';
 import type { ValidationResult, WorldV2 } from '@empire/studio-shared';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
-import { MapPage } from '@/pages/MapPage';
-import { EntityPage } from '@/pages/EntityPage';
-import { BattlePage } from '@/pages/BattlePage';
-import { ItemPage } from '@/pages/ItemPage';
-import { SkillPage } from '@/pages/SkillPage';
-import { AssetPage } from '@/pages/AssetPage';
-import { PublishPage } from '@/pages/PublishPage';
+import { OverviewPage } from '@/pages/OverviewPage';
+import { AssetsPage } from '@/pages/AssetsPage';
+import { ScenePage } from '@/pages/ScenePage';
+import { SpritePage } from '@/pages/SpritePage';
+import { ActorStudioPage } from '@/pages/ActorStudioPage';
+import { ContentPage } from '@/pages/ContentPage';
+import { BuildPage } from '@/pages/BuildPage';
 import { useBrandingQuery, useMetaQuery, useSaveMutation, useStateQuery } from '@/hooks/queries';
 import { useWorldStore } from '@/store/worldStore';
-import { PAGE_KEYS, PAGE_MENU, PAGE_TITLES, type PageKey } from '@/navigation';
-import { tokens } from '@/theme/tokens';
+import { PAGE_DESC, PAGE_KEYS, PAGE_MENU, PAGE_TITLES, type PageKey } from '@/navigation';
 
 const PAGE_ICONS: Record<PageKey, React.ReactNode> = {
-  map: <AppstoreOutlined />,
-  entity: <ApartmentOutlined />,
-  battle: <ThunderboltOutlined />,
-  item: <ExperimentOutlined />,
-  skill: <CheckCircleOutlined />,
-  asset: <FileImageOutlined />,
-  publish: <SaveOutlined />,
+  overview: <DashboardOutlined />,
+  assets: <AppstoreOutlined />,
+  scene: <EnvironmentOutlined />,
+  sprite: <PictureOutlined />,
+  actor: <TeamOutlined />,
+  content: <ApartmentOutlined />,
+  build: <RocketOutlined />,
 };
+
+const WORLD_PAGES: PageKey[] = ['scene', 'actor', 'content', 'build'];
+
+function parsePage(): PageKey {
+  const key = window.location.hash.replace(/^#\/?/, '').split('/')[0] as PageKey;
+  return PAGE_KEYS.includes(key) ? key : 'overview';
+}
+
+interface CmdItem {
+  key: string;
+  group: '跳转' | '动作';
+  label: string;
+  desc: string;
+  icon: React.ReactNode;
+  run: () => void;
+}
 
 export default function App() {
   const { message, notification } = AntApp.useApp();
@@ -36,29 +50,35 @@ export default function App() {
   const brandingQuery = useBrandingQuery();
   const brand = brandingQuery.data;
   useMetaQuery();
+
   const world = useWorldStore(s => s.world);
   const dirty = useWorldStore(s => s.dirty);
   const init = useWorldStore(s => s.init);
   const markSaved = useWorldStore(s => s.markSaved);
   const save = useSaveMutation();
-  const [page, setPage] = useState<PageKey>(() => {
-    const key = window.location.hash.replace(/^#\/?/, '') as PageKey;
-    return PAGE_KEYS.includes(key) ? key : 'map';
-  });
+  const undo = useWorldStore(s => s.undo);
+  const redo = useWorldStore(s => s.redo);
+  const canUndo = useWorldStore(s => s.past.length > 0);
+  const canRedo = useWorldStore(s => s.future.length > 0);
+
+  const [page, setPage] = useState<PageKey>(() => parsePage());
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdQuery, setCmdQuery] = useState('');
+  const [cmdIndex, setCmdIndex] = useState(0);
+
+  const go = (key: PageKey) => {
+    setPage(key);
+    if (window.location.hash !== `#/${key}`) window.location.hash = `/${key}`;
+  };
 
   useEffect(() => {
     const onHash = () => {
-      const key = window.location.hash.replace(/^#\/?/, '') as PageKey;
-      if (PAGE_KEYS.includes(key)) setPage(key);
+      const key = parsePage();
+      setPage(key);
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
-
-  const go = (key: PageKey) => {
-    setPage(key);
-    window.location.hash = `/${key}`;
-  };
 
   useEffect(() => {
     if (stateQuery.data && !useWorldStore.getState().world) init(stateQuery.data.state);
@@ -71,7 +91,7 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', handler);
   }, [dirty]);
 
-  // 主题色以 CSS 变量下发，组件里的 var(--brand-*) 会即时跟随配置。
+  // 品牌配置 → CSS 变量 / 标题 / favicon。
   useEffect(() => {
     if (!brand?.theme) return;
     const root = document.documentElement;
@@ -86,7 +106,6 @@ export default function App() {
     for (const [key, value] of Object.entries(map)) if (value) root.style.setProperty(key, value);
   }, [brand]);
 
-  // 浏览器标签页标题 / favicon 也由品牌配置驱动；API 不可用时保留 index.html 的中性标题。
   useEffect(() => {
     if (!brand) return;
     document.title = `${brand.studio.name} · ${brand.product.fullName}`;
@@ -101,27 +120,21 @@ export default function App() {
     link.href = href;
   }, [brand]);
 
-  const menuItems = useMemo(() => PAGE_KEYS.map(k => ({
-    key: k,
-    icon: PAGE_ICONS[k],
-    label: PAGE_MENU[k],
-  })), []);
-
-  if (stateQuery.isError) {
-    return (
-      <Result
-        status="error"
-        title="无法加载世界数据"
-        subTitle={(stateQuery.error as Error).message}
-        extra={<Button onClick={() => void stateQuery.refetch()}>重试</Button>}
-      />
-    );
-  }
-  if (stateQuery.isLoading || !world) {
-    return <div style={{ padding: 48, textAlign: 'center' }}><Spin size="large" tip="加载 world.json…" /></div>;
-  }
+  const showValidation = (r: ValidationResult) => {
+    notification.warning({
+      message: `保存被拒绝：${r.errors.length} 个错误`,
+      description: (
+        <div>
+          {r.errors.slice(0, 6).map(e => <div key={`${e.path}-${e.msg}`}>{e.path} — {e.msg}</div>)}
+          {r.errors.length > 6 && <div>…共 {r.errors.length} 条，去「构建发布」查看全部</div>}
+        </div>
+      ),
+      duration: 8,
+    });
+  };
 
   const onSave = async () => {
+    if (!world) { message.warning('世界数据还没加载'); return; }
     try {
       const r = await save.mutateAsync(world as WorldV2);
       if (r.saved) {
@@ -137,81 +150,218 @@ export default function App() {
     }
   };
 
-  const showValidation = (r: ValidationResult) => {
-    notification.warning({
-      message: `保存被拒绝：${r.errors.length} 个错误`,
-      description: (
-        <div>
-          {r.errors.slice(0, 6).map(e => <div key={`${e.path}-${e.msg}`}>{e.path} — {e.msg}</div>)}
-          {r.errors.length > 6 && <div>…共 {r.errors.length} 条，去「校验 / 发布」查看全部</div>}
-        </div>
-      ),
-      duration: 8,
-    });
+  const cmdItems = useMemo<CmdItem[]>(() => {
+    const jumps: CmdItem[] = PAGE_KEYS.map(k => ({
+      key: `go:${k}`,
+      group: '跳转',
+      label: PAGE_TITLES[k],
+      desc: PAGE_DESC[k],
+      icon: PAGE_ICONS[k],
+      run: () => go(k),
+    }));
+    const actions: CmdItem[] = [
+      {
+        key: 'act:save', group: '动作', label: '保存世界数据', desc: '校验 → 备份 → 原子写入 world.json',
+        icon: <SaveOutlined />, run: () => void onSave(),
+      },
+      {
+        key: 'act:refresh', group: '动作', label: '刷新世界数据', desc: '重新读取 world.json 与迁移结果',
+        icon: <UndoOutlined />, run: () => void stateQuery.refetch(),
+      },
+      {
+        key: 'act:build', group: '动作', label: '打开构建发布', desc: 'revision / reload / 冒烟 / 回滚',
+        icon: <RocketOutlined />, run: () => go('build'),
+      },
+    ];
+    return [...jumps, ...actions];
+  }, [stateQuery, world]);
+
+  const filteredCmd = useMemo(() => {
+    const q = cmdQuery.trim().toLowerCase();
+    if (!q) return cmdItems;
+    return cmdItems.filter(i => `${i.label} ${i.desc}`.toLowerCase().includes(q));
+  }, [cmdItems, cmdQuery]);
+
+  const openCmd = () => {
+    setCmdQuery('');
+    setCmdIndex(0);
+    setCmdOpen(true);
+  };
+  const runCmd = (item?: CmdItem) => {
+    if (!item) return;
+    setCmdOpen(false);
+    item.run();
   };
 
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT' || target?.isContentEditable;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen(open => !open);
+        return;
+      }
+      if (cmdOpen) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        if (typing) return;
+        e.preventDefault();
+        if (e.shiftKey) redo(); else undo();
+        return;
+      }
+      if (typing) return;
+      if (/^[1-7]$/.test(e.key)) go(PAGE_KEYS[Number(e.key) - 1]);
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [cmdOpen, undo, redo]);
+
+  const needsWorld = WORLD_PAGES.includes(page);
+  const worldLoading = needsWorld && (stateQuery.isLoading || !world);
+  const worldError = needsWorld && stateQuery.isError && !world;
+
   const content = () => {
+    if (worldError) {
+      return (
+        <div className="s2-center-state">
+          <Tag color="red">世界数据加载失败</Tag>
+          <p>{(stateQuery.error as Error).message}</p>
+          <Button onClick={() => void stateQuery.refetch()}>重试</Button>
+        </div>
+      );
+    }
+    if (worldLoading) {
+      return <div className="s2-center-state"><Spin size="large" /><p>加载 world.json…</p></div>;
+    }
     switch (page) {
-      case 'map': return <MapPage />;
-      case 'entity': return <EntityPage onNavigate={go} />;
-      case 'battle': return <BattlePage />;
-      case 'item': return <ItemPage />;
-      case 'skill': return <SkillPage />;
-      case 'asset': return <AssetPage />;
-      case 'publish': return <PublishPage />;
+      case 'overview': return <OverviewPage onNavigate={go} />;
+      case 'assets': return <AssetsPage onNavigate={go} />;
+      case 'scene': return <ScenePage />;
+      case 'sprite': return <SpritePage />;
+      case 'actor': return <ActorStudioPage onNavigate={go} />;
+      case 'content': return <ContentPage onNavigate={go} />;
+      case 'build': return <BuildPage />;
       default: return null;
     }
   };
 
+  const pageHint = page === 'sprite'
+    ? '美术草稿在页内保存'
+    : dirty
+      ? '有未保存改动'
+      : '数据已同步';
+
   return (
-    <Layout className="studio-shell" style={{ minHeight: '100vh' }}>
-      <Layout.Sider width={tokens.layout.siderWidth} theme="dark" className="studio-sider">
-        <div className="studio-sider-brand">
-          <img
-            className="studio-sider-logo"
-            src={brand?.assets.logoMark ?? '/studio/branding/logo-mark.svg'}
-            alt=""
-          />
-          <span className="studio-sider-name">{brand?.product.name ?? '烬野'}</span>
-          <small>创作台</small>
+    <div className="s2-app">
+      <header className="s2-topbar">
+        <button className="s2-brand" onClick={() => go('overview')} title="创作台首页">
+          <img src={brand?.assets.logoMark ?? '/studio/branding/logo-mark.svg'} alt="" />
+          <span className="s2-brand-name">{brand?.product.name ?? '王者帝国'}</span>
+          <span className="s2-brand-sub">创作台</span>
+        </button>
+
+        <button className="s2-project" onClick={openCmd} title="项目切换 / 命令面板">
+          <span>荒原计划</span>
+          <span className="s2-mono">v0.9.3</span>
+        </button>
+        <span className="s2-env">预发 PRE</span>
+
+        <button className="s2-search" onClick={openCmd}>
+          <SearchOutlined />
+          <span className="s2-search-text">搜索资源、场景、命令…</span>
+          <kbd>⌘K</kbd>
+        </button>
+
+        <div className="s2-top-right">
+          <span className={`s2-sync ${dirty ? 'warn' : 'ok'}`}><i />{pageHint}</span>
+          <Tooltip title="撤销 (⌘Z)">
+            <Button size="small" type="text" icon={<UndoOutlined />} disabled={!canUndo} onClick={undo} />
+          </Tooltip>
+          <Tooltip title="重做 (⇧⌘Z)">
+            <Button size="small" type="text" icon={<RedoOutlined />} disabled={!canRedo} onClick={redo} />
+          </Tooltip>
+          <Button size="small" type="primary" icon={<SaveOutlined />} loading={save.isPending} onClick={() => void onSave()}>
+            保存
+          </Button>
+          <div className="s2-avatar" title="超 · 发布者">超</div>
         </div>
-        <Menu
-          mode="inline"
-          selectedKeys={[page]}
-          items={menuItems}
-          onClick={e => go(e.key as PageKey)}
-          style={{ borderInlineEnd: 'none', paddingTop: 8 }}
-        />
-        <div className="studio-sider-foot" title={brand?.legal.disclaimer}>
-          <div>{brand?.legal.copyright ?? '©2026 烬野工坊'}</div>
-          {brand?.product.website && (
-            <a href={brand.product.website} target="_blank" rel="noreferrer">
-              {brand.product.website.replace(/^https?:\/\//, '')}
-            </a>
-          )}
-        </div>
-      </Layout.Sider>
-      <Layout>
-        <Layout.Header className="studio-header" style={{ height: tokens.layout.headerHeight, lineHeight: 'normal' }}>
-          <Space size={10}>
-            <span className="studio-header-title">{PAGE_TITLES[page]}</span>
-            {dirty ? <Tag color="gold">未保存</Tag> : <Tag color="green">已同步</Tag>}
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {world.maps.length} 张地图
-            </Typography.Text>
-          </Space>
-          <Space>
-            <Badge status={dirty ? 'warning' : 'success'} text={dirty ? '草稿有改动' : '数据已落盘'} />
-            <Button onClick={() => go('publish')}>校验 / 发布</Button>
-            <Button type="primary" icon={<SaveOutlined />} loading={save.isPending} onClick={onSave}>
-              保存
-            </Button>
-          </Space>
-        </Layout.Header>
-        <Layout.Content className="studio-content">
+      </header>
+
+      <div className="s2-shell">
+        <nav className="s2-rail">
+          {PAGE_KEYS.map(k => (
+            <button
+              key={k}
+              className={`s2-rail-btn ${page === k ? 'active' : ''}`}
+              onClick={() => go(k)}
+              title={PAGE_TITLES[k]}
+            >
+              {PAGE_ICONS[k]}
+              <span>{PAGE_MENU[k]}</span>
+            </button>
+          ))}
+          <div className="s2-rail-spacer" />
+          <button className="s2-rail-btn" title="工作区设置" onClick={() => message.info('设置：资源目录 / 团队成员 / 发布权限')}>
+            <SettingOutlined />
+            <span>设置</span>
+          </button>
+        </nav>
+
+        <main className="s2-main">
           <ErrorBoundary key={page}>{content()}</ErrorBoundary>
-        </Layout.Content>
-      </Layout>
-    </Layout>
+        </main>
+      </div>
+
+      <Modal
+        open={cmdOpen}
+        onCancel={() => setCmdOpen(false)}
+        footer={null}
+        width={640}
+        closable={false}
+        destroyOnClose
+        className="s2-cmd-modal"
+        styles={{ body: { padding: 0 } }}
+      >
+        <div className="s2-cmd-input">
+          <SearchOutlined />
+          <Input
+            variant="borderless"
+            autoFocus
+            placeholder="输入命令、场景或资源…"
+            value={cmdQuery}
+            onChange={e => { setCmdQuery(e.target.value); setCmdIndex(0); }}
+            onKeyDown={e => {
+              if (e.key === 'ArrowDown') { e.preventDefault(); setCmdIndex(i => Math.min(filteredCmd.length - 1, i + 1)); }
+              if (e.key === 'ArrowUp') { e.preventDefault(); setCmdIndex(i => Math.max(0, i - 1)); }
+              if (e.key === 'Enter') { e.preventDefault(); runCmd(filteredCmd[cmdIndex]); }
+              if (e.key === 'Escape') setCmdOpen(false);
+            }}
+          />
+          <kbd>ESC</kbd>
+        </div>
+        <div className="s2-cmd-list">
+          {filteredCmd.map((item, i) => (
+            <button
+              key={item.key}
+              className={`s2-cmd-item ${i === cmdIndex ? 'active' : ''}`}
+              onMouseEnter={() => setCmdIndex(i)}
+              onClick={() => runCmd(item)}
+            >
+              <span className="s2-cmd-icon">{item.icon}</span>
+              <span className="s2-cmd-main">
+                <span className="s2-cmd-label">{item.label}</span>
+                <span className="s2-cmd-desc">{item.desc}</span>
+              </span>
+              <span className="s2-cmd-group">{item.group}</span>
+            </button>
+          ))}
+          {!filteredCmd.length && <div className="s2-cmd-empty">没有匹配的命令</div>}
+        </div>
+        <div className="s2-cmd-foot">
+          <span>↑↓ 选择</span><span>↵ 执行</span><span>ESC 关闭</span>
+          <span className="s2-mono">当前 {PAGE_TITLES[page]}</span>
+        </div>
+      </Modal>
+    </div>
   );
 }
