@@ -4051,3 +4051,38 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
   模式 4 断言离线成员 `bz≈125`、在线成员 `bz=0`；默认模式不发 `bz`；
   三种模式字节都恰好消费完。
 - 全量 **873 条（872 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百一十二、r=85 `rank`（官阶筛选）接线 + 排序参数结论
+
+### 证据
+- `ai.a(int,int,int,int) @ ai.java:2125-2127` 拼出
+  `r=85&page=&cid=&pid=&rank=<av.aP>&level=<av.aQ>`；
+- `av.aP` 是官阶分类：`av.t @ av.java:1602` =
+  `{All, Apply, National, General, King, Soldier, Mercenary, For new national}`，
+  `av.b(String)` @ `av.java:432-451` 把菜单文本映射回 0..7；
+- 窗口 141 的标题 `p(int) @ bi.java:8845` 是「官阶 `av.t[av.aP]`」，
+  选项 @ `bi.java:8849-8854` 是 4 个排序方向；
+- 客户端 case 85（`bi.java:7590-7655`）**不做任何本地筛选**，也不排序：
+  它按服务端返回顺序直接渲染，所以 `rank` 只能由服务端生效。
+
+### 修复：rank → 官阶字节
+- `handleNation` 读取 `rank`，按 `social.nationRankCode`（4 国王 / 3 将军·官员 / 1 国民）：
+  - `2 National` → bI 1
+  - `3 General` → bI 3
+  - `4 King` → bI 4
+  - `0 All`（或未带）→ 全部
+  - `5 Soldier` / `6 Mercenary` / `7 For new national` → 本实现没有国家军队/
+    雇佣兵行；入国申请走 r=84 type=2，因此这三类回空列表（记录为无数据源）。
+
+### 未接线并记录：排序参数 `level`（av.aQ）
+- `level` 是窗口 141 的**排序方向**（`bi.java:11985-11997`）：
+  `3` 贡献从高到低、`1` 按等级、`4` 按职位距离、`5` 按入国时间；
+- 其中 `4`（职位距离）与 `5`（入国时间）在本实现没有对应数据
+  （没有位置/入国时间字段模型），暂不改动顺序；
+- 该参数同时决定成员行是否带 `bz`（见 §111）：`3`=贡献度、`4`=最后登录。
+
+### 测试
+- `nation-overview.test.js`：国王 + 国民 + 将军三人，
+  `rank=4` 只回国王、`rank=3` 只回将军、`rank=2` 只回国民、
+  `rank=5/6/7` 为空、`rank=0` 回全部；
+- 全量 **874 条（873 通过 + 1 PG 跳过，0 失败）**。

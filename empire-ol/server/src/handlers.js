@@ -4076,10 +4076,24 @@ export function handleNation(params) {
   //     模式 4 → bx.bz = 距上次登录的秒数（av.i(bz)+"Ago"，av.i @ av.java:1368）。
   //   旧实现不区分模式、也不发 bz → 客户端把下一行 id 当 bz 读，整表错位。
   const mode = Number.parseInt(params.level ?? '0', 10) || 0;
+  // ★ 请求的 `rank` 是**官阶筛选** av.aP（ai.a(int,int,int,int) @ ai.java:2125）。
+  //   窗口 141 的标题 `p(int)` @ bi.java:8845 就是「官阶 <av.t[av.aP]>」，
+  //   av.t @ av.java:1602 = {All, Apply, National, General, King, Soldier,
+  //   Mercenary, For new national}，菜单选项 @ bi.java:11962 跳过 Apply。
+  //   客户端自身不筛行（case 85 全量显示），所以筛选只能由服务端做。
+  //   rank → 官阶字节 bI（social.nationRankCode：4 国王 / 3 将军官员 / 1 国民）：
+  //     2 National → 1、3 General → 3、4 King → 4。
+  //   5 Soldier / 6 Mercenary / 7 For new national 在本实现没有对应成员模型
+  //   （没有国家军队/雇佣兵行；入国申请走 r=84 type=2），按「该分类无成员」返回空。
+  const rankFilter = Number.parseInt(params.rank ?? '0', 10) || 0;
+  const RANK_TO_BI = { 2: 1, 3: 3, 4: 4 };
+  const EMPTY_RANK = new Set([5, 6, 7]);
   const nowMs = Date.now();
-  const members = nation.members
+  const members = (EMPTY_RANK.has(rankFilter) ? [] : nation.members)
     .map(id => accounts.findPlayer(id))
     .filter(Boolean)
+    .filter(p => !RANK_TO_BI[rankFilter]
+      || (social.nationRankCode(p) || 1) === RANK_TO_BI[rankFilter])
     .map(p => {
       let bz = 0;
       if (mode === 3) {
