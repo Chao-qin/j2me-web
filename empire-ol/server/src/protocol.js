@@ -2343,6 +2343,7 @@ export function nationOverviewResponse(n = {}, opts = {}) {
   };
   const officers = (Array.isArray(opts.officers) ? opts.officers : []).slice(0, 5);
   const names = [0, 1, 2, 3, 4].map(i => String(officers[i] ?? ''));
+  const war = opts.war || null;
   const parts = [
     u8(83), u8(1), i16(0),
     i32(n.numId),                       // a：客户端 bf.a 与 bv.bG 比较
@@ -2367,11 +2368,11 @@ export function nationOverviewResponse(n = {}, opts = {}) {
     utf(String(opts.leaderName ?? '')), // E 皇帝
     ...names.map(utf),                  // F..J 将军
     utf(String(opts.creatorName ?? opts.leaderName ?? '')), // K 创建者
-    i32(0),                             // l（客户端 mode1 不显示）
-    u8(n.joinMode === 'approval' ? 1 : 0),           // m
-    u8(0),                              // n
+    i32(war ? 1 : 0),                   // l>0 = 有战争（bf.d()）
+    u8(war?.role === 'attacker' ? 0 : 1),            // m=0 → b() 宣战中
+    u8(war?.role === 'defender' ? 1 : 0),            // n=1 → c() 应战中
     i32(0),                             // 丢弃
-    utf(opts.warState ?? '无战争'),      // o 战争状态
+    utf(war?.opponentName ?? ''),        // o 敌对国名
     i32(0),                             // p
     utf(String(opts.battlefield ?? '')), // q 国家战场
     i32(Math.trunc(Number(n.wins) || 0)),   // r

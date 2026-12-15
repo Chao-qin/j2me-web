@@ -104,3 +104,24 @@ test('r=84 尾字段 B/C = 国库金币/银币，不是成员数', () => {
   assert.equal(b.readInt32BE(p), 12345, 'B = treasury');
   assert.equal(b.readInt32BE(p + 4), 0, 'C = silver');
 });
+
+test('r=83 mode1 战争状态：l>0、敌对国名、攻/守角色 m/n', () => {
+  const a = newPlayer('wara');
+  const b = newPlayer('warb');
+  const na = social.createNation(a, `战A${Date.now()}`);
+  const nb = social.createNation(b, `战B${Date.now()}`);
+  assert.equal(na.ok && nb.ok, true);
+  const w = social.declareWar(a, nb.nation.id, 0);
+  assert.equal(w.ok, true, JSON.stringify(w));
+
+  const oa = parseOverview(handleNationText({ pid: String(a.id), type: '1' }));
+  assert.equal(oa.l, 1, 'l>0 才有战争状态');
+  assert.equal(oa.m, 0, '攻方 m=0 → 宣战');
+  assert.equal(oa.o, nb.nation.name, '敌对国名');
+
+  const ob = parseOverview(handleNationText({ pid: String(b.id), type: '1' }));
+  assert.equal(ob.l, 1);
+  assert.equal(ob.n, 1, '守方 n=1 → 应战');
+  assert.equal(ob.o, na.nation.name);
+  social.settleWar(w.war.id, nb.nation.id);   // 清理：避免影响其它 r=27 无战争用例
+});
