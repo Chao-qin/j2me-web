@@ -107,3 +107,61 @@ test('bit20 resourceSegment：帧数按 short 个数，超过 85 组截断防溢
   const b = resourceSegment(many);
   assert.equal(b.readUInt8(0), 85 * 3, 'u8 最多 255 个 short');
 });
+
+test('bit17 entities：ai.h 逐字段 + 外观表 u8 0 恰好消费完', () => {
+  const b = mapSegmentPayload('entities', 1, 1);
+  const defs = world.getMap(1)?.monsterDefs || [];
+  assert.ok(defs.length > 0);
+  let p = 0;
+  const n = b.readUInt8(p++);
+  assert.equal(n, defs.length);
+  const first = defs[0];
+  assert.equal(b.readInt16BE(p), first.id); p += 2;
+  let len = b.readUInt16BE(p); p += 2;
+  assert.equal(b.subarray(p, p + len).toString('utf8'), first.name); p += len;
+  const bz = b.readInt32BE(p); p += 4;
+  assert.equal(bz & 0xff, Number(first.bz) & 0xff, 'bz 低字节 = 模型');
+  assert.equal(b.readInt32BE(p), Number(first.bA) || 0); p += 4;
+  p += 4;                    // look/bt/bv/bw
+  p += 1;                    // ax
+  assert.equal(b.readInt32BE(p), Number(first.hp) ?? 100); p += 4;
+  p += 2 + 2 + 1;            // mp / i / j
+  p += 15 * 2;               // 15 个战斗属性 short
+  p += 4 * 4;                // 4 组 (i16 + u8 + u8)
+  p += 1 + 1 + 2;            // ay / az / C
+  // 其余 def 用同一布局跳过
+  function skipDef() {
+    p += 2;
+    const l = b.readUInt16BE(p); p += 2 + l;
+    p += 4 + 4 + 4 + 1 + 4 + 2 + 2 + 1 + 15 * 2 + 4 * 4 + 1 + 1 + 2;
+  }
+  for (let i = 1; i < n; i++) skipDef();
+  assert.equal(b.readUInt8(p), 0, '外观表空'); p += 1;
+  assert.equal(p, b.length, 'bit17 字节完全消费');
+});
+
+test('bit19 fra propSegment：组数/帧表边界不溢出、v 为空的条目被过滤', async () => {
+  const { propSegment } = await import('../src/protocol.js');
+  // 200 个 prop：首字节是 short 数，最多 127*2=254
+  const many = Array.from({ length: 200 }, (_, i) => ({ id: i + 1, frames: [{ j: 1, model: Buffer.from([1]) }] }));
+  const b = propSegment(many, []);
+  assert.equal(b.readUInt8(0), 254);
+
+  // v 为空的 spriteArt 必须过滤：否则客户端 n4=0 continue 会把 u 长度当下一 id
+  const art = [
+    { id: 1, v: Buffer.alloc(0), u: Buffer.from([9, 9]) },
+    { id: 2, v: Buffer.from([1, 2]), u: Buffer.from([3, 4]) },
+  ];
+  const c = propSegment([{ id: 5, frames: [{ j: 1, model: Buffer.from([7]) }] }], art);
+  let q = 0;
+  assert.equal(c.readUInt8(q), 2); q += 1;     // 1 组 × 2 shorts
+  q += 2 + 2;                                   // id + mask
+  const flen = c.readInt16BE(q); q += 2 + flen; // 帧数据
+  assert.equal(c.readUInt8(q), 1, '只剩 1 条有效 spriteArt'); q += 1;
+  assert.equal(c.readInt16BE(q), 2); q += 2;
+  const vlen = c.readUInt8(q); q += 1;
+  assert.deepEqual([...c.subarray(q, q + vlen)], [1, 2]); q += vlen;
+  const ulen = c.readInt16BE(q); q += 2;
+  assert.deepEqual([...c.subarray(q, q + ulen)], [3, 4]); q += ulen;
+  assert.equal(q, c.length, 'propSegment 字节完全消费');
+});
