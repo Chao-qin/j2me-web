@@ -385,3 +385,39 @@ test('r=85 rank 官阶筛选：2=国民 / 3=将军 / 4=国王 / 5..7 无成员',
   assert.deepEqual(idsOf(7), [], '7 For new national → 申请走 r=84 type=2');
   assert.equal(idsOf(0).length, 3, '0 All → 全部成员');
 });
+
+// 窗口 141 p(int) @ bi.java:8845-8858 的 4 个排序方向 → av.aQ：
+//   1 贡献降序(aQ=3) / 2 等级(aQ=1) / 3 最后登录(aQ=4) / 4 入国时间(aQ=5)。
+// 客户端不本地排序，顺序由服务端给。
+test('r=85 排序方向 level=1/3/4/5', () => {
+  const king = newPlayer('n85s-k');
+  const m1 = newPlayer('n85s-1');
+  const m2 = newPlayer('n85s-2');
+  const m3 = newPlayer('n85s-3');
+  const created = social.createNation(king, `排序国${Date.now()}`);
+  assert.equal(created.ok, true, JSON.stringify(created));
+  for (const p of [m1, m2, m3]) assert.equal(social.joinNation(p, created.nation.id).ok, true);
+
+  accounts.updatePlayer(king.id, { level: 1, createdAt: 1000, lastLoginAt: 1000 });
+  accounts.updatePlayer(m1.id, { level: 5, createdAt: 2000, lastLoginAt: 2000 });
+  accounts.updatePlayer(m2.id, { level: 20, createdAt: 3000, lastLoginAt: 4000 });
+  accounts.updatePlayer(m3.id, { level: 10, createdAt: 4000, lastLoginAt: 3000 });
+  addStats(m1, { nationContrib: 1 });
+  addStats(m2, { nationContrib: 9 });
+  addStats(m3, { nationContrib: 5 });
+
+  const order = (mode) => parseMembers(handleNation({
+    r: '85', pid: String(king.id), level: String(mode),
+  }), mode === 3 || mode === 4).rows.map(x => x.id);
+
+  const K = Number(king.id), A = Number(m1.id), B = Number(m2.id), C = Number(m3.id);
+  assert.deepEqual(order(1), [K, A, C, B], 'aQ=1 等级从低到高');
+  assert.deepEqual(order(3), [B, C, A, K], 'aQ=3 贡献从高到低');
+  assert.deepEqual(order(4), [B, C, A, K], 'aQ=4 最后登录由近到远');
+  assert.deepEqual(order(5), [C, B, A, K], 'aQ=5 入国时间由新到旧');
+
+  // 模式 3/4 行尾 bz 仍与排序口径一致
+  const c3 = parseMembers(handleNation({ r: '85', pid: String(king.id), level: '3' }), true)
+    .rows.find(x => x.id === B);
+  assert.equal(c3.bz, 9, '贡献行 bz=9');
+});
