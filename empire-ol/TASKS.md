@@ -15,9 +15,6 @@
 |---|---|---|---|
 | 1 | r=21 客服/战斗指令 | `ai.e(byte[],StringBuffer)` | 工单链路已实现，战斗指令分支待与 `ce` 命令块逐字节核对 |
 | 2 | r=23/24 任务/图鉴 | `ai.a(byte[],Vector)` / `ai.a(byte[],Vector)` | 行尾字段与分页边界待复核 |
-| 3 | r=26 战争状态 | `ai.b(byte[],Vector)` | 已核对 m/n/o + bit9，剩余行字段待复核 |
-| 4 | r=30/36 战斗动作 | `ai.m(byte[])` | 响应命令块与动作码待逐项核对 |
-| 5 | r=33 战斗结算 | `ai.h(byte[])` | 结算字段（经验/掉落/TEA）待复核 |
 | 6 | r=45/46 佣兵 | `ai.e` / `ai.d` / `ai.c` | 行/详情字段已接线，尾部保留字段待复核 |
 | 7 | r=51/52 家园/温泉 | `ai.a` / `ai.l` | 温泉可领物品字段待复核 |
 | 8 | r=56/55 排行 | `ai.e` / `ai.C` | 已核对行结构，分类值映射待复核 |
@@ -28,6 +25,18 @@
 | 13 | r=93/95 物品/拍卖 | `ai.a(Vector,byte[])` / `ai.G` | 行尾已核对，分页/搜索条件待复核 |
 | 14 | r=105 status1/2/3 | `ai.p` | 三种模式已核对，建筑状态 2（建造中）无数据模型 |
 | 15 | r=107 任务/成就 | `ai.o` | 富行/短行已核对，分页与领取后刷新待复核 |
+
+## 已审计无缺口（逐字段对照完成）
+
+| 窗口 | 解析器 | 结论 |
+|---|---|---|
+| r=26 世界战争列表 | `ai.c(byte[]) @ ai.java:3919` | 18 个字段全部接线：a/b/c/d/e/f/g/h/i/j..o/p/q + 尾部 bc；明细窗 `ad.java` 用 d/e/h/f-g/j..o/i/q:p，均有真实来源 |
+| r=30/36 战斗回合 | `ai.m(byte[]) @ ai.java:4835` | `[head][round][bid][seconds][aA] + ai.o(i16 n + n×12B + n×UTF) + 1B + ai.u` 与 `battleRoundResponse` 一致 |
+| r=33 战斗结算 | `ai.h(byte[]) @ ai.java:5411` | status/int/by2/s3/exp/gold/命令块/背包/尾部标记与 `battleEndResponse` 一致（尾部 n5=0 分支正确） |
+| r=45/46 佣兵 | `ai.e/@2262 → ai.a(dis,Vector)`、`ai.d/@2235`、`ai.c/@2194` | `bvEntity`/`simplePlayerListResponse`/`mercenaryDetailResponse` 字段顺序一致 |
+| r=51/52 家园/温泉/排行 | `ai.m/@2951`、`ai.l/@2951` | `arenaDetailResponse`（bt：k/a/b/c/d/j/e..i）与 `rankListResponse` 一致 |
+| r=23 任务/怪物图鉴 | `ai.s(byte[],Vector) @ ai.java:4080` | by3 + head[3] + `l.a(dis,by3,false)` 行与 `list23Response` 一致 |
+| r=87/88/89/90/107 | 见 PROTOCOL §119 | 结构逐字段一致；r=90 节点坐标/等级区间已加回归 |
 
 ## 已结论（无数据源 / 客户端本地决定）
 
