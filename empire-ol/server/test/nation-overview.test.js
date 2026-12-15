@@ -149,3 +149,23 @@ test('r=84 type=2 申请列表：返回 applicants，tail n2=2', () => {
   const members = handleNationInfo({ pid: String(king.id), type: '1', page: '1' });
   assert.equal(members.readInt16BE(3), 1, '成员列表不含申请者');
 });
+
+test('bit9 实体带真实国家 id/名称/官阶/称号，不再读空字段', async () => {
+  const { mapSegmentPayload } = await import('../src/handlers.js');
+  const king = newPlayer('bx2');
+  king.title = '大侠';
+  const created = social.createNation(king, `实体国${Date.now()}`);
+  assert.equal(created.ok, true, JSON.stringify(created));
+  const b = mapSegmentPayload('bx2', 1, king.id);
+  const n = b.readUInt16BE(0);
+  assert.ok(n >= 1, '至少含自己');
+  let p = 2;
+  const readUtf = () => { const len = b.readUInt16BE(p); p += 2; const s = b.subarray(p, p + len).toString('utf8'); p += len; return s; };
+  assert.equal(b.readInt32BE(p), Number(king.id)); p += 4;
+  assert.equal(readUtf(), king.name);
+  assert.equal(readUtf(), '大侠', 'bm = 称号');
+  assert.equal(b.readUInt8(p), Number(king.level) || 1); p += 1;
+  assert.equal(b.readInt32BE(p), social.nationNumId(social.nationOf(king))); p += 4;
+  assert.equal(readUtf(), created.nation.name, 'bH = 国家名');
+  assert.equal(b.readUInt8(p), 4, 'bI = 国王');
+});

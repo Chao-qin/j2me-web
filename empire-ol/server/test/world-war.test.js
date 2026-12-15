@@ -172,3 +172,36 @@ test('r=25 国战列表：时间/进攻方/防守方 + 应战/胜利标记', () 
   assert.equal(after.o, numA, '胜方数字 id');
   assert.equal(after.bl, 0, '已结算不再显示「应战」');
 });
+
+test('r=26 战争状态 m/n/o：无战争不误报胜利；结算后 o=胜方 id', () => {
+  const a = newPlayer('ww-st-a');
+  const b = newPlayer('ww-st-b');
+  const na = social.createNation(a, `态${Date.now() % 100000}`);
+  const nb = social.createNation(b, `势${Date.now() % 100000}`);
+  assert.equal(na.ok, true);
+  assert.equal(nb.ok, true);
+  const myNum = social.nationNumId(na.nation);
+  const tgtNum = social.nationNumId(nb.nation);
+
+  // 无战争：m/n 是双方 id，o=0（客户端：「不接受战争」，不是「进攻方胜利」）
+  let row = parseR26(handleWorldWarList({ pid: String(a.id) })).rows.find(r => r.a === tgtNum);
+  assert.deepEqual(row.money.slice(3), [myNum, tgtNum, 0]);
+
+  // 宣战（prep/battle）：仍无胜方
+  const joined = dispatchXCommand(a, `xjoinworldwar ${tgtNum} 2026-12-14`, deps()).result;
+  assert.equal(joined.ok, true, JSON.stringify(joined));
+  row = parseR26(handleWorldWarList({ pid: String(a.id) })).rows.find(r => r.a === tgtNum);
+  assert.deepEqual(row.money.slice(3), [myNum, tgtNum, 0], '进行中 o=0');
+
+  // 结算给进攻方
+  social.settleWar(joined.war.id, na.nation.id);
+  row = parseR26(handleWorldWarList({ pid: String(a.id) })).rows.find(r => r.a === tgtNum);
+  assert.deepEqual(row.money.slice(3), [myNum, tgtNum, myNum], 'o=进攻方 id → 客户端显示进攻方胜利');
+
+  // 再打一局并结算给防守方
+  const again = dispatchXCommand(a, `xjoinworldwar ${tgtNum} 2026-12-15`, deps()).result;
+  assert.equal(again.ok, true, JSON.stringify(again));
+  social.settleWar(again.war.id, nb.nation.id);
+  row = parseR26(handleWorldWarList({ pid: String(a.id) })).rows.find(r => r.a === tgtNum);
+  assert.deepEqual(row.money.slice(3), [myNum, tgtNum, tgtNum], 'o=防守方 id → 显示防守方胜利');
+});

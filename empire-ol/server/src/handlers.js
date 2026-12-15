@@ -194,6 +194,20 @@ export function pushNationInfo(player) {
   return true;
 }
 
+// bit9 实体（bx.a(dis,2) @ bx.java:881-884）的国家字段：
+//   bG=国家数字 id、bH=国家名、bI=官阶（4 国王 / 3 官员 / 1 国民）。
+// 旧实现直接读 p.bG/p.bH/p.bI，但玩家对象上从未写入这三个字段，
+// 所以附近其他玩家的国家名/官阶永远是 0/空。
+function nationWireOf(player) {
+  const n = player ? social.nationOf(player) : null;
+  if (!n) return { bG: 0, bH: '', bI: 0 };
+  return {
+    bG: social.nationNumId(n),
+    bH: String(n.name || ''),
+    bI: social.nationRankCode(player) || 1,
+  };
+}
+
 // 主登录（r=65，证据 ai.w() @ ai.java:1679；响应解析 ai.j(byte[]) @ ai.java:4395）
 //
 // ai.j 的三种返回：
@@ -1219,7 +1233,7 @@ function chatSegmentFor(player) {
   return body;
 }
 
-function mapSegmentPayload(type, mapId = 1, pid = 1) {
+export function mapSegmentPayload(type, mapId = 1, pid = 1) {
   const onFarm = (Number(mapId) & farm.FARM_BIT) !== 0;
   // ★ 客户端在**普通地图**也会请求 bit25（av.aE 的递进表含 0x2000000）。
   //   非农场图必须回一个 u8(0) 空段；返回空 buffer 会让后续段整体错位，
@@ -1354,10 +1368,13 @@ function mapSegmentPayload(type, mapId = 1, pid = 1) {
       // flag 512（bit9）：ai.a(dis,2) → bx.a(dis,2) 名字/等级格式
       const p = accounts.findPlayer(pid);
       const list = [];
-      if (p) list.push({
-        id: Number(p.id) || 1, name: p.name ?? '', title: p.title ?? '',
-        level: p.level ?? 1, bG: p.bG ?? 0, bH: p.bH ?? '', bI: p.bI ?? 0, bo: p.bo ?? 0,
-      });
+      if (p) {
+        const nw = nationWireOf(p);
+        list.push({
+          id: Number(p.id) || 1, name: p.name ?? '', title: p.title ?? '',
+          level: p.level ?? 1, bG: nw.bG, bH: nw.bH, bI: nw.bI, bo: p.bo ?? 0,
+        });
+      }
       // bit9 也要带佣兵名字/等级，否则实体只有模型没有名字
       if (p) {
         const selfPos = playerPosition(pid, world.getMap(mapId));
@@ -1371,10 +1388,11 @@ function mapSegmentPayload(type, mapId = 1, pid = 1) {
       // 同地图其他玩家：名字/等级（bit9 在 bit8 之后合并）
       for (const s of sessions.others(mapId, pid)) {
         const op = accounts.findPlayer(s.pid) || {};
+        const nw = nationWireOf(op);
         list.push({
           id: Number(s.pid) || 1, name: op.name ?? s.name ?? 'Player', title: op.title ?? '',
-          level: op.level ?? s.level ?? 1, bG: op.bG ?? 0, bH: op.bH ?? '',
-          bI: op.bI ?? 0, bo: op.bo ?? 0,
+          level: op.level ?? s.level ?? 1, bG: nw.bG, bH: nw.bH,
+          bI: nw.bI, bo: op.bo ?? 0,
         });
       }
       return bxNameListResponse(list);

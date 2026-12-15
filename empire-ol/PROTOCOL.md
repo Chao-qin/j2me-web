@@ -3168,3 +3168,27 @@ matchOrderWithListing(buyer, seller, listing, order):
   没有证据要求这行承载特定属性值，故保持 0。
 - 测试：`r45-mercenary.test.js` 增至 6 条（技能行/等级持久化）；
   全量 **807 条（806 通过 + 1 PG 跳过，0 失败）**。
+
+## 七十七、r=26 战争状态 m/n/o + bit9 实体国家字段
+
+### r=26 战争状态（p 行 m/n/o）
+- 客户端 `bi.java:1032-1034`：`o==m` → 进攻方胜利、`o==n` → 防守方胜利，
+  否则（r=26 的 p.r 解析器不读，恒 0）→「不接受战争」。
+- 旧 `warNationRows` 把 `m=n=o=0` → `0==0`，**每一行都显示「进攻方胜利」**。
+- 修复：
+  - `m/n` = 进攻方/防守方国家数字 id（无战争时 = 我国/目标国）；
+  - `o` = 已结算战争的胜方数字 id，进行中/无战争为 0；
+  - 已结算战争也用于「战争状态」显示，列表时间取 `settledAt`。
+- 测试：`world-war.test.js` 新增用例（无战争/进行中/攻方胜/守方胜）。
+
+### bit9 实体（bx.a(dis,2) @ bx.java:881-884）
+- 读取：`bk, bl(名), bm(称号), bw(等级), bG(国家数字 id), bH(国家名), bI(官阶), bo`。
+- 旧实现发 `p.bG/p.bH/p.bI`，但玩家对象上从未写入这三个字段 →
+  其他玩家/自己的国家名与官阶恒为 0/空。
+- 修复：`nationWireOf(player)`：
+  - `bG = social.nationNumId(nation)`；
+  - `bH = nation.name`；
+  - `bI = social.nationRankCode(player)`（4 国王 / 3 官员 / 1 国民）。
+- 称号 `bm` 原本已取 `p.title`（`xsettitle` 写入），无需改。
+- 测试：`nation-overview.test.js` 新增 bit9 用例（bG/bH/bI/bm 逐字段）。
+- 全量 **809 条（808 通过 + 1 PG 跳过，0 失败）**。
