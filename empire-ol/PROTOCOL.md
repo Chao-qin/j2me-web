@@ -4508,3 +4508,35 @@ r24 quest  : by3=1 d=初次狩猎 e=击败3只… h=数量3 目标… i=经验10
 
 ### TASKS.md
 - 待审计移除 r=21、r=105；剩余 2 项：r=63–68、r=107。
+
+## 一百二十六、r=63–68 账号/登录与 r=107 分页/领取（逐字段核对，无缺口）
+
+### r=63 创建角色（`ai.E @ ai.java:5688`）
+- 成功：`[63][i16 0][i32 pid][UTF name][i32 bz][i32 bA][u8 look][u8 level]`；
+- 失败：`[63][i16 code][UTF msg]`；客户端 status<0 直接弹文本；
+- HTTP：未知账号 → `status=-105 账号不存在`；会话失效 → `-111`。
+
+### r=64 删除角色（`ai.F @ ai.java:5723`）
+- 成功 `[64][i16 0][i32 pid]`，客户端按 pid 从角色列表移除；
+- 越权由守卫回 `-111 会话已失效`（HTTP 已验证）。
+
+### r=65 主登录（`ai.j(byte[]) @ ai.java:4395`）
+- status<0 → 弹错返回 8；status==0 → 客户端返回 11（进入场景）；
+- 服务端 `ok(Buffer.alloc(0), 0, 65)`；HTTP `status=0 len=3`。
+
+### r=66/67 登录上报（`ai.f(byte[]) @ ai.java:4206`）
+- 成功走 loginFull 段；`-2`（/i…/c）与 `-45`（验证码）是原服手机登录分支；
+- 本服登录走 r=60/r=65，r=66/67 的 -2/-45 分支无数据源，记录不实现。
+
+### r=68 账号操作（`ai.h(byte[]) @ ai.java:4299`）
+- `[68][u8 op][i16 status][UTF value]`；status<0 → 弹 UTF；
+- op=1 账号名、op=2 角色名、op=4 密码；HTTP：`op=4 短密码 → -106 新密码至少 4 位`。
+
+### r=107 分页/领取（`ai.o @ ai.java:3750`）
+- 富行 by2=1 / 短行 by2=0；分页 `page×10`（客户端 psize=10）；
+- 领取后 `achievements.listRows` 过滤已领取；
+- HTTP：page0 count=6（id 1..6）、page1 count=0；`xachievereward 1 1` 后 count 6→5
+  且 id=1 消失，字节消费 460/460 → 389/389。
+
+### TASKS.md
+- 待审计清单清空；无源项最终复核表已写入。

@@ -13,8 +13,7 @@
 
 | # | 窗口 | 客户端解析器 | 备注 |
 |---|---|---|---|
-| 1 | r=63–68 账号/登录 | `ai.f/h/j...` | 登录/建号/换名链路已跑通，错误码分支待复核 |
-| 2 | r=107 任务/成就 | `ai.o` | 富行/短行已核对，分页与领取后刷新待复核 |
+| — | （无） | — | 待审计清单已清空，见下方「已审计无缺口」与「无源确认」 |
 
 ## 已审计无缺口（逐字段对照完成）
 
@@ -31,6 +30,12 @@
 | r=76/108 商店 | `ai.d(byte[]) @ ai.java:4027` | `ai.k(code)` 分类：4000..4499→r=76、4500..4899→r=108；r=76 走 `merchantListResponse`（含 4000..4499 合成）、r=108 走 `handleForgeList`；`cb` 行 aj..au 与解析器一致 |
 | r=83 mode2/mode3 | `ai.a(dis,bf) @ ai.java:4918/3715` | mode2：L(slot/type/level/remaining) + M(type/level/金/银/铜/铁/木/石/time/reqType/reqLevel)，`nationBuildingResponse` 一致；mode3：5×UTF 与 `nationTextResponse` 一致 |
 | r=21 工单/指令 | `ai.e(byte[],StringBuffer) @ ai.java:4638` | status<0 → UTF 提示；否则 i16 命令数 + n×12B；`combatCommandResponse([])` 返回 10 → 客户端关窗提示。att 30B = cf 的 l..q/g/h/k（金/银/铜/附件），服务端解码成摘要 |
+| r=63 创建角色 | `ai.E @ ai.java:5688` | `[63][i16 status][i32 pid][UTF name][i32 bz][i32 bA][u8 look][u8 level]`；错误码 -105/-111/-107 均带 UTF |
+| r=64 删除角色 | `ai.F @ ai.java:5723` | status<0 → UTF；成功 `i32 pid` 供客户端从角色列表移除；越权被守卫回 -111 |
+| r=65 主登录 | `ai.j(byte[]) @ ai.java:4395` | status=0 → 客户端返回 11（进入场景）；<0 弹错；服务端 `ok(...,0,65)` |
+| r=66/67 登录上报 | `ai.f(byte[]) @ ai.java:4206` | 成功解 loginFull 段；-2/-45 特殊分支在本服未使用（无数据源） |
+| r=68 账号操作 | `ai.h(byte[]) @ ai.java:4299` | `[68][u8 op][i16 status][UTF value]`；op=1/2/4 均正确回显；错误码 -104/-105/-106/-107/-111 |
+| r=107 任务/成就 | `ai.o @ ai.java:3750` | 富行/短行 + page×10 分页；领取后 listRows 过滤已领取（HTTP 6→5） |
 | r=105 status1/2/3 | `ai.p(byte[],Vector) @ ai.java:3798` | status2：csRecord 全字段（升级需求 u=等级×100、v/ w 道具）；status3：详情 a/b/c/g/h/i/k/j/l/o/e/f/d/biE/biH；`d`=Harvest protection 无模型保持 0，建筑状态 2（建造中）无模型 |
 | r=93 搜索/分页 | `ai.a(Vector,byte[]) @ ai.java:6377` | type=1 我的寄售 / type=2 名称搜索 / type=3 四字节过滤；page×SIZE=30 分页；status 1/2 选窗口 |
 | r=95 拍卖/分页 | `ai.G @ ai.java:6458` | kind 0/1/2 三种 UTF 分支；page×15 分页；a/h/d/e/f/g 行字段一致 |
@@ -60,3 +65,22 @@
 1. 上表「待审计」全部逐字段核对完毕；
 2. 每个读取点要么有服务端数据源并配回归测试，要么在 `PROTOCOL.md` 记录无数据源结论；
 3. 全量测试通过（含 `wsGateway`），容器重建后 `healthz ok=true`。
+## 无源确认（最终复核，2026-12-15）
+
+以下项已逐条复核，确认没有可证据化的服务端数据源或公式，保持默认值并记录：
+
+| 项 | 复核结论 | 证据 |
+|---|---|---|
+| r=83 `t` 国家声望 | 客户端只显示，无写入/公式；服务端 n.rep 无写入点 | PROTOCOL §98/§106 |
+| r=84 `z/A` 宣战最低储备 | 仅在确认框展示，校验用 r=83 的 r/s，无下限常量 | PROTOCOL §106 |
+| r=40 type=7 照片组 `0x2/0x1` | 创角选项只有 种族/性别/造型/职业，无「照片」字段 | PROTOCOL §117 |
+| r=90 `aj.a` 道路连线 | v2 内容 portals 总数为 0，无连线数据 | `world.v2.json` + PROTOCOL §119 |
+| r=92 `by2` 成功动作值 | 无抓包可证原服成功码，保持 0/空 msg | PROTOCOL §113 |
+| r=105 `d` Harvest protection / 状态 2 | farm 只有 idle/growing，无保护计时/建造中状态 | `farm.js` + PROTOCOL §125 |
+
+## 主任务状态
+
+- 待审计窗口：**0**
+- 无源项：全部记录（上表）
+- 回归：878 条（877 通过 + 1 PG 跳过）
+- 结论：本轮循环未再发现新的可证据化任务；后续若出现新真机抓包/内容数据，再按同一流程开新任务。
