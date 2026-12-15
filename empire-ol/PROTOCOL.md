@@ -3761,3 +3761,33 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
 - `farm.test.js` 新增：收获后 `mapSegmentPayload('player')` 偏移 47 = `farm.points`；
   升级扣点后同一偏移同步为 400。
 - 全量 **851 条（850 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百零二、农场商店（3000..3999）：r=80 农场点单价 + ce15 扣/加
+
+### 证据
+- r=80 `ai.java:4745-4753`：商店 id 满足 `ai.j(id)`（3000..3999）时，
+  每行 bu 后只读第三个 i32 → `bu.Y`（农场点单价）；V/W/X（金/银/铜）不赋值。
+- 购买 `ce.java:1277-1284`：先查 `bv.c(109)`（农场点）≥ `Y×数量`，再本地扣。
+- 出售 `ce.java:1291-1294`：商店是农场店时，本地加 `bu.B×数量` 农场点
+  （普通店则加铜币）。
+- `bu.B` 服务端来源 = `items.copperValueOf(def)`（装备=分解费，其它=1）。
+
+### 实现
+- `shop.isFarmShopId(id)`：3000..3999；
+- `shop.farmPriceOf(map,defId)`：内容 `farmPoints` 优先，退回 `v3`/`price`；
+- `shop.buyWithFarmPoints`：校验 farm 存在 + `farm.points` 足够（不足
+  `insufficient_points`，不扣不加）→ 扣点、库存扣减、入背包；
+- `shop.sellForFarmPoints`：扣背包 → `+copperValueOf(def)×数量` 农场点；
+- `handleShop`：农场店行写 `v1=0,v2=0,v3=farmPrice`（客户端只看 v3→bu.Y）；
+- `activities` `ce type15`：
+  - e=1 → 商店 id 是农场店则走 `buyWithFarmPoints`，否则金币 `shop.buy`；
+  - e=2 → `f.i` 是农场店则 `sellForFarmPoints`，否则金币 `shop.sell`。
+
+### 测试（`farm-shop.test.js`，合成商店）
+- `isFarmShopId` 边界 2999/3001/4000；`farmPriceOf` 三种价格来源；
+- 买：10 点买 7 点货 → 余 3、入包；不足 7 → `insufficient_points` 且不扣；
+  无农场 → `no_farm`；
+- 卖：type35 产物 2 件 → +2 点、背包移除；
+- ce15 e=1：扣 7 点、金币不变；e=2：+2 点、剩 1 件；
+- r=80&shop=3001：回显 3001，行尾三段价 = 0/0/7。
+- 全量 **857 条（856 通过 + 1 PG 跳过，0 失败）**。

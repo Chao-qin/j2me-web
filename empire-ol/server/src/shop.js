@@ -89,6 +89,69 @@ export function buy(player, map, { defId, count = 1, ref = null } = {}) {
   return { ok: true, total, entry: pay.entry, item, gold: goldOf(player) };
 }
 
+// ── 农场商店（shop id 3000..3999）──────────────────────────────────
+// 客户端证据：r=80 的 id 走 `ai.j(id)`（=3000..3999）时，三段价只读第三个数
+// 作为 `bu.Y`（农场点单价，ai.java:4745-4753）；购买校验/本地扣减、
+// 出售本地加点见 ce.java:1277-1284 / 1291-1294。农场所属玩家必须有 farm。
+export function isFarmShopId(id) {
+  const n = Math.trunc(Number(id) || 0);
+  return n >= 3000 && n <= 3999;
+}
+
+/** 农场点单价：内容 `farmPoints` 优先，退回 `v3`/`price`（与 r=80 第三个 i32 同源）。 */
+export function farmPriceOf(map, defId) {
+  const row = shopRows(map).find(x => Number(x.id) === Number(defId));
+  if (!row) return 0;
+  return Math.max(0, Math.trunc(Number(row.farmPoints ?? row.v3 ?? row.price ?? 0) || 0));
+}
+
+/** 农场点购买：扣 farm.points → 进背包（镜像 ce.java:1277-1284 的本地扣点）。 */
+export function buyWithFarmPoints(player, map, { defId, count = 1 } = {}) {
+  const id = Number(defId) || 0;
+  const n = normCount(count);
+  const row = shopRows(map).find(x => Number(x.id) === id);
+  if (!row) return { ok: false, reason: 'not_for_sale' };
+  const stock = stockOf(map, row);
+  if (stock && stock.count < n) return { ok: false, reason: 'out_of_stock', stock: stock.count };
+  const farm = player?.farm;
+  if (!farm || !Array.isArray(farm.buildings)) return { ok: false, reason: 'no_farm' };
+  const points = Math.max(0, Math.trunc(Number(farm.points) || 0));
+  const total = farmPriceOf(map, id) * n;
+  if (points < total) {
+    return { ok: false, reason: 'insufficient_points', need: total, points };
+  }
+  farm.points = points - total;
+  if (stock) {
+    if (!liveops.state.shopStock) liveops.state.shopStock = {};
+    liveops.state.shopStock[stock.key] = { count: stock.count - n, at: stock.at };
+    liveops.save();
+  }
+  const item = items.addItem(player, id, n);
+  items.syncPlayerRows(player);
+  return { ok: true, total, pointsPaid: total, points: farm.points, item };
+}
+
+/**
+ * 农场店出售：扣背包 → 加农场点。
+ * 客户端本地加的是 `bu.B × 数量`（ce.java:1291-1294），服务端用
+ * items.copperValueOf 取同一个 B，避免两边数值不一致。
+ */
+export function sellForFarmPoints(player, map, { defId, count = 1 } = {}) {
+  const id = Number(defId) || 0;
+  const n = normCount(count);
+  const row = items.findInBagByDefId(player, id);
+  if (!row || Number(row.count) < n) return { ok: false, reason: 'not_enough_items' };
+  const farm = player?.farm;
+  if (!farm || !Array.isArray(farm.buildings)) return { ok: false, reason: 'no_farm' };
+  const per = items.copperValueOf(items.catalogDef(id) || {});
+  const total = Math.max(1, per * n);
+  const removed = items.removeItem(player, row.uid, n);
+  if (!removed) return { ok: false, reason: 'remove_failed' };
+  farm.points = Math.max(0, Math.trunc(Number(farm.points) || 0)) + total;
+  items.syncPlayerRows(player);
+  return { ok: true, total, points: farm.points, count: n };
+}
+
 /**
  * 出售：扣背包 → 加金币（50% 回收价）。
  * @returns {{ok:boolean, reason?:string, total?:number, entry?:object, gold?:number}}

@@ -329,7 +329,11 @@ export function dispatchCommands(player, commands = [], deps = {}) {
           }
           if (!defId && rows.some(r => Number(r.id ?? r.defId) === Number(id))) defId = id;
           if (!defId) return null;
-          return shop.buy(player, map, { defId, count: amount });
+          // 农场店（3000..3999）：客户端已按 bu.Y 本地扣农场点（ce.java:1277-1284），
+          // 服务端必须扣同一个池子，不能再扣金币。
+          return shop.isFarmShopId(shopId)
+            ? shop.buyWithFarmPoints(player, map, { defId, count: amount })
+            : shop.buy(player, map, { defId, count: amount });
         }
         // e=4 升级/加点（ce.java:1366-1404）：
         //   `bv.e(j)` 取已学技能 bz → 校验 → `bz.c(entity)` 算花费（按等级三角：
@@ -349,6 +353,11 @@ export function dispatchCommands(player, commands = [], deps = {}) {
           const bagIdx = rawSlot >= 20 ? rawSlot - 20 : rawSlot;
           const row = (player.bag || [])[bagIdx];
           if (!map || !row) return null;
+          // 农场店出售：客户端按 bu.B 本地加农场点（ce.java:1291-1294）。
+          const sellShopId = Number(f.i ?? 0) || 0;
+          if (shop.isFarmShopId(sellShopId)) {
+            return shop.sellForFarmPoints(player, map, { defId: Number(row.defId), count: amount });
+          }
           return shop.sell(player, map, { defId: Number(row.defId), count: amount });
         }
         return null;

@@ -542,6 +542,15 @@ export function decomposeCostOf(def = {}) {
   return Math.max(1, lv * 10);
 }
 
+/**
+ * bu.B（铜币价值）：装备 = 分解费用，其它 = 1。
+ * 客户端出售时按 `bu.B × 数量` 加铜币，农场店（3000..3999）则加农场点
+ * （ce.java:1281-1284）；服务端出售必须用同一个数，见 shop.sellForFarmPoints。
+ */
+export function copperValueOf(def = {}) {
+  return kindOf(def) === KIND.EQUIP ? decomposeCostOf(def) : 1;
+}
+
 /** 分解产物：内容可配 `decomposeTo:[{defId,count}]`；默认按攻/防给附魔卷轴。 */
 export function decomposeYieldOf(def = {}) {
   if (Array.isArray(def.decomposeTo) && def.decomposeTo.length) {
@@ -577,7 +586,7 @@ export function bagRowsOf(player) {
       type: def.type,
       s: 1, p: 1,
       // B = 分解费用（铜币，bi.java:17675）；A bit 0x10 = 未鉴定（bu.r()）
-      B: equip ? decomposeCostOf(def) : 1,
+      B: copperValueOf(def),
       j: 0,
       A: row.identified === false ? 0x10 : 0,
       count,
