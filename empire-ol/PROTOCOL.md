@@ -3823,3 +3823,21 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
 - 更新 `liveops.test.js`、`liveopsApi.test.js`、`item-gaps.test.js`、
   `silent-local-actions.test.js`、`xcommands-remaining.test.js`（金币 → 铜币）。
 - 全量 **861 条（860 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百零四、国家战绩 A/B（击打/战败）接国战结算
+
+### 证据
+- r=83 mode1 第 24/25 行：`bi.java:6684` 的 `stringArray[24]=bf.A`、
+  `[25]=bf.B`，标签 `ck.q` 第 25/26 项 = `av.d(711)`（击打次数）/
+  `av.d(712)`（战败次数）；解析 `ai.java:4946-4947`。
+- 服务端 `nationOverviewResponse` 早已下发 `n.wins/n.losses`，但 `social.js`
+  **没有任何写入点** → 永远是 0。
+
+### 修复
+- `syncNation` 规范化 `n.wins/n.losses`（非负整数）；`createNation` 初始化为 0；
+- `settleWarNow`：胜方 `wins += 1`、败方 `losses += 1`（与据点易主/战报同一事务）。
+
+### 测试
+- `nation-overview.test.js`：两国宣战 → 结算 → 胜方 `wins=1`、败方 `losses=1`；
+  r=83 `A=1/B=0` 与 `A=0/B=1`，字节恰好消费完。
+- 全量 **862 条（861 通过 + 1 PG 跳过，0 失败）**。

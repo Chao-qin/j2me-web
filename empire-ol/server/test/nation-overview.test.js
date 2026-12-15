@@ -240,3 +240,27 @@ test('r=85 成员行：bI=真实官阶，bM bit0=在线状态', () => {
 });
 
 
+
+
+test('国战结算：胜方 wins+1 / 败方 losses+1，r=83 A/B 同步', () => {
+  const a = newPlayer('ww-win');
+  const b = newPlayer('ww-lose');
+  const na = social.createNation(a, `胜国${Date.now() % 100000}`);
+  const nb = social.createNation(b, `败国${Date.now() % 100000}`);
+  assert.equal(na.ok, true, JSON.stringify(na));
+  assert.equal(nb.ok, true, JSON.stringify(nb));
+  const decl = social.declareWar(a, nb.nation.id, 0);
+  assert.equal(decl.ok, true, JSON.stringify(decl));
+  assert.equal(social.settleWar(decl.war.id, na.nation.id).ok, true);
+
+  assert.equal(social.nationOf(a).wins, 1, '胜方击打 +1');
+  assert.equal(social.nationOf(b).losses, 1, '败方战败 +1');
+
+  const oa = parseOverview(handleNationText({ pid: String(a.id), type: '1' }));
+  assert.equal(oa.A, 1, 'r=83 A = 击打次数');
+  assert.equal(oa.B, 0, '胜方战败仍 0');
+  const ob = parseOverview(handleNationText({ pid: String(b.id), type: '1' }));
+  assert.equal(ob.A, 0);
+  assert.equal(ob.B, 1, 'r=83 B = 战败次数');
+  assert.equal(ob.consumed, ob.total, '字节仍消费完');
+});
