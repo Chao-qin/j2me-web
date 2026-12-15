@@ -3025,3 +3025,11 @@ matchOrderWithListing(buyer, seller, listing, order):
     避免第一条 type1 把真正的攻击 51 盖掉。
 - 测试：`mission-progress` 目标坐标 + questTargetOf、`orders` 过滤用例；
   全量 **796 条（795 通过 + 1 PG 跳过，0 失败）**。
+
+## 六十七、r=42 仓库行补 id/name/slot
+
+- 玩家存入的行是 `{defId,count,slot}`，而 `buItem` 只认 `id/name/count`；
+  `handleWarehouse` 直接透传会导致 r=42 仓库窗口 id=0、名字空。
+- 修复：`handleWarehouse` 统一补 `id=defId`、`name/desc`（目录）、`slot`（默认 50+i）、`count`。
+- 测试：`item-gaps.test.js` 新增 1 条（r=42 行 id=43001、名字来自目录）；
+  全量 **797 条（796 通过 + 1 PG 跳过，0 失败）**。
