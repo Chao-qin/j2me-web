@@ -94,10 +94,13 @@ test('type15 e=1 按物品 id 买 / e=2 按背包槽位卖（都静默镜像）'
   const slot = (a.player.bag || []).findIndex(r => Number(r.defId) === defId);
   assert.ok(slot >= 0, '背包里应有可卖物品');
   const goldBeforeSell = economy.moneyOf(a.player).gold;
+  const copperBeforeSell = economy.moneyOf(a.player).copper;
   const countBeforeSell = Number(a.player.bag[slot].count || 0);
   const sell = activities.dispatchCommands(a.player, [{ type: 15, fields: { e: 2, j: slot, f: 1 } }], { map });
   assert.equal(sell[0].ok, true, JSON.stringify(sell[0]));
-  assert.ok(economy.moneyOf(a.player).gold > goldBeforeSell, '卖出要加钱');
+  // 客户端 bi.java:15642 / ce.java:1281-1284：出售加的是铜币 bu.B，不是金币
+  assert.ok(economy.moneyOf(a.player).copper > copperBeforeSell, '卖出要加铜币');
+  assert.equal(economy.moneyOf(a.player).gold, goldBeforeSell, '金币不变');
   assert.equal(Number(a.player.bag[slot]?.count || 0), countBeforeSell - 1, '卖出扣物品');
   assert.deepEqual(push.drainMoney(a.pid), [], '卖出同样静默');
 });

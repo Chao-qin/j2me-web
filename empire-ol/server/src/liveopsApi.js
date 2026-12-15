@@ -21,7 +21,7 @@ import * as gm from './gm.js';
 import * as push from './push.js';
 import * as chat from './chat.js';
 import { playerFor } from './handlers.js';
-import { goldOf, ledgerTail, spendGold, economySummary } from './economy.js';
+import { goldOf, ledgerTail, spendGold, economySummary, moneyOf } from './economy.js';
 
 function mapOf(body = {}) {
   return world.getMap(Number.parseInt(body.map ?? '1', 10) || 1);
@@ -343,7 +343,10 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
         defId: body.defId, count: body.count, ref: body.ref ?? null,
       });
       savePlayer(accounts, p);
-      return res.ok ? ok({ result: res, gold: goldOf(p) }) : fail(400, res.reason || '出售失败', { gold: goldOf(p) });
+      // 出售按客户端口径发铜币（bu.B × 数量），gold 保留用于兼容旧调用。
+      return res.ok
+        ? ok({ result: res, gold: goldOf(p), copper: moneyOf(p).copper })
+        : fail(400, res.reason || '出售失败', { gold: goldOf(p), copper: moneyOf(p).copper });
     });
   }
 

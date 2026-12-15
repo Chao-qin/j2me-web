@@ -3799,3 +3799,27 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
   空列表（仍回显 shop id）。
 - 测试：`farm-shop.test.js` 新增 `shop=3002` → count=0。
 - 全量 **858 条（857 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百零三、普通商店出售改为铜币 `bu.B`（与客户端一致）
+
+### 证据（推翻旧实现）
+- 出售确认框：`bi.java:15640-15644` 文案 = `av.d(341)`（**得到了 铜币**）
+  `+ bu.B × 数量`；农场店（j=153）才用 `av.d(1350)`（农场点）。
+- 本地入账：`ce.java:1281-1284` 非农场店执行 `bv.a((byte)17, B×数量)`
+  （17 = 铜币）；`1291-1294` 农场店才加 `c(109)`。
+- 背包行 `bu.B` 服务端口径 = `items.copperValueOf(def)`
+  （装备 = 分解费 `decomposeCostOf`，其它 = 1；与分解校验同源）。
+
+### 修复
+- `shop.sell`：不再发 `price×0.5` 金币，改为 `recordMoney({copper: B×数量})`；
+  返回 `{ total, copper }`；`SELL_RATE` 移除。
+- `xrecycle`（ai.M==53 回收商店）复用同一函数，同样发铜币。
+- `liveopsApi /api/shop/sell`：返回值增加 `copper`（`gold` 保留兼容，数值不再变化）。
+- 想提高售价时由内容给物品配 `B`（背包行/分解/出售同源），不再由服务端按金价另算。
+
+### 测试
+- 新增 `shop-sell-copper.test.js`：普通物品 `B×数量` 与到账铜币一致、
+  装备 `B=decomposeCostOf`、数量不足不扣不发；
+- 更新 `liveops.test.js`、`liveopsApi.test.js`、`item-gaps.test.js`、
+  `silent-local-actions.test.js`、`xcommands-remaining.test.js`（金币 → 铜币）。
+- 全量 **861 条（860 通过 + 1 PG 跳过，0 失败）**。
