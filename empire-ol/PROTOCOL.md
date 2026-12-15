@@ -5195,4 +5195,53 @@ r85 all  = [(24,bI=4), (1,bI=7)]；rank=7 = [(1,bI=7)]
 - `auction-order-match.test.js` / `liveops.test.js` / `liveops3.test.js`：
   固定价税由买家承担、卖家全款；竞价（金币）路径保持原行为；
 - `protocol.test.js`：r=93 第 3 字节 = 5%。
-- 全量 926 条（925 通过 + 1 PG 跳过，0 失败）。
+- 全量 928 条（927 通过 + 1 PG 跳过，0 失败）。
+
+### 4. HTTP 放行（本线容器，main `0d2112b` 重建后）
+- 卖家 pid1000 上架 1×金创药，单价 `1 金 / 2 银 / 3 铜`：
+  `r=92&pid=1000&type=1&sl=<19B>` → `/api/auction` 行
+  `{id:9, price:1, priceGold:1, priceSilver:2, priceCopper:3, count:1}`；
+- r=93（买家 pid24）`type=2&name=金创药`：`tax%=5`、rows=3，
+  行内存在 `ab/ac/ad = 1/2/3` 的连续 i32；
+- r=94 `op=1&mid=9` → head=94/status=0/action=1：
+  - 买家 pid24：金 1000→999、银 110→107（2+1 税）、铜 2002→1998（3+1 税）；
+  - 卖家 pid1000：金 +1、银 +2、铜 +3（拿挂牌价全款）。
+
+## 一百四十五、全路由 / 字段 / 无源项最终审计清单
+
+### 1. 路由覆盖（客户端字面量 vs 服务端注册）
+统计方法：
+```
+client routes = 反编译所有文件里 "r=<数字> 的字面量
+server routes = server/src/index.js 的 register('rNN', ...)
+```
+结果：
+- 客户端字面量 **65** 条，全部在服务端注册（missing = 0）；
+- 服务端注册 **67** 条，多出的 `r=33`（战斗结算）和 `r=79`（技能详情）
+  是客户端用 `"r=" + n` 动态拼的，不在字面量里 —— 两条都有真实请求构造
+  （ai.h(byte[],StringBuffer) @ ai.java:5411 / ai.c @ ai.java:2824）；
+- 每个注册函数都有协议解析器与字段对照，索引见 PROTOCOL §1–§144；
+- `server/test/route-coverage.test.js` 自动比对反编译字面量与注册表，防止回归。
+
+### 2. x 命令覆盖
+统计方法：反编译里 `"x...` 字面量 vs `xcommands.js` 的 `case '...'`。
+- 客户端**发出**的 x 命令 63 条，全部有 case（missing = 0）；
+- 另外 17 条 `xalter*/xenter_farm/xnewtopic` 是**服务端→客户端**的通知前缀
+  （bi.java:19213 起 `string.startsWith("xalter")`、:19228 `xnewtopic`、
+  :19503 `xenter_farm`），不是客户端请求，不需要 case；
+- 服务端 case 共 77 条（含别名/后台扩展），覆盖客户端全部请求。
+
+### 3. 字段审计结论（`route-coverage.test.js` 锁定路由/x 命令）
+- r=12/13/30/36 等所有 builder 均有逐字段证据与回归（见 §138–§142）；
+- 「存储字段 → 响应是否接线」扫描出的漏发已修复：reserveSilver、
+  ce18 状态、r90 连线、r92 背包增量、r93 三币种/税率、r95 单价；
+- 零值字段均已核对到「客户端读取点 + 无输入/无数据源」或「按客户端公式折算」。
+
+### 4. 最终不可复刻 / 无源项（逐条证据）
+| 项 | 客户端证据 | 为什么无法复刻 |
+|---|---|---|
+| 外部 wappay 充值到账 | 充值档位 r=87 只展示（ai.D @ ai.java:5587）；支付跳外部 WAP，客户端没有「支付成功回调」请求构造 | 到账由外部支付系统回调，J2ME 协议里没有该报文；兑换码/后台补发已实现并验证 |
+| r=83 `t` 声望 / `D` 国家等级 | 读点 bi.java:6664/6684、列名 ck.java:555；r=83 请求 ai.java:2130-2133 只带 type/cid/pid | 客户端没有国家等级/国家声望命令（strings 353-373 只有官阶/建筑），无数据源；保持 1/0，不伪造 |
+| r=105 `d` / 状态 2 | 读点 ai.java:3840-3861、cs.java:206、bn.java:202/237；请求 ai.java:1594-1597 无时长 | 7 个农场命令（produce/harvest/guarder/steal/upgrade×2/create/delete）都没有建造/保护时长参数；保持 0 / 0–1 |
+| 照片（View Photos） | bi.java:16359-16366 打开 `lkt/bbs/myalbum.do` | 走手机浏览器/WAP，不属于 J2ME 服务端协议；不是 r=40（r=40 是好友/黑名单/同任务/婚礼邀请） |
+| r=90 世界地图背景图 | ai.b @ ai.java:1781-1795 的 byte[2]/byte[3] | 内容包没有对应地图背景资源；连线已实现，图片资源缺失属于素材而非服务端逻辑 |
