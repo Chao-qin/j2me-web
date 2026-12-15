@@ -9,6 +9,7 @@ import * as skills from './skills.js';
 import { applyExp } from './level.js';
 import { grantGold, findLedgerByRef, goldOf } from './economy.js';
 import * as push from './push.js';
+import { addStats } from './playerStats.js';
 
 const BUILTIN = [
   {
@@ -282,6 +283,13 @@ export function claim(player, id) {
     items.addItem(player, it.defId, it.count);
   }
   grantSkillRewards(player, reward);
+  // 声望 / 国家贡献奖励：客户端在任务详情里显示「声望值+N」「国家贡献度+N」
+  // （bp.java:1131-1143，az.ah / az.ai），服务端必须同样累计到 player.stats，
+  // 否则 r=41 的 c(96)/c(95) 永远为 0。
+  addStats(player, {
+    rep: Number(reward.rep) || 0,
+    nationContrib: Number(reward.contrib) || 0,
+  });
   items.syncPlayerRows(player);
   st.state = 'claimed';
   st.claimedAt = Date.now();

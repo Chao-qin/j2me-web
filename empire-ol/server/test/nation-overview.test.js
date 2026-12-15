@@ -180,7 +180,7 @@ test('r=41 角色详情：bm/bG/bH/bI/aH 用玩家真实称号/国家/官阶/配
   const created = social.createNation(king, `档案国${Date.now()}`);
   assert.equal(created.ok, true, JSON.stringify(created));
   wedding.setPlayerResolver(id => accounts.findPlayer(id));
-  addStats(king, { wins: 4, kills: 7, nationContrib: 1 });
+  addStats(king, { wins: 4, kills: 7, nationContrib: 1, rep: 2 });
   const wed = wedding.marry({ hostPid: king.id, spousePid: spouse.id });
   assert.equal(wed.ok, true, JSON.stringify(wed));
 
@@ -199,7 +199,7 @@ test('r=41 角色详情：bm/bG/bH/bI/aH 用玩家真实称号/国家/官阶/配
   assert.equal(utf(), created.nation.name, 'bH = 所属国家');
   assert.equal(b.readUInt8(p), 4, 'bI = 国王'); p += 1;
   assert.ok(b.readUInt8(p) === 0); p += 1; // bo
-  p += 4; // aA
+  assert.equal(b.readInt32BE(p), 2, 'aA = 声望值'); p += 4;
   assert.equal(b.readUInt8(p), 4, '尾部 bI 也是官阶'); p += 1;
   assert.equal(b.readInt32BE(p), 1, 'ar = 国家贡献度'); p += 4;
   assert.equal(utf(), spouse.name, 'aH = 配偶');

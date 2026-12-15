@@ -46,7 +46,7 @@ test('bit23 timer / bit26 time：i32(0) 让解析器安全跳过', () => {
   }
 });
 
-test('r=41 战绩/贡献字段明确保持 0（无服务端统计源）', async () => {
+test('r=41 战绩/贡献字段：新角色为 0（有统计后见 nation-overview）', async () => {
   const { accounts, handleProfile } = await import('../src/handlers.js');
   const t = `profstat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const pl = accounts.createPlayer(`uid-${t}`, `战绩${t.slice(-6)}`, {}).player;
@@ -62,11 +62,21 @@ test('r=41 战绩/贡献字段明确保持 0（无服务端统计源）', async 
   p += 2;                                        // aH = 空串（未结婚）
   const aE = b.readInt32BE(p); p += 4;          // 胜利次数 c(98)
   const aF = b.readInt32BE(p); p += 4;          // 杀敌次数 c(99)
-  assert.equal(aA, 0);
-  assert.equal(ar, 0, 'c(95) 国家贡献度：无统计源，保持 0');
-  assert.equal(aE, 0, 'c(98) 胜利次数：无统计源，保持 0');
-  assert.equal(aF, 0, 'c(99) 杀敌次数：无统计源，保持 0');
+  assert.equal(aA, 0, 'c(96) 声望值：新角色无统计');
+  assert.equal(ar, 0, 'c(95) 国家贡献度：新角色无统计');
+  assert.equal(aE, 0, 'c(98) 胜利次数：新角色无统计');
+  assert.equal(aF, 0, 'c(99) 杀敌次数：新角色无统计');
 });
+test('r13 player 实体：ar/aA/aE/aF 下发 player.stats', async () => {
+  const { playerEntity } = await import('../src/protocol.js');
+  const b = playerEntity({ id: 7, stats: { nationContrib: 3, rep: 9, wins: 4, kills: 5 } });
+  // 偏移：id4 + 六维12 + hp4 + mp/skill/attr6 + lv1 + 5×i32(20) + M4 + aq8 + seed4 + bI1 = 64
+  assert.equal(b.readInt32BE(64), 3, 'ar = 国家贡献度');
+  assert.equal(b.readInt32BE(68), 9, 'aA = 声望值');
+  assert.equal(b.readInt32BE(72), 4, 'aE = 胜利次数');
+  assert.equal(b.readInt32BE(76), 5, 'aF = 杀敌次数');
+});
+
 test('bit21 notice：ai.v 无条件读第二个 u8，旧 1 字节会 EOF', () => {
   // 复刻 ai.v @ ai.java:5387-5409
   const parse = (b) => {

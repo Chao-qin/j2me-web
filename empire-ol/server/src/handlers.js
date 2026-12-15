@@ -526,6 +526,8 @@ export function persistItems(acc) {
     bag: acc.bag, worn: acc.worn,
     inventory: acc.inventory, equipment: acc.equipment,
     hp: acc.hp, mp: acc.mp,
+    // 任务领奖等流程会改 player.stats（声望/国家贡献），必须一起落库。
+    stats: acc.stats,
   });
   return acc;
 }
@@ -1289,6 +1291,7 @@ export function mapSegmentPayload(type, mapId = 1, pid = 1) {
         //   之前用 `Date.now()+id*7919` 每帧一变，导致客户端缓存的 aF
         //   与我们记录的值对不上，结算校验必然失败（12-10 修正）。
         seed: seedOfPlayer(acc, pid),
+        stats: playerStats.statsOf(acc),
         // 国家官阶：bit1 会覆盖 bv.bI，必须每次同步都带正确值。
         nationRank: social.nationRankCode(acc),
         exp: pc.exp ?? acc.exp ?? 0, expMax: pc.expMax ?? acc.expMax ?? 100,
@@ -4067,7 +4070,7 @@ export function handleProfile(params = {}) {
     bF: ov.bF, bz: items.applyPartCode(p.bz ?? ov.bz, items.partCodeOf(p)), bA: ov.bA, by: ov.by, bn: ov.bn,
     bB: ov.bB, bC: ov.bC, bD: ov.bD, bG: wire.bG, bH: wire.bH,
     bI: wire.bI, bo: ov.bo,
-    aA: p.aA ?? ov.aA ?? 0,
+    aA: known ? st.rep : (ov.aA ?? 0),           // c(96) 声望值
     ar: st.nationContrib,                 // c(95) 国家贡献度
     aH: spouse,
     aE: st.wins,                          // c(98) 胜利次数
