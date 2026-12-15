@@ -34,11 +34,13 @@ test('recordMoney 任一币种不足就整体失败（不做部分扣款）', ()
   assert.deepEqual(econ.moneyOf(a.player), before, '失败不应改动任何币种');
 });
 
-test('兑换 1to2：扣金币、加银币，按服务端汇率', () => {
+test('兑换 1to2：扣金币、加银币，按客户端提示「1 金=10 银」', () => {
+  // 字符串 1086 / zh 86；av.java:1487 `gold*10+silver` 同口径
+  assert.equal(econ.EXCHANGE_RATES['1to2'], 10);
   const a = newPlayer('money-ex12', { gold: 10 });
   const r = econ.exchange(a.player, '1to2', 2);
   assert.ok(r.ok, JSON.stringify(r));
-  assert.deepEqual(econ.moneyOf(a.player), { gold: 8, silver: 200, copper: 0 });
+  assert.deepEqual(econ.moneyOf(a.player), { gold: 8, silver: 20, copper: 0 });
 });
 
 test('兑换 2to3 需要银币；1to3 一次到底', () => {
@@ -46,7 +48,8 @@ test('兑换 2to3 需要银币；1to3 一次到底', () => {
   assert.equal(econ.exchange(a.player, '2to3', 1).ok, false, '没有银币不能兑');
   const b = econ.exchange(a.player, '1to3', 1);
   assert.ok(b.ok, JSON.stringify(b));
-  assert.deepEqual(econ.moneyOf(a.player), { gold: 0, silver: 0, copper: 10_000 });
+  assert.equal(econ.EXCHANGE_RATES['1to3'], 1_000, '字符串 1087：1000 铜 = 1 金');
+  assert.deepEqual(econ.moneyOf(a.player), { gold: 0, silver: 0, copper: 1_000 });
 });
 
 test('金币变动会推送 xalter_money1 增量（否则客户端显示不动）', () => {
@@ -84,5 +87,17 @@ test('xexchangemoney1to2 走 &cmd= 通道', () => {
   const r = xcommands.dispatchXCommand(a.player, 'xexchangemoney1to2 3', {});
   assert.equal(r.handled, true);
   assert.equal(r.result.ok, true, JSON.stringify(r.result));
-  assert.deepEqual(econ.moneyOf(a.player), { gold: 2, silver: 300, copper: 0 });
+  assert.deepEqual(econ.moneyOf(a.player), { gold: 2, silver: 30, copper: 0 });
+});
+
+test('三币种汇率与客户端提示一致：1 金=10 银=1000 铜，1 银=100 铜', () => {
+  assert.deepEqual(econ.EXCHANGE_RATES, { '1to2': 10, '1to3': 1000, '2to3': 100 });
+  // 同一笔 1 金：先换银再换铜，与直接换铜结果一致
+  const a = newPlayer('money-chain-a', { gold: 1 });
+  assert.equal(econ.exchange(a.player, '1to2', 1).ok, true);
+  assert.equal(econ.exchange(a.player, '2to3', 10).ok, true);
+  const b = newPlayer('money-chain-b', { gold: 1 });
+  assert.equal(econ.exchange(b.player, '1to3', 1).ok, true);
+  assert.deepEqual(econ.moneyOf(a.player), econ.moneyOf(b.player), '两条路径都得到 1000 铜');
+  assert.equal(econ.moneyOf(b.player).copper, 1000);
 });

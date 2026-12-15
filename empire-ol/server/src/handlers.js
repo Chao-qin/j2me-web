@@ -3100,9 +3100,10 @@ export function handleAuctionConfirm(params = {}) {
   const copper = b.readInt32BE(11);
   const defId = b.readInt32BE(15);
   if (!defId) return skillOpError('物品不存在');
-  // 三币种折算成金：1 金 = 100 银 = 10000 铜（economy.EXCHANGE_RATES 1to2/1to3/2to3）。
-  const total = Math.max(0, gold) + Math.floor(Math.max(0, silver) / 100)
-    + Math.floor(Math.max(0, copper) / 10000);
+  // 三币种折算成金：1 金 = 10 银 = 1000 铜（客户端字符串 1086-1088，
+  // 与 economy.EXCHANGE_RATES 1to2/1to3/2to3 同口径）。
+  const total = Math.max(0, gold) + Math.floor(Math.max(0, silver) / 10)
+    + Math.floor(Math.max(0, copper) / 1000);
 
   if (type === 1) {
     const r = auction.sell(acc, { defId, count, price: Math.max(1, total) });

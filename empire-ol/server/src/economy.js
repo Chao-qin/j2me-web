@@ -372,9 +372,14 @@ export function recordMoney(player, deltas = {}, opts = {}) {
 /**
  * 兑换：xexchangemoney1to2 / 1to3 / 2to3（bi.java:18908-18912，窗口 66/67/68）。
  * ★ 汇率**完全由服务端决定**：客户端只发金额，然后等 `xalter_money*` 增量把结果画出来。
- *   这里取 1 金 = 100 银 = 10000 铜（即 1 银 = 100 铜），三档口径一致。
+ * ★ 口径以客户端提示文案为准（字符串 1086-1088 / zh 86-88）：
+ *     1086「1 金币可兑换 10 银两」→ 1to2 = 10
+ *     1087「1000 铜币可兑换 1 金币」→ 1to3 = 1000
+ *     1088「1 银两可兑换 100 铜币」→ 2to3 = 100
+ *   （av.b(gold,silver,copper) @ av.java:1487 也算 `gold*10+silver`，同一口径。）
+ *   旧值 100/10000 会让玩家看到「1 金=10 银」却实际拿到 100 银，差 10 倍。
  */
-export const EXCHANGE_RATES = { '1to2': 100, '1to3': 10_000, '2to3': 100 };
+export const EXCHANGE_RATES = { '1to2': 10, '1to3': 1_000, '2to3': 100 };
 
 export function exchange(player, kind, amount) {
   const key = String(kind);
