@@ -1327,7 +1327,8 @@ export function warListRows({ now = Date.now(), battlefieldOf = null } = {}) {
       e: d.name || '',
       d: warTimeText(w.battleStartedAt || w.prepEndsAt || w.createdAt || now),
       j: Math.max(0, Math.trunc(Number(w.reserveGold) || 0)),
-      k: 0, l: 0,
+      k: Math.max(0, Math.trunc(Number(w.reserveSilver) || 0)),
+      l: 0,
       h: battlefieldOf ? battlefieldOf(d) : '',
       o: winner ? nationNumId(winner) : -1,
       bl: w.state !== 'settled' ? 1 : 0,
@@ -1389,9 +1390,10 @@ export function warNationRows(player, { now = Date.now(), battlefieldOf = null }
       g: 99,
       h: battlefieldOf ? battlefieldOf(n) : '',
       i: ownerName,
-      // 备战费用：已交的战争储备放在「金」，木材/铁矿/石材未实现
+      // 备战费用：战争储备金/银（j/k）；铜与木材/铁矿/石材没有设置入口
       j: activeWar ? Math.max(0, Math.trunc(Number(activeWar.reserveGold) || 0)) : 0,
-      k: 0, l: 0, m: 0, n: 0, o: 0,
+      k: activeWar ? Math.max(0, Math.trunc(Number(activeWar.reserveSilver) || 0)) : 0,
+      l: 0, m: 0, n: 0, o: 0,
       p: others.length,
       q: canDeclare,
     };

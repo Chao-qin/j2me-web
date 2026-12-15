@@ -5,6 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   heartbeatCommands, ceMissionCommand, ceMissionProgress, ceBagAdd, compressCeRecord,
+  ceTeamInviteCommand, ceDuelInviteCommand, ceNationInviteCommand,
+  ceHandshakeCommand, cePositionCommand,
 } from '../src/protocol.js';
 import { inflateQueue, decodeCommand } from '../src/commands.js';
 
@@ -69,4 +71,35 @@ test('type 1/2 压缩成单字节（0xE0/0xF0 | e），与 ce.c 一致', () => {
   assert.equal(d1.type, 1);
   assert.equal(d1.fields.l, 9);
   assert.equal(d1.fields.e, 5);
+});
+test('全部服务端→客户端 CE builder 都是 ce.d 压缩流（37/40/41/50/4/12/14）', () => {
+  const cases = [
+    ['team37', ceTeamInviteCommand(11, 22), 37, { l: 11, m: 22 }],
+    ['duel40', ceDuelInviteCommand(11, 22), 40, { l: 11, m: 22 }],
+    ['nation41', ceNationInviteCommand(11, 22), 41, { l: 11, m: 22 }],
+    ['handshake50', ceHandshakeCommand(11, 7, 2, 3), 50, { l: 11, m: 3, e: 2, i: 7 }],
+    ['position4', cePositionCommand(11, 5, 6), 4, { l: 11, m: 0, e: 5, f: 6 }],
+    ['mission82', compressCeRecord(ceMissionCommand(11, 1001, 2)), 12, { l: 11, m: 2, e: 82, i: 1001 }],
+    ['progress99', compressCeRecord(ceMissionProgress(11, 5001, 3)), 12, { l: 11, m: 3, e: 99, i: 5001 }],
+    ['bag14', compressCeRecord(ceBagAdd(11, 20001, 4)), 14, { l: 11, m: 20001, e: 1, f: 4 }],
+  ];
+  for (const [name, cmd, type, fields] of cases) {
+    const hb = heartbeatCommands(1, [cmd]);
+    const chunk = chunksOf(hb)[0];
+    const rec = inflateQueue(chunk).map(decodeCommand)[0];
+    assert.equal(rec.type, type, `${name} type`);
+    for (const [k, v] of Object.entries(fields)) {
+      assert.equal(rec.fields[k], v, `${name} fields.${k}`);
+    }
+  }
+});
+
+test('ceHandshakeCommand 走 r=12 内联路径（heartbeatBattleResponse）也能解压', async () => {
+  const { heartbeatBattleResponse } = await import('../src/protocol.js');
+  const hb = heartbeatBattleResponse(1, 11, 7, 2, 3);
+  const rec = inflateQueue(chunksOf(hb)[0]).map(decodeCommand)[0];
+  assert.equal(rec.type, 50);
+  assert.equal(rec.fields.l, 11);
+  assert.equal(rec.fields.e, 2);
+  assert.equal(rec.fields.i, 7);
 });

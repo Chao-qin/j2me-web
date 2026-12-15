@@ -4534,7 +4534,7 @@ export function handleNationText(params = {}) {
           minutes: Math.max(0, Math.ceil((Number(w.battleEndsAt) - Date.now()) / 60000)),
           // r/s = 宣战储备金（金/银），战争确认框「War reserve」用
           reserveGold: Math.max(0, Math.trunc(Number(w.reserveGold) || 0)),
-          reserveSilver: 0,
+          reserveSilver: Math.max(0, Math.trunc(Number(w.reserveSilver) || 0)),
         };
       }
     }
