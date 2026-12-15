@@ -536,6 +536,25 @@ export function catalogAll() {
 // ── 派生线上行（bu / bx）─────────────────────────────────────────────────
 
 /** 背包 → bu 行（r=13 bit4 / r=41 / r=81）。 */
+/** 分解费用（铜币）：按装备等级，客户端 `bu.B` 就是它（bi.java:17675）。 */
+export function decomposeCostOf(def = {}) {
+  const lv = Math.max(1, Number(def.level) || 1);
+  return Math.max(1, lv * 10);
+}
+
+/** 分解产物：内容可配 `decomposeTo:[{defId,count}]`；默认按攻/防给附魔卷轴。 */
+export function decomposeYieldOf(def = {}) {
+  if (Array.isArray(def.decomposeTo) && def.decomposeTo.length) {
+    return def.decomposeTo
+      .map(x => ({ defId: Number(x?.defId ?? x?.id) || 0, count: Math.max(1, Number(x?.count) || 1) }))
+      .filter(x => x.defId > 0);
+  }
+  const st = statsOf(def);
+  const defId = (Number(st.atk) || 0) >= (Number(st.def) || 0) ? 44001 : 44002;
+  const count = Math.max(1, Math.min(3, Math.floor((Number(def.level) || 1) / 10) + 1));
+  return [{ defId, count }];
+}
+
 export function bagRowsOf(player) {
   const bag = player?.bag || [];
   return bag.map((row, i) => {
@@ -556,7 +575,11 @@ export function bagRowsOf(player) {
       name: def.name,
       desc: def.desc,
       type: def.type,
-      s: 1, p: 1, B: 1, j: 0, A: 0,
+      s: 1, p: 1,
+      // B = 分解费用（铜币，bi.java:17675）；A bit 0x10 = 未鉴定（bu.r()）
+      B: equip ? decomposeCostOf(def) : 1,
+      j: 0,
+      A: row.identified === false ? 0x10 : 0,
       count,
       reqLevel: def.level,
       attr1Id: st.atk ? ATTR.ATK : 0, attr1Val: st.atk,

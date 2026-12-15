@@ -2959,3 +2959,22 @@ matchOrderWithListing(buyer, seller, listing, order):
   已开通不重复扣费，金币不足返回 `insufficient_gold`。
 - `commands.js` 补 type39 字段布局（l,e,f,i,j）。
 - 测试：`item-sync-commands` 新增 1 条；全量 **779 条（778 通过 + 1 PG 跳过，0 失败）**。
+
+## 六十二、补齐上一轮确认的未接项（分解/仓库/删任务/鉴定/设置）
+
+- **ce type14 e=14 分解装备**（av.d(884)，bi.java:17675）：
+  - 费用 = `items.decomposeCostOf(def)`（等级×10 铜），与客户端 `bu.B` 同源；
+  - 删除装备 → `items.decomposeYieldOf`：内容可配 `decomposeTo`，
+    默认按攻/防给 44001/44002 附魔卷轴（1~3 张）。
+- **ce type14 e=16 鉴定物品**（窗口 170，bi.java:14525）：
+  - `bu.A bit 0x10` = 未鉴定（`bu.r()`）；e=16 清 bit，已鉴定返回 `already`。
+- **ce type39 e=1/e=2 仓库1/2/3 存取**（bi.java:17434/17624）：
+  - e=1 放入：f=仓库下标(0/1/2)、i=背包槽、j=数量；
+  - e=2 取出：f=仓库下标、i=仓库槽、j=数量；
+  - 未开通返回 `warehouse_not_open`；容器 `warehouse/warehouse2/warehouse3`。
+- **ce type13 e=2 删除任务**（av.d(31)，bi.java:17810）：
+  - `quests.remove`：只允许删 `state=active`，完成/已领返回 `cannot_delete`。
+- **ce type12 e=30/32/113 设置同步**（bi.java:5900/14894/14896）：
+  - 按原 e 落 `player.settings[e]=value`（bB/bC/商店参数）。
+- `commands.js` 补 type13 字段布局（l,m,e）。
+- 测试：`item-gaps.test.js` 6 条；全量 **785 条（784 通过 + 1 PG 跳过，0 失败）**。

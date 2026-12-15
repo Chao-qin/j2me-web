@@ -367,7 +367,8 @@ export function dispatchCommands(player, commands = [], deps = {}) {
         // ★ 属性点分配（cp 窗口「Distribution of attribute points」，bi.java:16956-16999）：
         //   ce type12，e = 属性 id（4/5/9/8/7/6），m = 本次增量；
         //   客户端确认时把所有增量一次发上来，e=79 是剩余点数（不必单独处理）。
-        result = allocateAttribute(player, code, f.m);
+        result = allocateAttribute(player, code, f.m)
+          || saveClientSetting(player, code, f.m);
       }
     } else if (type === 20) {
       // ★ 附魔（type20）：客户端只发命令，不改本地；服务端改 bag 行并推增量。
@@ -391,7 +392,12 @@ export function dispatchCommands(player, commands = [], deps = {}) {
       //   价格来自 av.l/av.m（av.java:1593-1595）+ av.c(int[]) = "350黄金/280黄金"。
       //   客户端窗口 121/122 标题：`仓库N未开放 / 是否开启新仓库? 开启需要: <价格>`
       //   （bi.java:17360-17375）。
-      result = openWarehouse(player, Number(f.e) || 0);
+      const whE = Number(f.e) || 0;
+      result = (whE === 1 || whE === 2) ? warehouseOp(player, whE, f) : openWarehouse(player, whE);
+    } else if (type === 13) {
+      // 删除任务（av.d(31)「删除任务」，bi.java:17810）：ce.a(byte 2, pid, taskId) → o=13
+      const questId = Number(f.m) || 0;
+      result = questId > 0 ? quests.remove(player, questId) : null;
     } else if (type === 14) {
       // 同理：type14 是客户端本地背包变更的事后上报
       result = push.inSilence(player.id, () => syncItemCommand(player, f));
@@ -431,6 +437,49 @@ function legacyAction(player, code, arg, deps) {
     case ACTION.ACTIVITY_CLAIM: return claim(player, arg);
     default: return { ok: false, reason: 'unknown_action', code };
   }
+}
+
+const WAREHOUSE_KEYS = ['warehouse', 'warehouse2', 'warehouse3'];
+
+/**
+ * ce type39 e=1/e=2：仓库1/2/3 存取（bi.java:17434 / 17624）。
+ *   e=1 放入：f=仓库下标(0/1/2)、i=背包槽、j=数量
+ *   e=2 取出：f=仓库下标(0/1/2)、i=仓库槽、j=数量
+ */
+function warehouseOp(player, e, f = {}) {
+  const which = Number(f.f) || 0;
+  const key = WAREHOUSE_KEYS[which];
+  if (!key) return { ok: false, reason: 'bad_warehouse', index: which };
+  if (!Array.isArray(player[key])) return { ok: false, reason: 'warehouse_not_open', container: key };
+  const wh = player[key];
+  const slot = Number(f.i) || 0;
+  const count = Math.max(1, Number(f.j) || 1);
+  if (e === 1) {
+    const bag = player.bag || [];
+    const idx = slot >= 20 ? slot - 20 : slot;
+    const row = bag[idx] || bag.find(r => Number(r.defId) === Number(f.j));
+    if (!row) return { ok: false, reason: 'not_in_bag' };
+    const n = Math.min(count, Number(row.count) || 1);
+    if (!items.removeItem(player, row.uid, n)) return { ok: false, reason: 'remove_failed' };
+    wh.push({ uid: `${key}_${player.id}_${Date.now().toString(36)}`, defId: Number(row.defId), count: n, slot: wh.length, at: Date.now() });
+    return { ok: true, kind: 'warehouse_put', container: key, defId: Number(row.defId), count: n, warehouseCount: wh.length };
+  }
+  const idx = wh.findIndex((r, i) => Number(r.slot ?? i) === slot || i === slot);
+  if (idx < 0) return { ok: false, reason: 'not_in_warehouse', slot };
+  const row = wh[idx];
+  const n = Math.min(count, Number(row.count) || 1);
+  items.addItem(player, row.defId, n);
+  row.count -= n;
+  if (row.count <= 0) wh.splice(idx, 1);
+  return { ok: true, kind: 'warehouse_take', container: key, defId: Number(row.defId), count: n, warehouseCount: wh.length };
+}
+
+/** type12 e=30/32/113：保存客户端设置（bB/bC/窗口参数），按原 e 存。 */
+function saveClientSetting(player, code, value) {
+  if (![30, 32, 113].includes(Number(code))) return null;
+  player.settings ||= {};
+  player.settings[String(code)] = Number(value) || 0;
+  return { ok: true, kind: 'client_setting', code: Number(code), value: player.settings[String(code)] };
 }
 
 /** ce type39 e=3/4：开通仓库1/2。价格与客户端 av.l/av.m 一致（350/280 金）。 */
@@ -588,6 +637,22 @@ function syncItemCommand(player, f = {}) {
     row.bound = true;
     items.syncPlayerRows(player);
     return { ok: true, kind: 'item_bind', defId: Number(row.defId) };
+  }
+
+  // ★ e=14：分解装备（av.d(884)，bi.java:17675）
+  if (code === 14) {
+    const res = enchant.decompose(player, slot, defId);
+    if (res.ok) items.syncPlayerRows(player);
+    return res;
+  }
+  // ★ e=16：鉴定物品（窗口 170「Select the items you want to identify」）
+  if (code === 16) {
+    const row = rowAt(slot, defId);
+    if (!row) return { ok: false, reason: 'not_in_bag' };
+    if (row.identified !== false) return { ok: true, kind: 'item_identify', already: true, defId: Number(row.defId) };
+    row.identified = true;
+    items.syncPlayerRows(player);
+    return { ok: true, kind: 'item_identify', defId: Number(row.defId) };
   }
 
   if (code === 1 || code === 12) {

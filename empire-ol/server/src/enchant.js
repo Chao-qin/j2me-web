@@ -7,6 +7,7 @@
 //   bi.java:17200   消除附魔要求背包有 46587；`ce.a((byte)6, 卷轴槽, 装备槽, 卷轴id, 装备id, pid)`
 //   ai.java:1246    bu 的附魔字段 ag/ah/ai（bagRowsOf 下发）
 import * as items from './items.js';
+import { recordMoney } from './economy.js';
 
 const SCROLL_MIN = 44000;
 const SCROLL_MAX = 45000;
@@ -42,6 +43,33 @@ export function apply(player, itemSlot, scrollSlot, itemId, scrollId) {
   return {
     ok: true, kind: 'enchant', itemId: Number(item.defId), scrollId: Number(scroll.defId),
     enchantId, enchantValue,
+  };
+}
+
+/**
+ * ce type14 e=14：分解装备（bi.java:17675，av.d(884)「分解装备」）。
+ * - 费用 = items.decomposeCostOf(def) 铜币，与客户端 bu.B 同源；
+ * - 扣铜后删除装备，产物见 items.decomposeYieldOf（内容可配 decomposeTo）。
+ */
+export function decompose(player, slot, itemId) {
+  const item = rowAt(player, slot, itemId);
+  if (!item) return { ok: false, reason: 'not_in_bag' };
+  const def = items.catalogDef(item.defId);
+  if (items.kindOf(def) !== items.KIND.EQUIP) return { ok: false, reason: 'not_equipment' };
+  if (items.isWorn(player, item.uid)) return { ok: false, reason: 'equipment_worn' };
+  const cost = items.decomposeCostOf(def);
+  const pay = recordMoney(player, { copper: -cost }, { reason: 'equip_decompose', ref: `decompose:${player.id}:${item.uid}` });
+  if (!pay.ok) return { ok: false, reason: pay.reason || 'insufficient_copper', cost };
+  const yields = items.decomposeYieldOf(def);
+  if (!items.removeItem(player, item.uid, 1)) return { ok: false, reason: 'remove_failed' };
+  const got = [];
+  for (const y of yields) {
+    items.addItem(player, y.defId, y.count);
+    got.push({ defId: y.defId, count: y.count });
+  }
+  return {
+    ok: true, kind: 'item_decompose', defId: Number(def.id), cost,
+    materials: got, copper: Number(pay.balance?.copper) || 0,
   };
 }
 
