@@ -4421,3 +4421,31 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
   U/V/aC/aD/i…/bz[]/aq[]）与 `bvEntity` 一一对应；
 - `ai.d @2235` 与 `simplePlayerListResponse`（bk/bl/bu/bw）一致；
 - `ai.c @2194` 与 `mercenaryDetailResponse` 一致。
+
+## 一百二十三、r=24 图鉴详情 / r=56 排行分类（逐字段核对，无缺口）
+
+### r=24 图鉴详情（`ai.t @ ai.java:4109` → `l.a(dis,by3,true) @ l.java:31`）
+- by3=0（怪物）：
+  `b(i16) d(UTF) k(u8 等级) c(u8 种类) e(UTF 描述) f(UTF) g(UTF) l(u8) i16 图片长度 + 图片`；
+  `list24Response` 按此顺序发，图片长度固定 0（客户端 `s>0` 才 createImage）；
+- by3=1（任务）：
+  `b(i16) d(UTF) k(u8) c(u8) e(UTF) h(UTF 条件) i(UTF 奖励) j(UTF 位置/类型)`；
+  `bestiary.detail` 全部赋值（h=目标、i=经验/金币/物品、j=讨伐/收集…）；
+- `br.java` 详情窗读取点与上述字段一一对应；无未接字段。
+
+### r=56 排行分类（`ai.e(byte[]) @ ai.java:4129`）
+- `[56][i16 count][(u8 code, UTF name) × count]` → `ai.bs`（code）/`ai.br`（name）；
+- `stringTableResponse(rankings.categoryEntries(), 56)` 结构一致；
+- code 由内容定义（等级/战力/金币/竞技场），点击后原样作为 r=55 的 `type`，
+  `rankings.rowsOf(code)` 按同一份 CATEGORIES 取排序键；
+- 无未接字段。
+
+### HTTP 实测（pid 24）
+```text
+r56 head=56 count=4 cats=[(1,等级榜),(2,战力榜),(3,金币榜),(4,竞技场榜)] consumed=54/54 OK
+r24 monster: by3=0 d=荒野狼 k=2 c=0 l=1 img=0, f=掉落, g=出现地图, consumed=183/183 OK
+r24 quest  : by3=1 d=初次狩猎 e=击败3只… h=数量3 目标… i=经验100 金币50 物品… j=讨伐, consumed=133/133 OK
+```
+
+### TASKS.md
+- 从待审计移除 r=24、r=56；补入「已审计无缺口」表。

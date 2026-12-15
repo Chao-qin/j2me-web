@@ -14,10 +14,8 @@
 | # | 窗口 | 客户端解析器 | 备注 |
 |---|---|---|---|
 | 1 | r=21 客服/战斗指令 | `ai.e(byte[],StringBuffer)` | 工单链路已实现，战斗指令分支待与 `ce` 命令块逐字节核对 |
-| 2 | r=23/24 任务/图鉴 | `ai.a(byte[],Vector)` / `ai.a(byte[],Vector)` | 行尾字段与分页边界待复核 |
 | 6 | r=45/46 佣兵 | `ai.e` / `ai.d` / `ai.c` | 行/详情字段已接线，尾部保留字段待复核 |
 | 7 | r=51/52 家园/温泉 | `ai.a` / `ai.l` | 温泉可领物品字段待复核 |
-| 8 | r=56/55 排行 | `ai.e` / `ai.C` | 已核对行结构，分类值映射待复核 |
 | 9 | r=63/64/65/66/67/68 账号 | `ai.f/h/j...` | 登录/建号/换名链路已跑通，错误码分支待复核 |
 | 10 | r=76/108 商店 | `ai.d(byte[])` | 行字段已核对，NPC 菜单码 4000..4499 分支待复核 |
 | 11 | r=83 mode2/3 | `ai.a(dis,bf)` | 国家建筑/文本已实现，剩余列待复核 |
@@ -36,6 +34,8 @@
 | r=45/46 佣兵 | `ai.e/@2262 → ai.a(dis,Vector)`、`ai.d/@2235`、`ai.c/@2194` | `bvEntity`/`simplePlayerListResponse`/`mercenaryDetailResponse` 字段顺序一致 |
 | r=51/52 家园/温泉/排行 | `ai.m/@2951`、`ai.l/@2951` | `arenaDetailResponse`（bt：k/a/b/c/d/j/e..i）与 `rankListResponse` 一致 |
 | r=23 任务/怪物图鉴 | `ai.s(byte[],Vector) @ ai.java:4080` | by3 + head[3] + `l.a(dis,by3,false)` 行与 `list23Response` 一致 |
+| r=24 图鉴详情 | `ai.t(byte[]) @ ai.java:4109` + `l.a(dis,by3,true) @ l.java:31` | by3=0：b/d/k/c/e/f/g/l + i16 图片长度（0=无图）；by3=1：b/d/k/c/e/h/i/j；`list24Response` 一致 |
+| r=56 排行分类 | `ai.e(byte[]) @ ai.java:4129` | `[56][i16 count][(u8 code, UTF name)]` 与 `stringTableResponse` 一致；code 由内容定义并被 r=55 直接使用 |
 | r=87/88/89/90/107 | 见 PROTOCOL §119 | 结构逐字段一致；r=90 节点坐标/等级区间已加回归 |
 
 ## 已结论（无数据源 / 客户端本地决定）
