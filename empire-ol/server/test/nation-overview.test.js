@@ -1,0 +1,64 @@
+// r=83 mode=1 国家总览（bf.a>0 才会读后续字段）。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { accounts, handleNationText } from '../src/handlers.js';
+import { nationOverviewResponse } from '../src/protocol.js';
+import * as social from '../src/social.js';
+
+class DIS {
+  constructor(b) { this.b = b; this.p = 0; }
+  u8() { return this.b.readUInt8(this.p++); }
+  i16() { const v = this.b.readInt16BE(this.p); this.p += 2; return v; }
+  i32() { const v = this.b.readInt32BE(this.p); this.p += 4; return v; }
+  i64() { const v = this.b.readBigInt64BE(this.p); this.p += 8; return v; }
+  utf() { const n = this.b.readUInt16BE(this.p); this.p += 2; const s = this.b.subarray(this.p, this.p + n).toString('utf8'); this.p += n; return s; }
+}
+
+function parseOverview(buf) {
+  const d = new DIS(buf);
+  const o = { head: d.u8(), mode: d.u8(), status: d.i16(), a: d.i32() };
+  if (o.a > 0) {
+    o.h = d.u8(); o.b = d.utf(); o.k0 = d.utf();
+    o.t = d.i32(); o.u = d.i32(); o.v = d.i32(); o.w = d.i32();
+    o.x = d.i32(); o.y = d.i32(); o.z = d.i32(); o.A = d.i32(); o.B = d.i32();
+    o.C = d.u8(); o.e = d.i32(); o.f = d.i32(); o.g = d.i32(); o.D = d.u8();
+    o.c = d.i16(); o.d = d.i32(); o.N = d.i64();
+    o.E = d.utf(); o.F = d.utf(); o.G = d.utf(); o.H = d.utf(); o.I = d.utf(); o.J = d.utf(); o.K = d.utf();
+    o.l = d.i32(); o.m = d.u8(); o.n = d.u8(); d.i32();
+    o.o = d.utf(); o.p = d.i32(); o.q = d.utf(); o.r = d.i32(); o.s = d.i32();
+  }
+  o.consumed = d.p; o.total = buf.length;
+  return o;
+}
+
+function newPlayer(tag) {
+  const t = `${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  return accounts.createPlayer(`uid-${t}`, `总${t.slice(-6)}`, {}).player;
+}
+
+test('r=83 mode=1 国家总览：字段不再全 0，a=numId/名称/公告/皇帝/税率', () => {
+  const king = newPlayer('ov');
+  const created = social.createNation(king, `总览国${Date.now()}`);
+  assert.equal(created.ok, true, JSON.stringify(created));
+  social.setNationMessage(king, '总览公告');
+  social.setNationEnterFee(king, 500);
+  social.setNationTax(king, 0.1);
+  const buf = handleNationText({ pid: String(king.id), type: '1' });
+  const o = parseOverview(buf);
+  assert.equal(o.head, 83);
+  assert.equal(o.mode, 1);
+  assert.equal(o.consumed, o.total, '字节必须恰好消费完');
+  assert.equal(o.a, social.nationNumId(social.nationOf(king)));
+  assert.equal(o.b, created.nation.name);
+  assert.equal(o.k0, '总览公告');
+  assert.equal(o.e, 500, '进入费用');
+  assert.equal(o.E, king.name, '皇帝名');
+  assert.equal(o.K, king.name, '创建者');
+  assert.equal(o.l, 10, '税率 10%');
+});
+
+test('r=83 mode=1 无国家：a=0 且只发 8 字节', () => {
+  const b = nationOverviewResponse(null);
+  assert.equal(b.length, 8);
+  assert.equal(b.readInt32BE(4), 0);
+});

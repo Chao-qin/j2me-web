@@ -2326,3 +2326,56 @@ export function cePositionCommand(playerId = 1, gx = 0, gy = 0) {
     u8(0),                    // 填充到 12 字节
   ]);
 }
+
+// ── r=83 mode=1 国家总览（ai.a(byte[],bf) @ ai.java:4924-4968）──
+// 字段与 ck.q 标签一一对应（ck.java:555）：
+//   皇帝/国力/国家等级/人口/公告/战争状态/敌对/国战时间/国家战场/税率/进入费用/
+//   将军1-5/声望/国家金币/国库银两/国家货币/木材/石材/铁矿/击打/战败/创建者
+// 解析器在 `a(readInt) > 0` 时才读后续字段；a=0 会让整个总览空白。
+export function nationOverviewResponse(n = {}, opts = {}) {
+  if (!n || !(Number(n.numId) > 0)) {
+    return Buffer.concat([u8(83), u8(1), i16(0), i32(0)]);
+  }
+  const i64 = v => {
+    const b = Buffer.alloc(8);
+    b.writeBigInt64BE(BigInt(Math.trunc(Number(v) || 0)));
+    return b;
+  };
+  const officers = (Array.isArray(opts.officers) ? opts.officers : []).slice(0, 5);
+  const names = [0, 1, 2, 3, 4].map(i => String(officers[i] ?? ''));
+  const parts = [
+    u8(83), u8(1), i16(0),
+    i32(n.numId),                       // a：客户端 bf.a 与 bv.bG 比较
+    u8(opts.viewerRank ?? 0),           // h
+    utf(n.name ?? ''),
+    utf(n.message ?? ''),               // k[0] 国家公告
+    i32(Math.trunc(Number(n.rep) || 0)),          // t 声望
+    i32(Math.trunc(Number(n.treasury) || 0)),     // u 国家金币
+    i32(0), i32(0),                     // v/w 银/铜
+    i32(Math.trunc(Number(n.resources?.wood ?? n.wood) || 0)),   // x 木材
+    i32(Math.trunc(Number(n.resources?.stone ?? n.stone) || 0)), // y 石材
+    i32(Math.trunc(Number(n.resources?.iron ?? n.iron) || 0)),   // z 铁矿
+    i32(Math.trunc(Number(n.wins) || 0)),           // A 击打
+    i32(Math.trunc(Number(n.losses) || 0)),         // B 战败
+    u8(0),                              // C
+    i32(Math.trunc(Number(n.enterFee) || 0)),       // e 进入费用（金）
+    i32(0), i32(0),                     // f/g 银/铜
+    u8(0),                              // D
+    i16(Math.min(32767, Number(n.level) || 1)),     // c 国家等级
+    i32(Math.min(2147483647, (n.members || []).length)), // d 人口
+    i64(n.createdAt ?? 0),              // N
+    utf(String(opts.leaderName ?? '')), // E 皇帝
+    ...names.map(utf),                  // F..J 将军
+    utf(String(opts.creatorName ?? opts.leaderName ?? '')), // K 创建者
+    i32(Math.round((Number(n.taxRate) || 0) * 100)), // l 税率%
+    u8(n.joinMode === 'approval' ? 1 : 0),           // m
+    u8(0),                              // n
+    i32(0),                             // 丢弃
+    utf(opts.warState ?? '无战争'),      // o 战争状态
+    i32(0),                             // p
+    utf(String(opts.battlefield ?? '')), // q 国家战场
+    i32(Math.trunc(Number(n.wins) || 0)),   // r
+    i32(Math.trunc(Number(n.losses) || 0)), // s
+  ];
+  return Buffer.concat(parts);
+}

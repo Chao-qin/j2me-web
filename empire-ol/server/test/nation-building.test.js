@@ -90,7 +90,7 @@ test('r=83 type=2 建筑列表：L[] 槽位/类型/等级 + M[] 升级需求可�
   assert.equal(info[0], 83);
   assert.equal(info[1], 1, 'mode 1 = 总览');
   assert.equal(info.readInt16BE(2), 0);
-  assert.equal(info.readInt32BE(4), 0, '空总览不让客户端错位');
+  assert.ok(info.readInt32BE(4) > 0, '总览 a = 国家数字 id（>0 才继续解析）');
 });
 
 test('国家建筑：非官员不能建造/升级/拆除', () => {
