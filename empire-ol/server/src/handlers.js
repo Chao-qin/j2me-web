@@ -2982,15 +2982,29 @@ export function handleGem(params = {}) {
   const m = mapOf(params);
   const pid = String(params.pid ?? '0');
   const acc = accounts.findPlayer(pid);
-  const doCombine = String(params.op ?? params.type ?? '') === 'combine' || params.combine === '1';
+  // ★ 客户端合成请求：`ai.e(row.a, row.d)` @ ai.java:2573 →
+  //   `r=96&pid=&hid=<row.a>&type=<row.d>`；row.a = type*100+level（列表编码），
+  //   row.d = 拥有数量。**没有** op=combine 参数，旧条件永远不成立 → 点合成只刷新列表。
+  const hasHid = params.hid != null && String(params.hid) !== '';
+  const doCombine = hasHid
+    || String(params.op ?? params.type ?? '') === 'combine'
+    || params.combine === '1';
   if (acc && doCombine) {
-    const type = Number.parseInt(params.hid ?? params.gemType ?? '1', 10) || 1;
-    const level = Number.parseInt(params.level ?? params.value ?? '1', 10) || 1;
+    const hid = Number.parseInt(params.hid ?? params.gemType ?? '0', 10) || 0;
+    // hid = 类型*100 + 等级（与 gemListResponse 的 a 同源）；老调用可直接给 type/level。
+    const type = Math.max(1, Number.parseInt(params.gemType ?? '', 10)
+      || (hid > 0 ? Math.floor(hid / 100) : Number.parseInt(params.type ?? '1', 10) || 1));
+    const level = Math.max(1, Number.parseInt(params.level ?? params.value ?? '', 10)
+      || (hid > 0 ? hid % 100 : 1));
     const r = gems.combine(acc, { type, level });
     if (r.ok) accounts.updatePlayer(pid, { gems: acc.gems });
+    const rows = gems.list(acc).map(g => ({ a: Number(g.type) * 100 + Number(g.level), b: gemName(g), d: Number(g.count) || 0 }));
     return gemListResponse({
-      rows: gems.list(acc).map(g => ({ a: Number(g.type) * 100 + Number(g.level), b: gemName(g), d: Number(g.count) || 0 })),
-      single: r.ok ? { a: Number(r.gem.type) * 100 + Number(r.gem.level), b: gemName(r.gem), c: '合成成功' } : null,
+      rows,
+      // 成功/失败都走 by2=1 弹框：成功显示新宝石，失败显示原因（客户端 a(b,c,true)）。
+      single: r.ok
+        ? { a: Number(r.gem.type) * 100 + Number(r.gem.level), b: gemName(r.gem), c: '合成成功' }
+        : { a: 0, b: gemName({ type, level }), c: '合成失败：需要 3 颗同名同等级宝石' },
     });
   }
   if (acc) {
