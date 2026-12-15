@@ -2413,7 +2413,8 @@ export function nationOverviewResponse(n = {}, opts = {}) {
     utf(n.message ?? ''),               // k[0] 国家公告
     i32(Math.trunc(Number(n.rep) || 0)),          // t 声望
     i32(Math.trunc(Number(n.treasury) || 0)),     // u 国家金币
-    i32(0), i32(0),                     // v/w 银/铜
+    i32(Math.trunc(Number(n.silver) || 0)),      // v 国库银两
+    i32(Math.trunc(Number(n.copper) || 0)),      // w 国家货币（铜）
     i32(Math.trunc(Number(n.resources?.wood ?? n.wood) || 0)),   // x 木材
     i32(Math.trunc(Number(n.resources?.stone ?? n.stone) || 0)), // y 石材
     i32(Math.trunc(Number(n.resources?.iron ?? n.iron) || 0)),   // z 铁矿

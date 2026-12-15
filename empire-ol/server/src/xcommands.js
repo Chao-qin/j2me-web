@@ -236,8 +236,17 @@ export function dispatchXCommand(player, raw, deps = {}) {
 
     // ── 公会/捐献
     case 'xcontribute': {
-      const amount = num(args[0]);
-      result = callIf(social.donate, player, amount) || { ok: false, reason: 'unsupported' };
+      // 客户端国家菜单：`xcontribute <money1|money2|money3|wood|rock|iron> <数量>`
+      // （bi.java:13357，av.Z @ av.java:1635）→ 国家贡献 + 国库资源。
+      // 旧实现把 args[0] 当金额转给公会捐献，资源名 → 0 → 永远 bad_amount。
+      const kind = String(args[0] || '');
+      if (/^money[123]$|^(wood|rock|iron)$/.test(kind)) {
+        result = social.contribute(player, kind, num(args[1]));
+      } else {
+        // 兼容旧脚本：`xcontribute <金币数>` 仍是公会捐献。
+        const amount = num(args[0]);
+        result = callIf(social.donate, player, amount) || { ok: false, reason: 'unsupported' };
+      }
       break;
     }
     case 'xguildcreate':

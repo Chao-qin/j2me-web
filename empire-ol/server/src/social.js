@@ -4,7 +4,7 @@
 // 全局集合：liveops.state.guilds / nations
 // 好友先做「直接添加/删除」（原版申请/审批流程未逆向完整）。
 import { liveops } from './liveopsStore.js';
-import { spendGold, grantGold, goldOf } from './economy.js';
+import { spendGold, grantGold, goldOf, moneyOf } from './economy.js';
 import * as push from './push.js';
 import { addStats } from './playerStats.js';
 
@@ -707,6 +707,13 @@ function syncNation(n) {
   n.members = Array.isArray(n.members) ? n.members : [];
   n.memberRanks = n.memberRanks && typeof n.memberRanks === 'object' ? n.memberRanks : {};
   n.treasury = Math.max(0, Math.trunc(Number(n.treasury) || 0));
+  // 国库三币种 + 木材/石材/铁矿（r=83 mode1 的 u/v/w 与 x/y/z）。
+  n.silver = Math.max(0, Math.trunc(Number(n.silver) || 0));
+  n.copper = Math.max(0, Math.trunc(Number(n.copper) || 0));
+  n.resources = n.resources && typeof n.resources === 'object' ? n.resources : {};
+  for (const k of ['wood', 'stone', 'iron']) {
+    n.resources[k] = Math.max(0, Math.trunc(Number(n.resources[k]) || 0));
+  }
   n.taxRate = Math.max(0, Math.min(0.5, Number(n.taxRate) || 0));
   n.enterFee = Math.max(0, Math.trunc(Number(n.enterFee) || 0));
   n.message = String(n.message ?? '').slice(0, 200);
@@ -1333,6 +1340,9 @@ export function createNation(player, name, { joinMode = 'open', taxRate = 0 } = 
     enterFee: 0,
     message: '',
     treasury: 0,
+    silver: 0,
+    copper: 0,
+    resources: { wood: 0, stone: 0, iron: 0 },
     treasuryLedger: [],
     buildings: {},
     diplomacy: {},
@@ -1522,6 +1532,61 @@ export function removeNationBuilding(player, id, { slot = null } = {}) {
 // target 客户端执行 bi.java:5401 → `xcountryacceptinvite <邀请者 pid>`。
 const nationInvites = new Map();   // targetPid -> { inviterPid, nationId, at, sent }
 const NATION_INVITE_TTL = 120_000;
+
+// ── 国家贡献（xcontribute，bi.java:13345-13360）──────────────
+// 客户端「国家 → 贡献」菜单列出 6 种资源（av.Z = money1/money2/money3/wood/rock/iron），
+// 选中后预填 `xcontribute <资源名> <数量>`（bi.java:13357 + av.java:1635）。
+// 兑换率证据（客户端字符串 1265 / zh 表 265）：
+//   「每贡献 1 金币增加 1 点贡献 - 每贡献 20 银两增加…」→ 1 金=1 点、20 银=1 点；
+//   铜按 1 银=100 铜折算（economy.EXCHANGE_RATES），即 2000 铜=1 点。
+// 木材/石材/铁矿在玩家侧还没有库存模型，明确返回 unsupported_resource，不猜数值。
+export const CONTRIBUTE_RATES = { money1: 1, money2: 20, money3: 2000 };
+
+export function contribute(player, kind, amount) {
+  const n = nationOf(player);
+  if (!n) return { ok: false, reason: 'not_in_nation' };
+  syncNation(n);
+  const key = String(kind || '');
+  if (key === 'wood' || key === 'rock' || key === 'iron') {
+    return { ok: false, reason: 'unsupported_resource', kind: key };
+  }
+  const rate = CONTRIBUTE_RATES[key];
+  if (!rate) return { ok: false, reason: 'bad_kind', kind: key };
+  const units = Math.max(0, Math.trunc(Number(amount) || 0));
+  const points = Math.floor(units / rate);
+  if (!points) return { ok: false, reason: 'bad_amount', need: rate };
+  const spent = points * rate;
+  const cur = moneyOf(player);
+  if (key === 'money1') {
+    const pay = spendGold(player, spent, {
+      reason: 'nation_contribute',
+      ref: `nation_contribute:${n.id}:${String(player.id)}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`,
+    });
+    if (!pay.ok) return { ok: false, reason: pay.reason || 'insufficient_gold', balance: cur };
+    n.treasury += spent;
+    recordTreasury(n, { delta: spent, reason: 'nation_contribute', actor: String(player.id), ref: `contribute:${n.id}` });
+  } else if (key === 'money2') {
+    if (cur.silver < spent) return { ok: false, reason: 'insufficient_silver', balance: cur };
+    player.silver = cur.silver - spent;
+    n.silver += spent;
+  } else {
+    if (cur.copper < spent) return { ok: false, reason: 'insufficient_copper', balance: cur };
+    player.copper = cur.copper - spent;
+    n.copper += spent;
+  }
+  addStats(player, { nationContrib: points });
+  liveops.audit({
+    actor: String(player.id), action: 'nation_contribute', pid: player.id,
+    detail: { nationId: n.id, kind: key, spent, points },
+  });
+  liveops.save();
+  return {
+    ok: true, nationId: n.id, kind: key, spent, points,
+    contribution: Number(player.stats?.nationContrib) || 0,
+    treasury: n.treasury, silver: n.silver, copper: n.copper,
+    gold: goldOf(player), balance: moneyOf(player),
+  };
+}
 
 export function inviteNation(player, targetPid) {
   const n = nationOf(player);
