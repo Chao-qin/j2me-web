@@ -4022,3 +4022,32 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
 - **r=105 status=3 尾部**：`biE(u8)` → `bi.e`、`biHSeconds(i32)` → `bi.h`
   (`ai.java:3856-3858`)。`bi.h` 全客户端只有写入、无读取；
   `bi.e` 只被拍卖窗口/case54 使用，农场窗口（bn/cs/ck）无读取点 → 保持 0，无数据源需求。
+
+## 一百一十一、r=85 显示模式 level=3/4：每行尾部 i32 `bz`
+
+### 证据
+- 请求构造 `ai.a(int,int,int,int) @ ai.java:2125-2127`：
+  `r=85&page=&cid=&pid=&rank=<av.aP>&level=<av.aQ>`；
+- 响应解析 `ai.A(byte[],Vector) @ ai.java:5040-5060`：
+  `if (av.aQ == 3 || av.aQ == 4) bx2.bz = dis.readInt();`
+  —— 模式 3/4 时**每行多一个 i32**；
+- 显示 `bi.java:7617-7648`：第二列表头随模式变化
+  - `av.aQ==3` → `av.d(412)`「国家贡献度」，值 = `bx.bz`（红色）；
+  - `av.aQ==4` → "Last Login"，值 = `bz<=0 ? "--" : av.i(bz)+"Ago"`
+    （`av.i` @ `av.java:1368` 把秒数格式化成 s/m/h/d）。
+- 旧实现不区分模式、也不发 `bz`：客户端按模式 3/4 解析时会把下一行的
+  角色 id 当 `bz` 读，整张成员表错位（行数越多越乱，最后抛异常留下半张表）。
+
+### 修复
+- `nationMemberResponse(members, nationId, mode)`：`mode===3||4` 时每行
+  追加 `i32 bz`；
+- `handleNation`：`mode = Number(params.level)`；
+  - 模式 3 → `bz = playerStats.statsOf(p).nationContrib`（国家贡献度）；
+  - 模式 4 → 离线成员 `bz = floor((now - lastLoginAt)/1000)`，
+    在线成员 `bz = 0`（客户端显示 `--`，在线状态另由 `bM` bit0 表示）。
+
+### 测试 / HTTP
+- `nation-overview.test.js`：模式 3 断言 `bz == nationContrib`（7）；
+  模式 4 断言离线成员 `bz≈125`、在线成员 `bz=0`；默认模式不发 `bz`；
+  三种模式字节都恰好消费完。
+- 全量 **873 条（872 通过 + 1 PG 跳过，0 失败）**。

@@ -297,3 +297,64 @@ test('r=83 资源列顺序：x=木材、y=铁矿、z=石材（ck.q 23/24/25 列�
   assert.equal(o.z, 22, '石材（q[23]=av.d(401)）');
   assert.equal(o.consumed, o.total);
 });
+
+// r=85 请求的 `level` 是显示模式（av.aQ）：3=国家贡献度、4=最后登录。
+// ai.A @ ai.java:5054-5057：模式 3/4 时每行末尾多读一个 i32 `bx.bz`。
+function parseMembers(buf, withBz) {
+  assert.equal(buf[0], 85);
+  const n = buf.readInt16BE(1);
+  let p = 3;
+  const nationId = buf.readInt32BE(p); p += 4;
+  const rows = [];
+  for (let i = 0; i < n; i++) {
+    const id = buf.readInt32BE(p); p += 4;
+    const len = buf.readUInt16BE(p); p += 2;
+    const name = buf.subarray(p, p + len).toString('utf8'); p += len;
+    const level = buf.readUInt8(p++); const klass = buf.readUInt8(p++);
+    const bI = buf.readUInt8(p++); const bM = buf.readUInt8(p++);
+    const row = { id, name, level, klass, bI, bM };
+    if (withBz) { row.bz = buf.readInt32BE(p); p += 4; }
+    rows.push(row);
+  }
+  return { nationId, rows, consumed: p, total: buf.length };
+}
+
+test('r=85 level=3（国家贡献度）：每行尾部 i32 bz = nationContrib', () => {
+  const king = newPlayer('n85c-k');
+  const member = newPlayer('n85c-m');
+  const created = social.createNation(king, `贡献国${Date.now()}`);
+  assert.equal(created.ok, true, JSON.stringify(created));
+  assert.equal(social.joinNation(member, created.nation.id).ok, true);
+  addStats(member, { nationContrib: 7 });
+  const parsed = parseMembers(handleNation({ r: '85', pid: String(king.id), level: '3' }), true);
+  assert.equal(parsed.consumed, parsed.total, '模式 3 每行含 bz，字节恰好消费完');
+  const m = parsed.rows.find(r => r.id === Number(member.id));
+  assert.equal(m.bz, 7, 'bz = 国家贡献度');
+  const k = parsed.rows.find(r => r.id === Number(king.id));
+  assert.equal(k.bz, 0, '国王未贡献 → 0');
+});
+
+test('r=85 level=4（最后登录）：离线成员 bz = 距上次登录秒数，在线为 0', () => {
+  const king = newPlayer('n85l-k');
+  const member = newPlayer('n85l-m');
+  const created = social.createNation(king, `登录国${Date.now()}`);
+  assert.equal(created.ok, true, JSON.stringify(created));
+  assert.equal(social.joinNation(member, created.nation.id).ok, true);
+  const before = Math.floor(Date.now() / 1000);
+  accounts.updatePlayer(member.id, { lastLoginAt: (before - 125) * 1000 });
+  sessions.touch(king.id, { mapId: 1, x: 8, y: 6 }); // 国王在线
+  const parsed = parseMembers(handleNation({ r: '85', pid: String(king.id), level: '4' }), true);
+  assert.equal(parsed.consumed, parsed.total, '模式 4 每行含 bz，字节恰好消费完');
+  const m = parsed.rows.find(r => r.id === Number(member.id));
+  assert.ok(m.bz >= 124 && m.bz <= 127, `离线成员 bz≈125，实际 ${m.bz}`);
+  const k = parsed.rows.find(r => r.id === Number(king.id));
+  assert.equal(k.bz, 0, '在线成员 bz=0（客户端显示 --）');
+});
+
+test('r=85 无 level（默认模式）：不发 bz，旧布局不变', () => {
+  const king = newPlayer('n85d');
+  const created = social.createNation(king, `默认国${Date.now()}`);
+  assert.equal(created.ok, true, JSON.stringify(created));
+  const parsed = parseMembers(handleNation({ r: '85', pid: String(king.id) }), false);
+  assert.equal(parsed.consumed, parsed.total, '默认模式不含 bz');
+});

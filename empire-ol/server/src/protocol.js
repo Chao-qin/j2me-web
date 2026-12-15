@@ -1412,14 +1412,20 @@ export function worldWarNationListResponse(rows = [], myNumId = -1) {
 //   （bi.java:11979-11991）。默认路径下不发 bz；若在 3/4 状态下打开该列表会错位，
 //   这是已知边界，需要客户端侧确认后再补。
 // ★ 注意 J(i32) 在循环**之前**，即使 n=0 也必须发。
-export function nationMemberResponse(members = [], nationId = 0) {
+export function nationMemberResponse(members = [], nationId = 0, mode = 0) {
   const parts = [u8(85), i16(members.length), i32(nationId)];
+  // ★ ai.A(byte[],Vector) @ ai.java:5049-5057：`av.aQ == 3 || av.aQ == 4` 时
+  //   每行末尾**多读一个 i32 `bx.bz`**（模式 3 = 国家贡献度，模式 4 = 最后登录
+  //   距今秒数，bi.java:7635-7648）。旧实现不发这个 i32 → 客户端把下一行的
+  //   角色 id 当 bz 读，整张成员表错位。
+  const withBz = Number(mode) === 3 || Number(mode) === 4;
   for (const m of members) {
     parts.push(
       i32(m.id ?? 0), utf(m.name ?? ''),
       u8(m.level ?? 1), u8((m.klass ?? 0) & 0xff),
       u8(m.bI ?? 0), u8(m.bM ?? 0),
     );
+    if (withBz) parts.push(i32(m.bz ?? 0));
   }
   return Buffer.concat(parts);
 }

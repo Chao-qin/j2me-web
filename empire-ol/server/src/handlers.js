@@ -4068,17 +4068,39 @@ export function handleNation(params) {
   //   bI = 官阶（bi.java:7646 用 av.b(bI) 显示第三列；客户端权限比较要求 4/3）；
   //   bM 的 bit0 = 在线（bx.B() @ bx.java:890，bi.java:7621 据此显示「在线/不在线」）。
   //   旧实现恒发 0 → 所有成员都显示「不在线」、官阶错。
+  //
+  // ★ 请求的 `level` 是**列表显示模式** av.aQ（ai.a(int,int,int,int) @ ai.java:2125
+  //   拼出 &rank=<av.aP>&level=<av.aQ>）：3 = 国家贡献度、4 = 最后登录。
+  //   这两种模式下 ai.A @ ai.java:5054-5057 每行多读一个 i32 `bx.bz`：
+  //     模式 3 → bx.bz = 国家贡献度（第二列表头 av.d(412)「国家贡献度」）；
+  //     模式 4 → bx.bz = 距上次登录的秒数（av.i(bz)+"Ago"，av.i @ av.java:1368）。
+  //   旧实现不区分模式、也不发 bz → 客户端把下一行 id 当 bz 读，整表错位。
+  const mode = Number.parseInt(params.level ?? '0', 10) || 0;
+  const nowMs = Date.now();
   const members = nation.members
     .map(id => accounts.findPlayer(id))
     .filter(Boolean)
-    .map(p => ({
-      id: Number(p.id) || 0, name: p.name ?? '',
-      level: Number(p.level ?? 1), klass: Number(p.klass ?? 0),
-      bI: social.nationRankCode(p) || 1,
-      bM: sessions.isOnline(p.id) ? 1 : 0,
-    }));
+    .map(p => {
+      let bz = 0;
+      if (mode === 3) {
+        bz = Number(playerStats.statsOf(p).nationContrib) || 0;
+      } else if (mode === 4) {
+        // 在线玩家显示「--」（bz<=0）；离线按 lastLoginAt 折算秒数。
+        const last = Number(p.lastLoginAt) || 0;
+        bz = last > 0 && !sessions.isOnline(p.id)
+          ? Math.max(0, Math.floor((nowMs - last) / 1000))
+          : 0;
+      }
+      return {
+        id: Number(p.id) || 0, name: p.name ?? '',
+        level: Number(p.level ?? 1), klass: Number(p.klass ?? 0),
+        bI: social.nationRankCode(p) || 1,
+        bM: sessions.isOnline(p.id) ? 1 : 0,
+        bz,
+      };
+    });
   // 客户端 bv.bG 是 int，国家 id 必须用数字映射（social.nationNumId）。
-  return nationMemberResponse(members, social.nationNumId(nation));
+  return nationMemberResponse(members, social.nationNumId(nation), mode);
 }
 
 // ── 第五批：角色详情 / 仓库 / 技能 / 装备（12-05 续）──────────────
