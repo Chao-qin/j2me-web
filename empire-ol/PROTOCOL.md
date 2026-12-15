@@ -3698,3 +3698,37 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
 - `xcommands-misc.test.js`：恢复后队列含 `xalter_recover_soldier 1900001 100`；
 - `mercenary.test.js`：解雇后队列含 `xalter_remove_soldier <eid>`。
 - 全量 **849 条（848 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百、r=80 商店 id 回显 / 查看自己商店 / 农场点（bv.M）
+
+### 证据
+- `ai.g(byte[],StringBuffer) @ ai.java:4729` 的第二个字段是 **i32 商店 id**：
+  - `ai.j(id)` = `ai.k(id)==9`（id 3000..3999）= 农场商店，三段价只读 `bu.Y`（农场点）；
+  - `id == ai.g.bk`（自己）= 查看自己的商店：解析出的行只用于按背包槽
+    `bu.i`（20..）写 V/W/X 并置 `Z=true`，随后 `ai.g.bN.b(t)`（`am.java:843-852`）
+    **清空向量、用本地背包重建列表**；
+  - 其它 id = 普通商店，三段价 V/W/X = 金/银/铜。
+- 客户端请求：普通商店 `r=80&shop=<shopId>`；菜单「View store」
+  `ai.p(ai.g.bk)`（`bi.java:13260`）= 自己的 pid。
+- `bv.M`（`c(109)`）是**农场点**：农场窗 `bn.java:229` 显示
+  `c(109) + 农场点`；商店购买 `ce.java:1277-1284` 用它做余额判定与本地扣减；
+  `r=13` 实体里由 `ai.java:3385 bv2.M = readInt()` 读入。
+
+### 错位
+- `shopListResponse` 恒发 `i32(0)` → 农场店（3000..3999）被当成普通商店
+  （按金币判价），「查看自己商店」也不进 `n2 == bk` 分支，窗口内容错误；
+- `playerEntity` 的 `M` 恒 0 → 客户端农场点永远显示 0，农场店购买永远余额不足。
+
+### 修复
+- `shopListResponse(items, u, shopId)` 回显商店 id；`handleShop`：
+  - `shop == 自己 pid` → 回**背包行**（`items.bagRowsOf`，槽位 20+）并把摊位价
+    按槽位合并进 V/W/X；
+  - 摊位（别的 pid）→ 摊位行 + 回显摊主 id；普通商店 → 商品行 + 回显 shop id；
+- `playerEntity` 增加 `farmPoints`，`mapSegmentPayload('player')` 传
+  `farm.farmOf(acc).points`（与农场升级/守卫消耗同一池）。
+
+### 测试
+- `shop-merchant.test.js`：r=80 回显 1001；`shop=<自己 pid>` 回背包行且槽位 >=20；
+- `stall.test.js`：买家看摊位仍有 2 行 + 银价 3；摊主自己查看回显自己 pid；
+- `map-segments-extra.test.js`：`playerEntity({farmPoints:123})` 偏移 47 = 123。
+- 全量 **850 条（849 通过 + 1 PG 跳过，0 失败）**。

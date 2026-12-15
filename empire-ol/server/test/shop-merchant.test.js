@@ -80,11 +80,29 @@ test('r=80&shop=1001：按商店 id 出商品（NPC 商店入口）', () => {
   const a = newPlayer('shop-entry');
   const resp = handleShop({ pid: a.pid, shop: '1001', type: '1' });
   assert.equal(resp[0], 80);
-  // shopListResponse 结构：[u8 80][i32 0][u8 u][u8 n][...]
-  const status = resp.readInt32BE(1);
-  assert.ok(status >= 0, `status 不能为负：${status}`);
+  // shopListResponse 结构：[u8 80][i32 shopId][u8 u][u8 n][...]
+  const id = resp.readInt32BE(1);
+  assert.equal(id, 1001, '必须回显商店 id（客户端 ai.j(n2) 用来判定农场店）');
   const n = resp.readUInt8(6);
   assert.ok(n >= 1, '至少应有 1 件商品');
+});
+
+test('r=80&shop=<自己 pid>：查看自己商店 = 背包行 + 自己 pid', () => {
+  const a = newPlayer('shop-self');
+  a.player.bag = [
+    { uid: 'u1', defId: 20001, count: 3 },
+    { uid: 'u2', defId: 10090, count: 1 },
+  ];
+  const resp = handleShop({ pid: a.pid, shop: a.pid, type: '1' });
+  assert.equal(resp[0], 80);
+  assert.equal(resp.readInt32BE(1), Number(a.pid), '回显自己的 pid → 客户端走 ai.g.bN 分支');
+  const n = resp.readUInt8(6);
+  assert.equal(n, 2, '背包两件都要出');
+  // 第一行 bu：id(i16) slot(i16)；槽位必须 >=20（am.b 只扫 20..h）
+  const id0 = resp.readInt16BE(7);
+  const slot0 = resp.readInt16BE(9);
+  assert.equal(id0, 20001);
+  assert.ok(slot0 >= 20, `背包槽必须 >=20，实际 ${slot0}`);
 });
 
 test('显示价与实扣价一致（shop.buy 扣的就是 as）', () => {

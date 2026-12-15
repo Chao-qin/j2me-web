@@ -350,7 +350,7 @@ export function playerEntity(opts = {}) {
   //   这里发 x/y 会让客户端把像素坐标当金币（旧 bug：买 50 金币显示「只有 48」）。
   parts.push(i32(opts.exp ?? 0), i32(opts.expMax ?? 100),
              i32(opts.gold ?? 0), i32(opts.silver ?? 0), i32(opts.copper ?? 0)); // W,X,J,K,L
-  parts.push(i32(0));                       // M
+  parts.push(i32(opts.farmPoints ?? 0));    // M = 农场点（bv.c(109)，bn.java:229）
   for (let i = 0; i < 4; i++) parts.push(i16(0)); // aq[4]
   // ★ ai.F = 战斗随机种子：ai.n(dis) @ ai.java:3389 读入，bi.java:10409
   //   `new cr(ai.aF, bvArray)` 用它初始化战斗随机数。服务端每次地图同步换一个，
@@ -1544,9 +1544,14 @@ export function itemOpResponse(opts = {}) {
 // ★ status 是 i32（不是 i16）！[u8 80][i32 status][u8 u][u8 count]
 //   + 每条 bu + 3×i32（客户端分别赋给 bu.V/W/X 或 bu.Y）
 // `ai.j(n2)` 决定三个 i32 是拆成 V/W/X 还是只给 Y；这里按默认路径拆三份。
-export function shopListResponse(items = [], u = 0) {
+export function shopListResponse(items = [], u = 0, shopId = 0) {
   items = items.slice(0, 127);
-  const parts = [u8(80), i32(0), u8(u & 0xff), u8(items.length)];
+  // 第二个 i32 是**商店 id**（ai.java:4737 `int n2 = readInt()`）：
+  //   ai.j(n2)（3000..3999）= 农场商店 → 三段价只读 Y（农场点）；
+  //   n2 == ai.g.bk = 查看自己的商店 → 客户端用返回行做「按背包槽位定价」，
+  //   列表内容由本地背包重建（ai.java:4758-4762 / am.java:843-852）。
+  // 旧实现恒发 0，农场店和「查看自己商店」都走错分支。
+  const parts = [u8(80), i32(Math.trunc(Number(shopId) || 0)), u8(u & 0xff), u8(items.length)];
   for (const it of items) {
     parts.push(buItem(it), i32(it.v1 ?? 0), i32(it.v2 ?? 0), i32(it.v3 ?? 0));
   }

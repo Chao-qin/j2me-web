@@ -52,20 +52,26 @@ test('r=77 发布：行字节 = slot/count/i32×3，服务端 stall+bn=3', () =>
   assert.equal(saved.stall.items[0].count, 2);
 });
 
-test('r=80 shop=<摊主pid>：返回摊位物品 + 三币价（cg 10/13）', () => {
+test('r=80 shop=<摊主pid>：买家看到摊位物品 + 三币价（cg 10/13）', () => {
   const p = newPlayer('list');
+  const buyer = newPlayer('list-buyer');
   items.addItem(p, 20001, 2);
   items.addItem(p, 20002, 1);
   handleStall({ pid: String(p.id), sl: slHex([
     { slot: 24, count: 2, gold: 15, silver: 0, copper: 0, defId: 20001 },
     { slot: 25, count: 1, gold: 0, silver: 3, copper: 0, defId: 20002 },
   ]) });
-  const buf = handleShop({ pid: String(p.id), shop: String(p.id), type: '1' });
+  // 买家（pid != 摊主）→ 直接返回摊位行，客户端 cg 10/13 原样渲染
+  const buf = handleShop({ pid: String(buyer.id), shop: String(p.id), type: '1' });
   assert.equal(buf[0], 80);
+  assert.equal(buf.readInt32BE(1), Number(p.id), '回显摊主 shop id');
   assert.equal(buf.readUInt8(6), 2, '两件摊位物品');
   // 首行 bu：id(i16) slot(i16) 名字… ；尾部三币价 V/W/X
   const tail = buf.subarray(buf.length - 12);
   assert.equal(tail.readInt32BE(4), 3, '第二件银价 = 3（v2）');
+  // 摊主自己查看商店：客户端 ai.g @4758 会换成背包行（槽位 >=20）
+  const own = handleShop({ pid: String(p.id), shop: String(p.id), type: '1' });
+  assert.equal(own.readInt32BE(1), Number(p.id), '自己商店回显自己 pid');
 });
 
 test('ce type15 e=1：买家扣三币，卖家得钱，物品转移；卖空后 bn=0', () => {
