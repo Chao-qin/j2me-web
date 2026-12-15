@@ -5126,3 +5126,40 @@ r85 all  = [(24,bI=4), (1,bI=7)]；rank=7 = [(1,bI=7)]
   1=好友、2=黑名单、10=相同任务玩家、16=婚礼邀请；这些均已由
   `handlePlayerList`/好友/婚礼逻辑实现。
 - 因此「r=40 照片组」从无源清单移除；照片属于外部 WAP，不纳入服务端复刻。
+
+## 一百四十三、剩余「无源/折算」项穷尽核查（带行号）
+
+### 1. r=83 `t` 声望 / `D` 国家等级
+- 读取/展示：`bi.java:6664`（`stringArray[2] = bf.D`）、`bi.java:6684`
+  （`stringArray[17] = bf.t`）；列名见 `ck.java:555`：index2=`av.d(703)`「National level」、
+  index17=`av.d(410)`「声望值」。
+- 请求：唯一构造器 `ai.d(int,int)` @ ai.java:2130-2133
+  `r=83&type=&cid=&pid=` —— 不带等级/声望。
+- 写入面：客户端命令表只有 `xcountryupgraderank/degraderank`（官阶）、
+  `xcountryupgrade <slot>`（建筑），没有国家等级/国家声望命令（strings 353-373）。
+- 结论：两字段只有读取点，没有客户端输入或服务端数据源；当前 `D=n.level||1`、
+  `t=n.rep||0`，不会伪造数值。战功/战败走 `A/B`（真实 wins/losses）。
+
+### 2. r=105 `d`（Harvest protection）与状态 2
+- 读取：`ai.java:3840-3861` 的 r=105 模式3 顺序；
+  `cs.java:206-208` `g()` 返回 `d`；显示位置 `bn.java:202/237`
+  第 10 项标签 `av.d(1304)`「Harvest protection」。
+- 请求：唯一构造器 `ai.b(byte,int,int)` @ ai.java:1594-1597
+  `r=105&pid=&type=&pos=&tid=` —— 无时长/状态参数。
+- 写入面：全部农场命令只有
+  `xfarmproduce`（bi.java:8893，参数为槽位/工人/两个整型）、`xfarmharvest`
+  （:8895）、`xfarmguarder`（:11854）、`xfarmsteal`（:11880）、
+  `xfarmupgrade`（:11928/:11934）、`xfarmcreate`（:11948）、`xfarmdelete`（:12813）
+  —— 没有任何「建造中/保护时长」输入。
+- 结论：状态 2 与 `d` 无法由客户端触发；服务端保持 `d=0`、状态 0/1，
+  并已有测试锁定（`farm-minigame`/`world-status` 之外见 PROTOCOL §140）。
+
+### 3. r=93 `ac/ad` 银/铜价（折算而非漏接）
+- 客户端：r=92 的 19 字节 `sl` 里带金/银/铜三段（`bi.java:2769` 附近构造），
+  r=93 解析最后两个 i32 到 `bu.ac/ad`（`ai.java:6397-6398`），
+  结果窗按三币种展示（`cg.java:126-132/696-697`）。
+- 服务端：r=92 已读取三段并按 1 金=10 银=1000 铜折算成总金币价
+  （`handlers.js handleAuctionConfirm`），挂单模型只有 `price`（金币）。
+- 结论：这是**折算建模**，不是丢字段：挂单确实按总金币价成交；
+  因此 r=93 回 `ac=0/ad=0` 与真实挂单数据一致。若以后要保留三币种原样结算，
+  需要同时改购买/求购托管与卖家到账；当前行为已在测试中固定。
