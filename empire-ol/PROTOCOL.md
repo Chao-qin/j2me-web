@@ -4479,3 +4479,32 @@ r24 quest  : by3=1 d=初次狩猎 e=击败3只… h=数量3 目标… i=经验10
 
 ### TASKS.md
 - 待审计移除 r=83 mode2/3、r=93/95；剩余 4 项：r=21、r=63–68、r=105、r=107。
+
+## 一百二十五、r=21 工单/指令 与 r=105 农场三模式（核对结论）
+
+### r=21（`ai.e(byte[],StringBuffer) @ ai.java:4638`）
+- status<0：读 UTF 弹框；
+- status≥0：`i16 n + n×12B` 命令块，`ce.c(vector)` 应用，追加 `av.d(500)`，返回 10
+  → 客户端 `bi.java:7284-7294` 关窗并提示；
+- 服务端：成功 `combatCommandResponse([])` = `[21][0][i16 0]`；失败 `[21][i16 -1][UTF]`；
+- 请求 att 30B 由 `ai.a(cf) @ ai.java:1891` 生成：`l..q`（cf 的金/银/铜/附件等）
+  + `g(u8) h(i32) k(u8)`；服务端解出金额/物品摘要写入工单正文；
+- HTTP：`r21 msg="help" → head21 status0 count0 len5`；空 msg → `status -1 / 请填写内容`。
+- 结论：无未接字段。
+
+### r=105 status1/2/3（`ai.p(byte[],Vector) @ ai.java:3798`）
+- status1：`u8 a,c,g + i32 seconds`（生产总览）+ 尾部 label/b/totalSeconds；
+- status2：`csRecord`：a/c/b/p/s + 升级需求
+  `t/u/v(w)/x(y)/B/z/A`（`cs.a(DataInputStream) @ cs.java:126-150`）；
+- status3：详情 `c/b/a/g/h/i/k/j/l/丢弃/o/seconds/f/d/biE/biH`；
+- 服务端 `farm.listRows/detailRow/timerRows` 逐字段一致：
+  - `u = level×100`（与 `farm.upgrade` 扣点一致）、`v = level`、`w = 矿洞水晶`；
+  - status3 `i=产物 defId`、`k=产物名`、`o=farm.points`、`f=kind.seconds`；
+- 两处保持 0 的字段（已记录）：
+  - `d`（标签 `av.d(1304)`「Harvest protection」）：本实现没有收获保护计时；
+  - 建筑状态 `g=2`（建造中）：farm 建筑只有 idle/growing，没有建造中状态。
+- HTTP：type2 `244/244`、type3 `54/54` 字节完全消费；type1 4 条。
+- 结论：除上述无模型字段外全部接线。
+
+### TASKS.md
+- 待审计移除 r=21、r=105；剩余 2 项：r=63–68、r=107。
