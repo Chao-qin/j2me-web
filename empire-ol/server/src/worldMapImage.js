@@ -8,6 +8,7 @@
 //
 // 只依赖 Node 内置 zlib，无第三方依赖。
 import zlib from 'node:zlib';
+import fs from 'node:fs';
 
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
@@ -60,9 +61,32 @@ function encodePng(width, height, pixelAt) {
 let bgCache = null;
 let iconCache = null;
 
+/** 测试/运营替换缓存：源文件变化或显式 reset 时重新读取。 */
+export function resetWorldMapImageCache() {
+  bgCache = null;
+  iconCache = null;
+}
+
+function readPngOverride(envName) {
+  const file = String(process.env[envName] || '').trim();
+  if (!file) return null;
+  try {
+    const buf = fs.readFileSync(file);
+    const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    if (buf.length < 33 || sig.some((b, i) => buf[i] !== b)) return null;
+    if (buf.subarray(12, 16).toString('ascii') !== 'IHDR') return null;
+    return buf;
+  } catch {
+    return null;
+  }
+}
+
 /** 720×480 的暗色地图底：轻微渐变 + 网格，和节点坐标（0..640/0..380）留边。 */
 export function worldMapBackgroundPng() {
   if (bgCache) return bgCache;
+  // 优先使用原版素材：EMPIRE_WORLD_MAP_PNG=/path/world.png（PNG 校验通过才用）。
+  const override = readPngOverride('EMPIRE_WORLD_MAP_PNG');
+  if (override) { bgCache = override; return bgCache; }
   const W = 720, H = 480;
   bgCache = encodePng(W, H, (x, y) => {
     const grid = (x % 60 === 0 || y % 60 === 0);
@@ -78,6 +102,8 @@ export function worldMapBackgroundPng() {
 /** 右上角小图标（cj.java:351 画在 `m-4, 3+ck.a`）。 */
 export function worldMapIconPng() {
   if (iconCache) return iconCache;
+  const override = readPngOverride('EMPIRE_WORLD_MAP_ICON_PNG');
+  if (override) { iconCache = override; return iconCache; }
   const S = 24;
   iconCache = encodePng(S, S, (x, y) => {
     if (x === 0 || y === 0 || x === S - 1 || y === S - 1) return [210, 220, 235];
