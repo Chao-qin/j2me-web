@@ -2340,12 +2340,13 @@ export function handleBattleReport(params = {}) {
   }
   // ★ 客户端读取顺序（bi.java:6947-6954）：
   //   列 = [382 国家名, 383 国力, 920 军力]，row[1]=bf.i、row[2]=bf.c。
-  //   所以 i=国力（国库）、c=军力（战争储备）；旧实现写反，窗口里两列互换。
+  //   i 用与 r=83 mode1 / 战争结算同一口径的国力（国库 + 成员×100），
+  //   c 仍是投入的战争储备（军力）。两列都是 i16，按客户端上限截断。
   const rows = social.warRows().map(r => ({
     a: r.nationId,
     b: r.name,
     c: Math.max(0, Math.min(32767, Math.trunc(r.troops))),        // 军力（战争储备）
-    i: Math.max(0, Math.min(32767, Math.trunc(r.treasury))),      // 国力（国库）
+    i: Math.max(0, Math.min(32767, Math.trunc(r.power ?? r.treasury))), // 国力（国库+成员）
   }));
   return battleReportResponse(rows, 1);
 }
