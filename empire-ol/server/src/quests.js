@@ -239,6 +239,15 @@ function acceptChain(player, chainNextId) {
  * 领奖：必须 state=done；ref 幂等。
  * 返回 { ok, reason?, reward?, level? }
  */
+/** ce type13 e=2：删除任务（av.d(31)「删除任务」，bi.java:17810）。只允许删未完成任务。 */
+export function remove(player, id) {
+  const q = stateOf(player, Number(id) || 0);
+  if (!q) return { ok: false, reason: 'quest_missing' };
+  if (q.state !== 'active') return { ok: false, reason: 'cannot_delete', state: q.state };
+  delete player.quests[String(Number(id))];
+  return { ok: true, kind: 'quest_delete', id: Number(id), quests: listQuests(player) };
+}
+
 export function claim(player, id) {
   const def = questDef(id);
   if (!def) return { ok: false, reason: 'unknown_quest' };
