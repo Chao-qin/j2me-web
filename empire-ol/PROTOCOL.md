@@ -3866,3 +3866,51 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
   新增「1 金 → 10 银 → 1000 铜 == 1 金 → 1000 铜」链路断言；
 - `auction-in-game.test.js`：100 金 + 500 银 + 2000 铜 = 152 金。
 - 全量 **863 条（862 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百零六、r=83 mode1 剩余字段核对：x/y/z 顺序、p 国战时间、r/s 储备金
+
+### 1. x/y/z 顺序修正（活 bug）
+- `ck.q` 第 22/23/24 列（0 基 21/22/23）= `av.d(400)` 木材、`av.d(402)` **铁矿**、
+  `av.d(401)` **石材**；`bi.java:6680-6682` 依次取 `bf.x/y/z`。
+- 服务端原来 x=wood、y=stone、z=iron → **铁矿和石材互换**。
+- 修正为 x=wood、y=iron、z=stone（r=83 mode2 的 M 行是 [5]铁/[6]木/[7]石，本来就对）。
+
+### 2. p = 国战剩余分钟
+- `bf.a() @ bf.java:154-162`：`p<=0` → 红字「War」；`p<60` → `p 分钟`；否则 `p/60 小时`。
+- 总览第 9 列 `stringArray[8] = bf.a()`，只在 `bf.d()`（有战争）时显示。
+- 旧实现 p 恒 0 → 有战争时总览「国战时间」只显示红色 War。
+- 修正：`war.minutes = ceil((battleEndsAt-now)/60000)`，`nationOverviewResponse` 写 p。
+
+### 3. r/s = 宣战储备金（不是击打/战败）
+- `bi.java:18536-18555`：`av.a(bf2.r, bf2.s, 0, ...)` 显示「War reserve」（金/银），
+  并与 `bf2.u/bf2.v`（国库金/银）比较是否足够；击打/战败是 `stringArray[24]/[25] = A/B`。
+- 服务端曾把 r/s 写 `n.wins/n.losses`（上一轮接 A/B 后会被误显为储备金）。
+- 修正：r = `war.reserveGold`、s = 0（银储备当前未建模，保持 0）。
+
+### 4. r=84 尾部 z/A（宣战最低储备）
+- 客户端只用于确认框「Treasury has gold: B (min z)」展示（`bi.java:18084-18090`），
+  校验 `ai.aE.u < ai.aE.r` 用的是 **bf.r/s**，不是 z/A；
+- 全客户端没有 z/A 的计算公式/下限常量 → 保持 0，记录为「无数据源」。
+
+### 已核对清单（r=83 mode1 全字段）
+| 字段 | 含义 | 服务端 | 状态 |
+|---|---|---|---|
+| a | 国家数字 id | numId | ✔ |
+| h | 查看者官阶 | nationRankCode | ✔ |
+| b/k0 | 国名/公告 | name/message | ✔ |
+| t | 声望 | n.rep | 无写入点（无公式，保持 0）|
+| u/v/w | 国库金/银/铜 | treasury/silver/copper | ✔ |
+| x/y/z | 木材/铁矿/石材 | resources | ✔（本轮修正顺序）|
+| A/B | 击打/战败 | wins/losses | ✔（结算累计）|
+| C/e/f/g | 税率/进入费 | taxRate/enterFee | ✔（银/铜未建模 0）|
+| D/c/d/N | 等级/国力/人口/建国时间 | 计算/成员 | ✔ |
+| E..K | 皇帝/将军1-5/创建者 | leader/officers | ✔ |
+| l/m/n | 有战争/宣战方/应战方 | war | ✔ |
+| o/q | 敌对国/战场 | war | ✔ |
+| p | 国战剩余分钟 | battleEndsAt | ✔（本轮）|
+| r/s | 宣战储备金/银 | reserveGold | ✔（本轮修正）|
+
+### 测试
+- `nation-overview.test.js`：国战中 `p>0`、`r/s=0`；结算后 `A=1/B` 且 `r` 仍 0；
+  资源顺序 `x=11/y=33(铁)/z=22(石)`；字节恰好消费完。
+- 全量 **864 条（863 通过 + 1 PG 跳过，0 失败）**。

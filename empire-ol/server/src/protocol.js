@@ -2396,7 +2396,9 @@ export function cePositionCommand(playerId = 1, gx = 0, gy = 0) {
 // ── r=83 mode=1 国家总览（ai.a(byte[],bf) @ ai.java:4924-4968）──
 // 字段与 ck.q 标签一一对应（ck.java:555）：
 //   皇帝/国力/国家等级/人口/公告/战争状态/敌对/国战时间/国家战场/税率/进入费用/
-//   将军1-5/声望/国家金币/国库银两/国家货币/木材/石材/铁矿/击打/战败/创建者
+//   将军1-5/声望/国家金币/国库银两/国家货币/木材/**铁矿**/**石材**/击打/战败/创建者
+// ★ x/y/z 顺序以 ck.q 为准：q[21]=av.d(400) 木材、q[22]=av.d(402) 铁矿、
+//   q[23]=av.d(401) 石材（旧实现把 stone 写进 y、iron 写进 z，两者互换）。
 // 解析器在 `a(readInt) > 0` 时才读后续字段；a=0 会让整个总览空白。
 export function nationOverviewResponse(n = {}, opts = {}) {
   if (!n || !(Number(n.numId) > 0)) {
@@ -2421,8 +2423,8 @@ export function nationOverviewResponse(n = {}, opts = {}) {
     i32(Math.trunc(Number(n.silver) || 0)),      // v 国库银两
     i32(Math.trunc(Number(n.copper) || 0)),      // w 国家货币（铜）
     i32(Math.trunc(Number(n.resources?.wood ?? n.wood) || 0)),   // x 木材
-    i32(Math.trunc(Number(n.resources?.stone ?? n.stone) || 0)), // y 石材
-    i32(Math.trunc(Number(n.resources?.iron ?? n.iron) || 0)),   // z 铁矿
+    i32(Math.trunc(Number(n.resources?.iron ?? n.iron) || 0)),   // y 铁矿（q[22]）
+    i32(Math.trunc(Number(n.resources?.stone ?? n.stone) || 0)), // z 石材（q[23]）
     i32(Math.trunc(Number(n.wins) || 0)),           // A 击打
     i32(Math.trunc(Number(n.losses) || 0)),         // B 战败
     u8(Math.max(0, Math.min(255, Math.round((Number(n.taxRate) || 0) * 100)))), // C 税率%
@@ -2440,10 +2442,14 @@ export function nationOverviewResponse(n = {}, opts = {}) {
     u8(war?.role === 'defender' ? 1 : 0),            // n=1 → c() 应战中
     i32(0),                             // 丢弃
     utf(war?.opponentName ?? ''),        // o 敌对国名
-    i32(0),                             // p
+    // p：国战剩余分钟（ck 总览第 9 列 bf.a()：<=0 显示「War」，否则 N 分/小时）。
+    i32(Math.max(0, Math.trunc(Number(war?.minutes) || 0))),
     utf(String(opts.battlefield ?? '')), // q 国家战场
-    i32(Math.trunc(Number(n.wins) || 0)),   // r
-    i32(Math.trunc(Number(n.losses) || 0)), // s
+    // r/s = 宣战储备金（金/银），bi.java:18536-18555 的确认框按
+    // `av.a(bf2.r, bf2.s, 0, ...)` 显示「War reserve」；**不是** 击打/战败
+    // （击打/战败是 A/B，见 stringArray[24]/[25]）。
+    i32(Math.max(0, Math.trunc(Number(war?.reserveGold) || 0))),    // r
+    i32(Math.max(0, Math.trunc(Number(war?.reserveSilver) || 0))),  // s
   ];
   return Buffer.concat(parts);
 }

@@ -4273,7 +4273,15 @@ export function handleNationText(params = {}) {
         const attacker = String(w.attackerNationId) === String(nation.id);
         const oppId = attacker ? w.defenderNationId : w.attackerNationId;
         const opp = social.listNations().find(x => String(x.id) === String(oppId));
-        war = { role: attacker ? 'attacker' : 'defender', opponentName: opp?.name ?? '' };
+        war = {
+          role: attacker ? 'attacker' : 'defender',
+          opponentName: opp?.name ?? '',
+          // p = 国战剩余分钟（bf.a() 显示 N分/N小时；<=0 显示「War」）
+          minutes: Math.max(0, Math.ceil((Number(w.battleEndsAt) - Date.now()) / 60000)),
+          // r/s = 宣战储备金（金/银），战争确认框「War reserve」用
+          reserveGold: Math.max(0, Math.trunc(Number(w.reserveGold) || 0)),
+          reserveSilver: 0,
+        };
       }
     }
     return nationOverviewResponse(nation, {
