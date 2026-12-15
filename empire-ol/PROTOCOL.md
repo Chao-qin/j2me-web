@@ -3499,3 +3499,26 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
 - HTTP 实测：r=88/r=89 返回 head 88/89、status 0、空 UTF，长度 5。
 - 测试：同上文件覆盖空串与非空串。
 - 全量 **836 条（835 通过 + 1 PG 跳过，0 失败）**。
+
+## 九十二、r=105 等级 2 升级需求 + r=79 非默认 upgradeCost
+
+### r=105 status=2（等级 2）
+- `u=等级×100=200`、`v=等级=2`、`w=矿洞水晶`，与 `farm.upgrade` 实际失败原因一致：
+  - mode1 → `insufficient_points need=200`；
+  - mode2 → `insufficient_item need=2`。
+- 客户端 `cs.b()/c()` 会显示「(0黄金,200农场点)」「(矿洞水晶X2)」，
+  升级窗字段来源仍是 status=2 列表（`ck`），与上一轮核对一致。
+- 测试：`farm-minigame.test.js` 新增等级 2 用例。
+
+### r=79（非默认 upgradeCost / reqLevel / 效果）
+- 用 `skills.setSkillDefs` 注册 `upgradeCost=7, reqLevel=5, power1=60/9, power2=61/4`：
+  - `b=3`（当前等级）、`g=0`（无职业限制数据，保持 0）、`h=5`、`o=7`；
+  - `q/r=60/9`、`t/u=61/4`、`x/y/z=0`。
+- `g>0` 需要职业限制数据（`reqJob`），当前 skill 定义没有该字段，
+  客户端 `av.A[g]` 只接受合法下标；在没有内容数据前保持 0 是安全且正确的。
+- 测试：`skill-detail.test.js` 新增非默认费用用例。
+
+### c(95)/c(98)/c(99) 最终处置
+- 保持 0：仅资料页展示、服务端无玩家级贡献/战绩统计；
+- 若要显示真实值，需新增 `player.stats = { kills, wins, nationContrib }` 并在战斗结算/捐献处累加（新功能，另行评审）。
+- 全量 **838 条（837 通过 + 1 PG 跳过，0 失败）**。
