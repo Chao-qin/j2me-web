@@ -132,11 +132,14 @@ test('r=22 穿装备：worn 生效，背包行标记 worn', () => {
 
   const resp = handleItemOp({ r: '22', pid: p.player.id, op: '1', id: '10090' });
   assert.equal(resp[0], 22);
+  // ai.f(q, action) @ ai.java:1224-1240 用 q 找 cf2.a==q 的行更新状态
+  assert.equal(resp.readInt32BE(3), 10090, 'q = 请求物品 id');
   const after = accounts.findPlayer(p.player.id);
   assert.equal(after.worn.weapon !== undefined, true, '武器已穿戴');
 
   // 卸下
-  handleItemOp({ r: '22', pid: p.player.id, op: '2', id: '10090' });
+  const un = handleItemOp({ r: '22', pid: p.player.id, op: '2', id: '10090' });
+  assert.equal(un.readInt32BE(3), 10090, '卸下也回显 id');
   const after2 = accounts.findPlayer(p.player.id);
   assert.equal(after2.worn.weapon, undefined);
   assert.equal(maxHpOf(after2), beforeHp);

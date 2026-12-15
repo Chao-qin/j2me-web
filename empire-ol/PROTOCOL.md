@@ -4307,3 +4307,42 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
 
 ### 全量
 - **878 条（877 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百二十、r=22 响应 `q` 回显物品 id（修复）+ r=93/95/28 核对
+
+### r=22：`q` 不是占位
+- 解析 `ai.f(byte[],StringBuffer) @ ai.java:4670-4715`：
+  `[22][i16 status][i32 q][u8 action][i16 n][12B×n][u8 hasItem][bu?]`；
+- 解析后对 action 2/3/4 调用 `ai.f(q, action)`（`ai.java:1224-1240`）：
+  ```java
+  for (cf cf2 : o) if (cf2.a == q) {
+      cf2.s = action;
+      if (action == 2 || action == 3) { cf2.m=n=o=p=q=0; cf2.g=-1; cf2.h=0; cf2.k=0; }
+  }
+  ```
+  —— 用 `q` 在本地物品行里找 `cf.a == q` 并刷新状态/强化计数；
+- 客户端请求 `ai.b(byte,int) @ ai.java:1994`：`r=22&pid=&op=<by2>&id=<物品 id>`，
+  调用点传的都是物品 id（`bi.java:11649/14009/7308` 的 `cf.a`/`bu.l`）；
+- 旧服务端 `itemOpResponse` 的 `q` 恒 0 → 找不到对应行，装备/卸下/使用后
+  图标状态与强化计数不刷新。
+- 修复：op=1/2/3/4 的响应 `q = 请求 id`。
+
+### r=93 物品详情行（无缺口）
+- `ai.a(Vector,byte[]) @ ai.java:6377`：`[93][i16 status][u8 标记][u8 n]
+  + n×(bu + i32 ae + UTF 丢弃 + u8 aa + i32 ab/ac/ad)`；
+- `itemDetailResponse` 逐字段一致（丢弃的 UTF 服务端发空串）。
+
+### r=95 拍卖行（无缺口）
+- `ai.G(byte[],Vector) @ ai.java:6458`：`[95][i16 status][u8 种类][u8 n]
+  + n×(i32 a, i16 h/d, i32 e/f/g, 按种类 1~2 个 UTF)`；
+- `auctionListResponse` 一致；c=物品名、b=卖家名、h=数量、d=需求、
+  e/f/g=三币单价（`ao.f @ ao.java:136-183`）。
+
+### r=28 确认框（无缺口）
+- `ai.b(byte[]) @ ai.java:3901`：`[28][i16 status][UTF msg][u8 code]`，
+  **msg 是无条件 readUTF**（在 status 判断之前）；
+- `confirmResponse` 始终发 msg，即使空串；code 只由调用点按场景给 0/1/2。
+
+### 测试
+- `pvp.test.js`：穿/卸装备响应 `readInt32BE(3) == 10090`（请求 id）；
+- 全量 **878 条（877 通过 + 1 PG 跳过，0 失败）**。
