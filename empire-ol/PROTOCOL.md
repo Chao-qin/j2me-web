@@ -4197,3 +4197,34 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
   ap(i16) aq(UTF) ar(u8) as/at/au(i32)`；
   `merchantListResponse` 逐字段一致（`u8 u` / `u8 n` 也对齐）。
   两者均无读取未接字段。
+
+## 一百一十七、r=40 type=7 位图：性别 / 国籍 / 种族映射
+
+### 证据
+- 创角 `ai.x() @ ai.java:1973-1986`：`r=63&d=` 的字节序是
+  `[0]=j[1]`（性别）、`[1]=j[0]`（种族）、`[2]=j[3]`（职业）、`[3]=j[2]`（造型）；
+- 创角选项 `bi.l() @ bi.java:1909-1918`：
+  - `aQ[0]=av.B`（`av.java:1611`：`{All, East, Nordic, Poseidon, Maya}`）→ `j[0]=race` 1..4；
+  - `aQ[1]=av.D`（`av.java:1612`：`{男(191), 女(192)}`）→ `j[1]=gender` 0=男 / 1=女；
+  - `aQ[3]=av.a(av.A)`（`av.java:1609`：All/Soldier/Knight/Wizard/Hunter/Shaman/Artificer）→ `j[3]=klass`；
+- 搜索下拉标签 `bi.s(int) @ bi.java:10106-10124` + `av.aK @ av.java:1679`：
+  - `av.d(588)`「性别」：女 `0x8` / 男 `0x4`（`av.aL[2]={0,8,4}`）；
+  - `av.d(516)`「国籍」：无 `0x8000` / 有 `0x4000`（`av.aL[5]={0,32768,16384}`）；
+  - `av.c(14)`「种族」：East `0x10000` / Nordic `0x20000` / Poseidon `0x80000` /
+    Maya `0x40000`（`av.aL[6]={0,65536,131072,524288,262144}`，对应 `B[1..4]`）。
+- 客户端自身不筛选，筛选只能由服务端做（同 §115）。
+
+### 修复
+- `handleEquipment` type=7 增加：
+  - 性别：`0x8 → gender===1`、`0x4 → gender===0`；
+  - 国籍：`0x8000 → 无 nationId`、`0x4000 → 有 nationId`；
+  - 种族：`0x10000/0x20000/0x80000/0x40000 → race 1/2/3/4`（与 `av.B` 下标一致）。
+- 仍未接线：`av.d(151)`「照片」组 `0x2/0x1`——本实现没有「自定义头像/照片」
+  字段（造型只有 `face 0..3`），记录为无数据源。
+
+### 测试 / HTTP
+- `protocol.test.js`：女 East(gender1/race1)、男 Maya(gender0/race4)、国王（有国籍），
+  `f=0x8` 只命中女、`f=0x4` 只命中男、`f=0x4000` 命中国王不命中无国籍者、
+  `f=0x8000` 反向、`f=0x10000` 命中 East、`f=0x40000` 命中 Maya；
+  并按 20/页逐页收集，避免全量测试角色数超过一页。
+- 全量 **877 条（876 通过 + 1 PG 跳过，0 失败）**。
