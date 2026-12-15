@@ -23,6 +23,8 @@ function makePlayer(tag, gold = 0) {
   assert.equal(made.ok, true);
   playerFor(made.player.id, world.getMap(1));
   if (gold) economy.grantGold(made.player, gold, { reason: 'test' });
+  // 买入方要按客户端确认窗付交易税（银/铜），默认给足。
+  economy.recordMoney(made.player, { silver: 1_000_000, copper: 1_000_000 }, { reason: 'test' });
   return made.player;
 }
 
@@ -57,12 +59,12 @@ test('先有求购单：卖家上架时自动成交，差额退回买家', () =>
   const sold = auction.sell(seller, { defId: DEF_ID, count: 1, price: 80 });
   assert.equal(sold.ok, true);
   assert.ok(sold.matched, '上架应立刻匹配求购单');
-  assert.equal(sold.matched.price, 80);
-  assert.equal(sold.matched.refund, 20, '求购 100 - 成交 80 = 退 20');
+  assert.equal(sold.matched.price.gold, 80);
+  assert.equal(sold.matched.refund.gold, 20, '求购 100 - 成交 80 = 退 20 金');
 
   assert.equal(bagCount(buyer), beforeBuyerBag + 1, '买家收到物品');
   assert.equal(economy.goldOf(buyer), 1000 - 80, '买家实际只花 80');
-  assert.equal(economy.goldOf(seller), 76, '卖家净额 80 - 5% 税');
+  assert.equal(economy.goldOf(seller), 80, '卖家拿挂牌价全款（税由买家承担）');
   assert.equal(liveops.state.auctionOrders[0].status, 'filled');
   assert.equal(liveops.state.auctions[0].status, 'sold');
   assert.equal(liveops.state.auctions[0].settledBy, 'order_match');
@@ -94,8 +96,8 @@ test('先有挂单：发布求购时自动成交', () => {
   const order = auction.placeOrder(buyer, { defId: DEF_ID, count: 1, price: 90 });
   assert.equal(order.ok, true);
   assert.ok(order.matched, '发布求购应立刻匹配挂单');
-  assert.equal(order.matched.price, 70);
-  assert.equal(order.matched.refund, 20);
+  assert.equal(order.matched.price.gold, 70);
+  assert.equal(order.matched.refund.gold, 20);
   assert.equal(bagCount(buyer), before + 1);
   assert.equal(economy.goldOf(buyer), 500 - 70);
   assert.equal(order.order.status, 'filled');

@@ -5,7 +5,7 @@
 //          到期无出价退回卖家，有出价则按最高价成交。
 // 税：卖家有国家时调用 social.collectTax 入国库，否则由系统回收。
 import * as items from './items.js';
-import { transferGold, spendGold, grantGold, goldOf } from './economy.js';
+import { transferGold, spendGold, grantGold, goldOf, recordMoney } from './economy.js';
 import { liveops } from './liveopsStore.js';
 import * as social from './social.js';
 import * as push from './push.js';
@@ -19,7 +19,67 @@ function announce(pid, text) {
 }
 
 const TAX_RATE = 0.05;
+/** 客户端 r=93 的 `av.bv` 是税率百分比（av.java:1487-1506 用它算税）。 */
+export const AUCTION_TAX_PERCENT = Math.round(TAX_RATE * 100);
 const DEFAULT_DURATION_MS = 24 * 60 * 60 * 1000;
+
+// ── 三币种金额（金币/银币/铜币）────────────────────────────────────
+// 客户端寄售/求购一次提交三个单价（ai.java:1264 的 19 字节 sl）：
+//   [u8][u16 数量][i32 金][i32 银][i32 铜][i32 物品]
+// 购买确认窗分别比较 ai.g.J/K/L，并把税加在银/铜上（cg.java:696-712，
+// 税率算法 av.b @ av.java:1482-1507）。所以服务端必须按三币种收付。
+const MONEY = ['gold', 'silver', 'copper'];
+function moneyOf3(v = {}) {
+  return {
+    gold: Math.max(0, Math.trunc(Number(v.gold ?? v.priceGold ?? v.price) || 0)),
+    silver: Math.max(0, Math.trunc(Number(v.silver ?? v.priceSilver) || 0)),
+    copper: Math.max(0, Math.trunc(Number(v.copper ?? v.priceCopper) || 0)),
+  };
+}
+function negMoney(m) { return { gold: -m.gold, silver: -m.silver, copper: -m.copper }; }
+function addMoney(a, b) {
+  return { gold: a.gold + b.gold, silver: a.silver + b.silver, copper: a.copper + b.copper };
+}
+function subMoney(a, b) {
+  return { gold: a.gold - b.gold, silver: a.silver - b.silver, copper: a.copper - b.copper };
+}
+function mulMoney(m, n) {
+  const k = Math.max(0, Math.trunc(Number(n) || 0));
+  return { gold: m.gold * k, silver: m.silver * k, copper: m.copper * k };
+}
+function moneyValue(m) { return m.gold * 1000 + m.silver * 100 + m.copper; }
+function isZero(m) { return !m.gold && !m.silver && !m.copper; }
+/** 客户端 av.b(g,s,c)：税 = 5% 的金银（折银）+ 5% 的铜，最小 1。 */
+function taxOf(m) {
+  const silverBase = m.gold * 10 + m.silver;
+  return {
+    gold: 0,
+    silver: silverBase > 0 ? Math.max(1, Math.floor(silverBase * TAX_RATE)) : 0,
+    copper: m.copper > 0 ? Math.max(1, Math.floor(m.copper * TAX_RATE)) : 0,
+  };
+}
+function unitOf(record) {
+  return {
+    gold: Math.max(0, Math.trunc(Number(record.priceGold ?? record.price) || 0)),
+    silver: Math.max(0, Math.trunc(Number(record.priceSilver) || 0)),
+    copper: Math.max(0, Math.trunc(Number(record.priceCopper) || 0)),
+  };
+}
+function payMoney(player, amount, opts) {
+  return recordMoney(player, negMoney(amount), opts);
+}
+function gainMoney(player, amount, opts) {
+  return recordMoney(player, amount, opts);
+}
+function collectTaxMoney(seller, tax, ref) {
+  if (isZero(tax)) return;
+  const nation = social.nationOf(seller);
+  if (nation) {
+    if (tax.silver) nation.silver = Math.max(0, Number(nation.silver) || 0) + tax.silver;
+    if (tax.copper) nation.copper = Math.max(0, Number(nation.copper) || 0) + tax.copper;
+    liveops.save();
+  }
+}
 
 // 挂单 id 必须是**能塞进 i32 的数字**：客户端 `au.a` 是 i32，
 // r=94 购买/撤单会把它当 `mid` 原样回传（ai.d(byte,int,int) @ ai.java:1935）。
@@ -128,41 +188,46 @@ function matchOrderWithListing(buyer, seller, listing, order, at) {
   if (listing.status !== 'open' || order.status !== 'open') return null;
   if (Number(listing.defId) !== Number(order.defId)) return null;
   if (Number(listing.count) !== Number(order.count)) return null;
-  const price = Math.max(0, Math.trunc(Number(listing.price) || 0));
-  const escrow = Math.max(0, Math.trunc(Number(order.escrow) || 0));
-  if (price <= 0 || escrow < price) return null;
+  const unit = unitOf(listing);
+  const price = mulMoney(unit, listing.count);
+  if (isZero(price)) return null;
+  const tax = taxOf(price);
+  const need = addMoney(price, tax);
+  const escrow = moneyOf3(order.escrowMoney ?? { gold: order.escrow });
+  if (moneyValue(escrow) < moneyValue(need)) return null;
 
-  const { tax, net } = settleProceeds(seller, price, `auction_order_match:${order.id}:${listing.id}`);
+  gainMoney(seller, price, { reason: 'auction_order_sell', ref: `auction_order_match:${order.id}:${listing.id}` });
+  collectTaxMoney(seller, tax, `auction_order_tax:${order.id}:${listing.id}`);
   items.addItem(buyer, listing.defId, listing.count);
   items.syncPlayerRows(buyer);
-  const refund = Math.max(0, escrow - price);
-  if (refund > 0) {
-    grantGold(buyer, refund, { reason: 'auction_order_refund', ref: `auction_order:${order.id}` });
+  const refund = subMoney(escrow, need);
+  if (!isZero(refund)) {
+    gainMoney(buyer, refund, { reason: 'auction_order_refund', ref: `auction_order:${order.id}` });
   }
 
   listing.status = 'sold';
   listing.soldAt = at;
   listing.buyerPid = String(buyer.id);
-  listing.finalPrice = price;
+  listing.finalPrice = moneyValue(price);
+  listing.finalMoney = { ...price };
   listing.settledBy = 'order_match';
   listing.orderId = String(order.id);
 
   order.status = 'filled';
   order.filledAt = at;
   order.filledListingId = String(listing.id);
-  order.finalPrice = price;
-  order.refund = refund;
+  order.finalMoney = { ...price };
+  order.refundMoney = { ...refund };
 
   persistPlayer(buyer);
   persistPlayer(seller);
-  announce(buyer.id, `求购成交：${listing.name || listing.defId} ×${listing.count}，花费 ${price} 金币`
-    + (refund > 0 ? `，退回 ${refund}` : ''));
-  announce(seller.id, `求购单匹配成交：${listing.name || listing.defId} ×${listing.count}，到账 ${net} 金币`);
+  announce(buyer.id, `求购成交：${listing.name || listing.defId} ×${listing.count}`);
+  announce(seller.id, `求购单匹配成交：${listing.name || listing.defId} ×${listing.count}`);
   liveops.audit({
     actor: 'system', action: 'auction_order_match', pid: buyer.id,
     detail: { orderId: order.id, listingId: listing.id, price, refund, tax },
   });
-  return { order: { ...order }, listing: { ...listing }, price, refund, tax, net };
+  return { order: { ...order }, listing: { ...listing }, price, refund: { ...refund }, tax };
 }
 
 function oldestOpenOrder(defId, count) {
@@ -172,11 +237,10 @@ function oldestOpenOrder(defId, count) {
     .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0))[0] || null;
 }
 
-function oldestOpenListing(defId, count, maxPrice) {
+function oldestOpenListing(defId, count) {
   return liveops.state.auctions
     .filter(a => a.status === 'open' && modeOf(a) === 'fixed'
-      && Number(a.defId) === Number(defId) && Number(a.count) === Number(count)
-      && Number(a.price) <= maxPrice)
+      && Number(a.defId) === Number(defId) && Number(a.count) === Number(count))
     .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0))[0] || null;
 }
 
@@ -192,7 +256,7 @@ export function list({ status = 'open', now = Date.now() } = {}) {
  * endAt 缺省 now + 24h。
  */
 export function sell(player, {
-  defId, count = 1, price = 0,
+  defId, count = 1, price = 0, silver = 0, copper = 0,
   mode = 'fixed', startPrice = null, buyoutPrice = null,
   minIncrement = null, endAt = null, durationMs = null,
   now = Date.now(),
@@ -201,7 +265,11 @@ export function sell(player, {
   const id = Number(defId) || 0;
   const n = Math.max(1, Math.min(99, Math.trunc(Number(count) || 1)));
   const m = mode === 'auction' ? 'auction' : 'fixed';
-  const basePrice = Math.max(1, Math.trunc(Number(price) || 1));
+  // fixed：三币种单价原样保存；auction：竞价只支持金币（没有三币种出价协议）。
+  const unit = m === 'auction'
+    ? { gold: Math.max(1, Math.trunc(Number(price) || 1)), silver: 0, copper: 0 }
+    : moneyOf3({ gold: price, silver, copper });
+  const basePrice = unit.gold;
   const row = items.findInBagByDefId(player, id);
   if (!row || Number(row.count) < n) return { ok: false, reason: 'not_enough_items' };
   if (typeof items.isTradeable === 'function' && !items.isTradeable(row)) {
@@ -233,10 +301,13 @@ export function sell(player, {
       ? Number(endAt)
       : at + (Math.trunc(Number(durationMs) || 0) > 0 ? Math.trunc(Number(durationMs)) : DEFAULT_DURATION_MS);
     if (!Number.isFinite(end) || end <= at) return { ok: false, reason: 'bad_end_at' };
+    if (isZero(unit)) return { ok: false, reason: 'bad_price' };
     listing = {
       id: nextId(), sellerPid: String(player.id), sellerName: player.name ?? '',
       defId: id, name: items.catalogDef(id)?.name ?? '', count: n,
-      mode: 'fixed', price: basePrice, startPrice: null, buyoutPrice: null,
+      mode: 'fixed', price: basePrice, priceGold: unit.gold,
+      priceSilver: unit.silver, priceCopper: unit.copper,
+      startPrice: null, buyoutPrice: null,
       minIncrement: null, endAt: end,
       bids: [], topBidderPid: null, topBid: null,
       status: 'open', createdAt: at, soldAt: null, buyerPid: null,
@@ -252,7 +323,9 @@ export function sell(player, {
   let matched = null;
   if (m === 'fixed') {
     const order = oldestOpenOrder(listing.defId, listing.count);
-    if (order && Number(order.escrow) >= Number(listing.price)) {
+    const escrow = moneyOf3(order?.escrowMoney ?? { gold: order?.escrow ?? 0 });
+    const need = addMoney(mulMoney(unitOf(listing), listing.count), taxOf(mulMoney(unitOf(listing), listing.count)));
+    if (order && moneyValue(escrow) >= moneyValue(need)) {
       const buyer = (typeof resolve === 'function' ? resolve(order.buyerPid) : null)
     || resolvePlayer(order.buyerPid);
       if (buyer) matched = matchOrderWithListing(buyer, player, listing, order, at);
@@ -272,31 +345,36 @@ export function buy(buyer, seller, listingId, { ref = null, now = Date.now() } =
   if (a.endAt != null && at > Number(a.endAt)) return { ok: false, reason: 'expired' };
   if (String(a.sellerPid) === String(buyer.id)) return { ok: false, reason: 'own_listing' };
   if (!seller) return { ok: false, reason: 'seller_missing' };
-  const tax = Math.max(0, Math.floor(a.price * TAX_RATE));
-  const transfer = transferGold(buyer, seller, a.price, {
+  const unit = unitOf(a);
+  const total = mulMoney(unit, a.count);
+  if (isZero(total)) return { ok: false, reason: 'bad_price' };
+  // 客户端的购买确认：三币种分别校验（cg.java:696-712），税加在银/铜上。
+  const tax = taxOf(total);
+  const cost = addMoney(total, tax);
+  const paid = payMoney(buyer, cost, {
     reason: 'auction_buy', ref: ref ?? `auction:${a.id}`,
   });
-  if (!transfer.ok) return { ok: false, reason: transfer.reason, gold: goldOf(buyer) };
-  // 卖家实际到手是 net，把差额从卖家扣回（再记一笔税），税入卖家国家国库。
-  let taxCollected = 0;
-  if (tax > 0) {
-    const paid = spendGold(seller, tax, { reason: 'auction_tax', ref: `auction_tax:${a.id}` });
-    if (paid.ok) {
-      taxCollected = tax;
-      const nation = social.nationOf(seller);
-      if (nation) social.collectTax(nation.id, tax);
-    }
+  if (!paid.ok) {
+    return { ok: false, reason: paid.reason, gold: goldOf(buyer), need: cost };
   }
+  // 卖家拿挂牌价全款，税由买家承担（客户端“market price = price + tax”）。
+  gainMoney(seller, total, { reason: 'auction_sell', ref: `auction_sell:${a.id}` });
+  collectTaxMoney(seller, tax, `auction_tax:${a.id}`);
   items.addItem(buyer, a.defId, a.count);
   items.syncPlayerRows(buyer);
   a.status = 'sold';
   a.soldAt = at;
   a.buyerPid = String(buyer.id);
-  a.finalPrice = a.price;
+  a.finalPrice = moneyValue(total);
+  a.finalMoney = { ...total };
+  a.taxMoney = { ...tax };
   a.settledBy = 'buy';
-  liveops.audit({ actor: String(buyer.id), action: 'auction_buy', pid: buyer.id, detail: { listingId: a.id, price: a.price, tax: taxCollected } });
+  liveops.audit({ actor: String(buyer.id), action: 'auction_buy', pid: buyer.id, detail: { listingId: a.id, price: total, tax } });
   liveops.save();
-  return { ok: true, listing: { ...a }, tax: taxCollected, net: Math.max(0, a.price - taxCollected), gold: goldOf(buyer) };
+  return {
+    ok: true, listing: { ...a }, tax, taxMoney: tax, net: total,
+    gold: goldOf(buyer), paid: cost,
+  };
 }
 
 /**
@@ -520,34 +598,43 @@ export function bidHistory(listingId) {
 //   - 发布求购时找同物品/同数量、价格不高于求购总价的 fixed 挂单，立即成交；
 //   - 成交价 = 挂单价，差额退回买家；只做整单匹配（不做部分成交）；
 //   - 买家离线也成交：物品/退款写进角色数据，并通过注入的 persister 落库。
-export function placeOrder(player, { defId, count = 1, price = 0, now = Date.now() } = {}) {
+export function placeOrder(player, {
+  defId, count = 1, price = 0, silver = 0, copper = 0, now = Date.now(),
+} = {}) {
   const at = Number(now) || Date.now();
   const id = Number(defId) || 0;
   const n = Math.max(1, Math.min(99, Math.trunc(Number(count) || 1)));
-  const unit = Math.max(1, Math.trunc(Number(price) || 1));
   if (!id) return { ok: false, reason: 'bad_item' };
-  const total = unit; // 客户端 19 字节里的三币种已经是**总价**
-  const paid = spendGold(player, total, { reason: 'auction_order', ref: `order:${id}:${at}` });
-  if (!paid.ok) return { ok: false, reason: paid.reason || 'insufficient_gold' };
+  // 客户端 r=92 的 19 字节是**单价三币种 + 数量**（ai.java:1264），
+  // 求购托管 = 单价×数量 + 税（cg.java:696-712 / 字符串 1255）。
+  const unit = moneyOf3({ gold: price, silver, copper });
+  if (isZero(unit)) return { ok: false, reason: 'bad_price' };
+  const total = mulMoney(unit, n);
+  const tax = taxOf(total);
+  const escrowMoney = addMoney(total, tax);
+  const paid = payMoney(player, escrowMoney, { reason: 'auction_order', ref: `order:${id}:${at}` });
+  if (!paid.ok) return { ok: false, reason: paid.reason || 'insufficient_gold', need: escrowMoney };
   if (!Array.isArray(liveops.state.auctionOrders)) liveops.state.auctionOrders = [];
   const order = {
     id: nextId(), buyerPid: String(player.id), buyerName: player.name ?? '',
     defId: id, name: items.catalogDef(id)?.name ?? '', count: n,
-    price: unit, escrow: total, createdAt: at, status: 'open', matchable: true,
+    price: unit.gold, priceGold: unit.gold, priceSilver: unit.silver, priceCopper: unit.copper,
+    escrow: moneyValue(escrowMoney), escrowMoney, taxMoney: tax,
+    createdAt: at, status: 'open', matchable: true,
   };
   liveops.state.auctionOrders.push(order);
   if (liveops.state.auctionOrders.length > 500) {
     liveops.state.auctionOrders.splice(0, liveops.state.auctionOrders.length - 500);
   }
 
-  // 发布求购时，若已有满足价格的同物品/同数量 fixed 挂单，立即成交。
+  // 发布求购时，若已有同物品/同数量的 fixed 挂单，尝试立即撮合。
   let matched = null;
-  const listing = oldestOpenListing(order.defId, order.count, unit);
+  const listing = oldestOpenListing(order.defId, order.count);
   if (listing && String(listing.sellerPid) !== String(player.id)) {
     const seller = resolvePlayer(listing.sellerPid);
     if (seller) matched = matchOrderWithListing(player, seller, listing, order, at);
   }
-  liveops.audit({ actor: String(player.id), action: 'auction_order', pid: player.id, detail: { orderId: order.id, defId: id, price: unit, matchedListingId: matched?.listing?.id ?? null } });
+  liveops.audit({ actor: String(player.id), action: 'auction_order', pid: player.id, detail: { orderId: order.id, defId: id, unit, matchedListingId: matched?.listing?.id ?? null } });
   liveops.save();
   return { ok: true, order, matched };
 }
@@ -585,31 +672,41 @@ export function fulfillOrder(seller, orderId, {
   const want = Math.max(1, Math.trunc(Number(count) || orderCount));
   const qty = Math.min(want, orderCount, avail);
   if (qty < 1) return { ok: false, reason: 'not_enough_items' };
-  const totalPrice = Math.max(0, Math.trunc(Number(order.price) || 0));
-  const gross = qty >= orderCount ? totalPrice : Math.floor(totalPrice * qty / orderCount);
+  const unit = unitOf(order);
+  const gross = mulMoney(unit, qty);
+  const tax = taxOf(gross);
+  const need = addMoney(gross, tax);
   if (!items.removeItem(seller, row.uid, qty)) return { ok: false, reason: 'remove_failed' };
   items.syncPlayerRows(seller);
-  const { tax, net } = settleProceeds(seller, gross, `auction_order_supply:${order.id}:${at}`);
+  gainMoney(seller, gross, { reason: 'auction_order_supply', ref: `auction_order_supply:${order.id}:${at}` });
+  collectTaxMoney(seller, tax, `auction_order_tax:${order.id}`);
   items.addItem(buyer, order.defId, qty);
   items.syncPlayerRows(buyer);
+  const escrowBefore = moneyOf3(order.escrowMoney ?? { gold: order.escrow });
+  let escrowAfter = subMoney(escrowBefore, need);
   order.count = orderCount - qty;
-  order.price = Math.max(0, totalPrice - gross);
-  order.escrow = Math.max(0, (Number(order.escrow) || 0) - gross);
   if (order.count <= 0) {
     order.status = 'filled';
     order.filledAt = at;
+    // 预缴税按整单计算，分次结算可能有取整差；成交完把余额退给买家。
+    if (!isZero(escrowAfter)) {
+      gainMoney(buyer, escrowAfter, { reason: 'auction_order_refund', ref: `auction_order:${order.id}` });
+      escrowAfter = { gold: 0, silver: 0, copper: 0 };
+    }
   }
+  order.escrowMoney = escrowAfter;
+  order.escrow = moneyValue(escrowAfter);
   persistPlayer(seller);
   persistPlayer(buyer);
   const name = order.name || items.catalogDef(order.defId)?.name || order.defId;
-  announce(seller.id, `向求购单出售 ${name} ×${qty}，到账 ${net} 金币（税 ${tax}）`);
-  announce(buyer.id, `求购成交：${name} ×${qty}，花费 ${gross} 金币`);
+  announce(seller.id, `向求购单出售 ${name} ×${qty}`);
+  announce(buyer.id, `求购成交：${name} ×${qty}`);
   liveops.audit({
     actor: String(seller.id), action: 'auction_order_supply', pid: seller.id,
-    detail: { orderId: order.id, qty, gross, tax, net, remaining: order.count },
+    detail: { orderId: order.id, qty, gross, tax, remaining: order.count },
   });
   liveops.save();
-  return { ok: true, qty, gross, tax, net, order: { ...order } };
+  return { ok: true, qty, gross, tax, order: { ...order } };
 }
 
 /** 求购单列表；取消时把托管金币退回。 */
@@ -625,7 +722,10 @@ export function cancelOrder(player, orderId) {
   if (!o) return { ok: false, reason: 'not_found' };
   o.status = 'cancelled';
   o.closedAt = Date.now();
-  grantGold(player, Number(o.escrow) || 0, { reason: 'auction_order_refund', ref: `order:${o.id}` });
+  const refund = moneyOf3(o.escrowMoney ?? { gold: o.escrow });
+  if (!isZero(refund)) {
+    gainMoney(player, refund, { reason: 'auction_order_refund', ref: `order:${o.id}` });
+  }
   liveops.save();
   return { ok: true, order: { ...o } };
 }
