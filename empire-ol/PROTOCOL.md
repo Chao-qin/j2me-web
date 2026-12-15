@@ -3987,3 +3987,26 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
 
 ### 全量
 - **869 条（868 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百一十、婚礼殿堂入场：ce type4 m=1099/2099（地图 id）
+
+### 证据
+- 婚礼列表窗口 `aa.java` 选中一行确认 → `bi.w(s,int)` @ `bi.java:9236-9241`
+  发 `ce.b((byte)-1, slot, pid, style)` = **ce type4**：
+  `e=-1`、`f=slot`、`m=style`（1099 中式 / 2099 西式，`aa.java:56`）。
+- 客户端把 `ai.aJ == 1099/2099` 当婚礼场景判定（`bi.java:19372`），
+  所以响应头地图 id 必须原样是 1099/2099。
+- 内容里没有 1099/2099 两张图，`world.getMap()` 会回落到 1 号图；
+  旧 `enterMapFor` 因此把 targetId 写成 1，客户端永远进不了婚礼场景；
+  activities 的 type4 也只认 `deps.isMap`（真实地图 1..16）→ 该命令被丢弃。
+
+### 修复
+- `activities` type4：`target === 1099 || 2099` 时直接 `deps.enterMap(player,target)`
+  （不带 e/f 格坐标，e=-1 不是坐标）；
+- `enterMapFor`：婚礼殿堂 id 保留 `targetId = requested`（不被回落图覆盖）。
+
+### 测试 / 验证
+- `activity-enter-map.test.js`：ce type4 `m=1099/2099, e=-1` 后，下一次 r13
+  响应头 `n3` 分别等于 1099 / 2099；
+- 普通地图/活动地图用例继续通过。
+- 全量 **870 条（869 通过 + 1 PG 跳过，0 失败）**。

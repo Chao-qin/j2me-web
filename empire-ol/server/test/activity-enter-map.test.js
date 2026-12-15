@@ -80,3 +80,18 @@ test('活动 id 不是地图：type4 仍走任务/活动分发（不被误传送
   assert.equal(map.readInt32BE(5), 1, '没有 pendingMaps，仍在原地图');
   assert.deepEqual(world.allMaps().map(m => m.id), before, '地图表不变');
 });
+
+test('婚礼殿堂 ce type4 m=1099/2099：pending 地图保留殿堂 id（内容无该图）', () => {
+  const p = newPlayer('wedding-hall');
+  // ce type4 e=-1(0xFF) f=slot m=1099 → bi.java:9236-9241
+  const d = queue(p.id, 1099, 0xff, 0, 0);
+  handleHeartbeat({ r: '12', pid: String(p.id), map: MAP, d });
+  const map = handleMap({ r: '13', pid: String(p.id), map: MAP, b: '0', t: '1' });
+  assert.equal(map.readInt32BE(5), 1099, '响应头 n3 必须是 1099（婚礼场景判定）');
+
+  // 西式 2099 同理
+  const d2 = queue(p.id, 2099, 0xff, 0, 0);
+  handleHeartbeat({ r: '12', pid: String(p.id), map: MAP, d: d2 });
+  const map2 = handleMap({ r: '13', pid: String(p.id), map: MAP, b: '0', t: '1' });
+  assert.equal(map2.readInt32BE(5), 2099);
+});

@@ -237,6 +237,11 @@ export function dispatchCommands(player, commands = [], deps = {}) {
       //   不是普通地图 id，必须走 enterFarm。
       if ((target & 0x20000000) && typeof deps.enterFarm === 'function') {
         result = deps.enterFarm(player, target & 0x1fffffff);
+      } else if (target === 1099 || target === 2099) {
+        // 婚礼殿堂：客户端 `w(s,int)` 确认入场发 `ce type4 e=-1 f=slot m=1099/2099`
+        // （bi.java:9236-9241 → ce.java:600）。内容里没有这两张图，
+        // deps.isMap 会判 false；这里直接走 enterMap（不带格坐标）。
+        result = deps.enterMap ? deps.enterMap(player, target) : null;
       } else if (target && typeof deps.isMap === 'function' && deps.isMap(target)) {
         result = deps.enterMap ? deps.enterMap(player, target, gx, gy) : null;
       } else if (target && (quests.questDef(target) || activityDef(target))) {
