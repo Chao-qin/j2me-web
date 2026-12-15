@@ -4556,3 +4556,27 @@ r24 quest  : by3=1 d=初次狩猎 e=击败3只… h=数量3 目标… i=经验10
 | r=59 | `ai.o(byte[]) @ ai.java:5611` | `[59][u8 count][(UTF name/addr/extra)]`，addr 不带 `http://`，`handleServerList` 一致 |
 
 核对脚本结果：注册 67 个 r，未在文档中出现的数量 = 0。
+
+## 一百二十八、r=80 查看玩家商店：没有摊位必须回空（修复）
+
+### 证据
+- 客户端「查看商店」/交易入口：
+  - 自己：`ai.p(ai.g.bk)`（`bi.java:13260`）；
+  - 他人：`ai.p(pid)`（`bi.java:16148` → 交易/摊位窗口 cg 10/13）；
+- `ai.p(int) @ ai.java:1944`：`r=80&pid=&shop=<pid>&type=1`；
+- 玩家摊位与 NPC 商店共用 r=80，服务端用「shop 是否内容商店」区分。
+
+### 问题
+旧逻辑：`seller = findPlayer(shop)`，只有 `seller.stall.items.length > 0` 才回摊位行；
+否则继续走「按 shopId 在内容里找商店」→ 找不到就回当前地图的 `shopItems`。
+因此查看一个**没有摆摊的玩家**时，窗口会显示并可以购买本地地图的 NPC 商品。
+
+### 修复
+- 先判断 `contentShop = 是否存在 shopItems.shopId === shop`：
+  - 有内容商店 → 走 NPC 商店（即使 pid 撞号也以内容为准）；
+  - 无内容商店且有该玩家 → 玩家商店：有摊位回摊位行，没有摊位回**空列表**（回显 shop id）；
+- 自己的商店（shop === 自己 pid）仍回背包行 + 价格，保持不变。
+
+### 测试 / HTTP
+- `stall.test.js`：`shop=<无摊位玩家 pid>` → `count=0` 且回显该 pid；
+- 全量 **879 条（878 通过 + 1 PG 跳过，0 失败）**。

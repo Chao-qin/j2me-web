@@ -74,6 +74,15 @@ test('r=80 shop=<摊主pid>：买家看到摊位物品 + 三币价（cg 10/13）
   assert.equal(own.readInt32BE(1), Number(p.id), '自己商店回显自己 pid');
 });
 
+test('r=80 shop=<无摊位玩家pid>：空列表，不回落到本地 NPC 商品', () => {
+  const noStall = newPlayer('nostall');
+  const buyer = newPlayer('nostall-buyer');
+  const buf = handleShop({ pid: String(buyer.id), shop: String(noStall.id), type: '1' });
+  assert.equal(buf[0], 80);
+  assert.equal(buf.readInt32BE(1), Number(noStall.id), '回显请求的玩家 id');
+  assert.equal(buf.readUInt8(6), 0, '没有摊位 → 0 件，不能是地图商店的货');
+});
+
 test('ce type15 e=1：买家扣三币，卖家得钱，物品转移；卖空后 bn=0', () => {
   const seller = newPlayer('sell');
   const buyer = newPlayer('buy');
