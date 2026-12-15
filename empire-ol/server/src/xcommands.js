@@ -342,6 +342,10 @@ export function dispatchXCommand(player, raw, deps = {}) {
     }
     case 'xremovesoldier': {
       result = mercenary.remove(player, args[0]);
+      // 解雇后客户端要把 ai.h/实体表里的佣兵删掉（bi.java:19450）。
+      if (result?.ok && result.eid) {
+        try { push.setSoldierRemove(player.id, result.eid); } catch { /* ignore */ }
+      }
       break;
     }
 
@@ -379,6 +383,11 @@ export function dispatchXCommand(player, raw, deps = {}) {
     // ── 雇佣兵恢复 HP/MP（窗口「Recover HP / MP」）
     case 'xrecoversoldier': {
       result = mercenary.recover(player, num(args[0]));
+      // 窗口 e 的行与实体 bv 只认 xalter_recover_soldier（bi.java:11378 →
+      // 19426）：不推的话回满的 HP/MP 要重开窗口才看得到。
+      if (result?.ok && result.eid) {
+        try { push.setSoldierRecover(player.id, result.eid, 100); } catch { /* ignore */ }
+      }
       break;
     }
 

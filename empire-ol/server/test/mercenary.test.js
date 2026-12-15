@@ -7,6 +7,7 @@ import { dispatchXCommand } from '../src/xcommands.js';
 import * as mercenary from '../src/mercenary.js';
 import { goldOf, grantGold } from '../src/economy.js';
 import { world } from '../src/world.js';
+import * as push from '../src/push.js';
 
 const created = [];
 
@@ -139,9 +140,14 @@ test('xremovesoldier：解雇后列表减少；重复解雇返回 not_hired', ()
   grantGold(me, 5000, { reason: 'test' });
   dispatchXCommand(me, `xrentplayer ${target.id} 1 1 2 1 500 0 0 x`, deps());
   assert.equal(mercenary.listHired(me).length, 1);
+  const eid = mercenary.listHired(me)[0].id;   // 协议行的 id 就是 eid
   const r = dispatchXCommand(me, `xremovesoldier ${target.id}`, deps());
   assert.equal(r.result.ok, true);
   assert.equal(mercenary.listHired(me).length, 0);
+  // 客户端按实体 id 删除（bi.java:19450）
+  const rows = push.drain(String(me.id), 10);
+  assert.ok(rows.some(x => x.text === `xalter_remove_soldier ${eid}`),
+    `应推移除指令：${rows.map(x => x.text).join(' | ')}`);
   assert.equal(dispatchXCommand(me, `xremovesoldier ${target.id}`, deps()).result.reason, 'not_hired');
 });
 test('出战佣兵以 r13 bit8 实体下发：bF=主人、bk = r45 行 id（窗口 e 显示 Play）', () => {

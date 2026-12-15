@@ -3676,3 +3676,25 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
   `nations[].rep` 就能直接显示；在没有证据前不猜换算率。
 - 同段 `x/y/z`（木材/石材/铁矿）已接 `n.resources`，但玩家侧没有资源库存模型，
   `xcontribute wood/rock/iron` 仍明确返回 `unsupported_resource`（不假装成功）。
+
+## 九十九、佣兵恢复/解雇推送 xalter_recover_soldier / xalter_remove_soldier
+
+### 证据
+- `xrecoversoldier <bk>`（`bi.java:11378`，bk = 佣兵实体 id）→ 服务端回满 HP/MP 后，
+  客户端只在收到 `xalter_recover_soldier <pid> <percent>` 时执行
+  `bv.a(byte 100, percent)` 刷新窗口行与实体（`bi.java:19426-19448`）；percent=0 直接丢弃。
+- `xremovesoldier` 后客户端靠 `xalter_remove_soldier <eid>` 执行
+  `ai.h.remove(eid)` + `ce.b(eid)` 删实体（`bi.java:19450-19454`）。
+- 旧实现只改服务端数据，两个推送都没有 → 恢复后的血量要重开窗口才刷新，
+  解雇的佣兵在地图上/列表里残留到下次同步。
+
+### 修复
+- `push.setSoldierRecover(pid, eid, percent)` → `xalter_recover_soldier <eid> <percent>`；
+- `push.setSoldierRemove(pid, eid)` → `xalter_remove_soldier <eid>`；
+- `mercenary.remove` 返回被删行的 `eid`（协议行的 `id` 即 eid）；
+- `xcommands` 在 `xrecoversoldier` / `xremovesoldier` 成功后推送。
+
+### 测试
+- `xcommands-misc.test.js`：恢复后队列含 `xalter_recover_soldier 1900001 100`；
+- `mercenary.test.js`：解雇后队列含 `xalter_remove_soldier <eid>`。
+- 全量 **849 条（848 通过 + 1 PG 跳过，0 失败）**。

@@ -456,7 +456,9 @@ export function remove(player, sid) {
   const key = String(sid ?? '');
   const hired = listOf(player);
   const before = hired.length;
+  const gone = hired.find(m => String(m.sid) === key || String(m.eid) === key) || null;
   player.mercenaries = hired.filter(m => String(m.sid) !== key && String(m.eid) !== key);
   if (player.mercenaries.length === before) return { ok: false, reason: 'not_hired', sid: key };
-  return { ok: true, sid: key, mercenaries: listHired(player) };
+  // eid 交给调用方推 `xalter_remove_soldier <eid>`（bi.java:19450-19454 按实体 id 移除）。
+  return { ok: true, sid: key, eid: gone?.eid ?? 0, mercenaries: listHired(player) };
 }

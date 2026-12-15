@@ -1,5 +1,14 @@
 # 烬野 / Emberwild 逆向复活进度
 
+## 最新进展（2026-12-15 续 66：佣兵恢复/解雇推送）
+
+- xrecoversoldier → xalter_recover_soldier <eid> 100；xremovesoldier → xalter_remove_soldier <eid>；
+- 佣兵窗口/实体立即刷新，不再等重开窗口。
+- 全量 849 条（848 通过 + 1 PG 跳过）。
+
+---
+
+
 ## 最新进展（2026-12-15 续 65：称号推送）
 
 - xsettitle 成功后推 xalter_title（同图在线 + 本人），其他玩家立即看到新称号；

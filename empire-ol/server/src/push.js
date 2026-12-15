@@ -119,6 +119,23 @@ export function openMail(pid, mailId) {
 }
 
 /**
+ * 佣兵 HP/MP 恢复 → `xalter_recover_soldier <eid> <percent>`
+ * （bi.java:19426-19448，bv.a(byte 100, n) 按百分比回血/回蓝，窗口行立即刷新）。
+ */
+export function setSoldierRecover(pid, eid, percent = 100) {
+  const p = Math.max(1, Math.min(100, Math.trunc(Number(percent) || 100)));
+  return control(pid, `xalter_recover_soldier ${Number(eid) || 0} ${p}`);
+}
+
+/**
+ * 佣兵解雇 → `xalter_remove_soldier <eid>`
+ * （bi.java:19450-19454：从 ai.h 删除并按实体 id ce.b(eid)）。
+ */
+export function setSoldierRemove(pid, eid) {
+  return control(pid, `xalter_remove_soldier ${Number(eid) || 0}`);
+}
+
+/**
  * 称号变更 → `xalter_title <pid> <称号>`（bi.java:19456-19470）。
  * 客户端 `ai.g(pid).bm = 称号`；称号为空时用 "x" 表示清除。称号里不能有空格
  * （客户端按空格分词，object[2] 只取第一个 token）。

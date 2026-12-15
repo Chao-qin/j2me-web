@@ -6,6 +6,7 @@ import { dispatchXCommand } from '../src/xcommands.js';
 import { liveops } from '../src/liveopsStore.js';
 import { grantGold } from '../src/economy.js';
 import * as items from '../src/items.js';
+import * as push from '../src/push.js';
 
 function newPlayer(tag = 'xcmd') {
   const t = `${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -40,6 +41,10 @@ test('xrecoversoldier：扣金币并拉满 HP/MP', () => {
   assert.equal(r.hp, 200);
   assert.equal(r.mp, 60);
   assert.equal(r.gold, 800);
+  // 客户端窗口行只认 xalter_recover_soldier <eid> <percent>（bi.java:19426）
+  const rows = push.drain(String(p.id), 10);
+  assert.ok(rows.some(x => x.text === 'xalter_recover_soldier 1900001 100'),
+    `应推恢复指令：${rows.map(x => x.text).join(' | ')}`);
 });
 
 test('xcoupon：兑换金币+物品，一次性/已用尽/过期', () => {
