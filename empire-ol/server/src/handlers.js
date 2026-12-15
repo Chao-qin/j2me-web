@@ -4224,6 +4224,21 @@ export function handleEquipment(params = {}) {
         const want = Object.keys(bitToKlass).map(Number).find(b => classBit & b);
         if (want) pool = pool.filter(p => Number(p.klass ?? 0) === bitToKlass[want]);
       }
+      // 性别：`av.D @ av.java:1612` = {男(191), 女(192)}；创建时 gender = j[1]
+      // （ai.x @ ai.java:1974），即 0=男 / 1=女。aL[2]={0,8,4}：0x8=女、0x4=男。
+      if (f & 0x8) pool = pool.filter(p => Number(p.gender ?? 0) === 1);
+      else if (f & 0x4) pool = pool.filter(p => Number(p.gender ?? 0) === 0);
+      // 国籍 无/有：aK[5]={无要求, 无, 有}，aL[5]={0,0x8000,0x4000}。
+      if (f & 0x8000) pool = pool.filter(p => !p.nationId);
+      else if (f & 0x4000) pool = pool.filter(p => !!p.nationId);
+      // 种族：aK[6]={无要求, East, Nordic, Poseidon, Maya}（B[1..4]）；
+      // 创建时 race = j[0]（B 下标 1..4）。aL[6]={0,0x10000,0x20000,0x80000,0x40000}。
+      const raceBit = f & 0xf0000;
+      if (raceBit) {
+        const bitToRace = { 0x10000: 1, 0x20000: 2, 0x80000: 3, 0x40000: 4 };
+        const want = Object.keys(bitToRace).map(Number).find(b => raceBit & b);
+        if (want) pool = pool.filter(p => Number(p.race ?? 0) === bitToRace[want]);
+      }
       ids = pool.map(p => String(p.id));
     }
     // type 10/16：没有「相同任务」「婚礼邀请」数据模型，回空列表。

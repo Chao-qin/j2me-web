@@ -2043,17 +2043,22 @@ test('r40 type=7 搜索位图 f：在线/等级/职业筛选', () => {
   sessions.touch(a.id, { mapId: 1, x: 8, y: 6 });
   sessions.touch(c.id, { mapId: 1, x: 8, y: 6 });
 
+  // 全量测试里角色可能超过 20 个，逐页收集（客户端也是 20/页翻页）。
   const idsOf = (f) => {
-    const buf = handleEquipment({ pid: String(me.id), type: '7', page: '0', f: String(f) });
-    const n = buf.readInt16BE(3);
-    const p = reader(buf, 5);
     const out = [];
-    for (let i = 0; i < n; i++) {
-      out.push(buf.readInt32BE(p.pos));
-      readBxDetail(buf, p, true);
+    for (let page = 0; page < 60; page++) {
+      const buf = handleEquipment({ pid: String(me.id), type: '7', page: String(page), f: String(f) });
+      const n = buf.readInt16BE(3);
+      if (!n) break;
+      const p = reader(buf, 5);
+      for (let i = 0; i < n; i++) {
+        out.push(Number(buf.readInt32BE(p.pos)));
+        readBxDetail(buf, p, true);
+      }
+      assert.equal(p.pos, buf.length, '搜索列表字节完全消费');
+      if (n < 20) break;
     }
-    assert.equal(p.pos, buf.length, '搜索列表字节完全消费');
-    return out.map(Number);
+    return out;
   };
 
   const lv30 = idsOf(0x80);          // 30 级以上
@@ -2072,4 +2077,46 @@ test('r40 type=7 搜索位图 f：在线/等级/职业筛选', () => {
   assert.ok(onlineArt.includes(Number(a.id)), '在线工匠命中');
   assert.ok(!onlineArt.includes(Number(b.id)), '离线工匠被在线条件排除');
   assert.ok(!onlineArt.includes(Number(c.id)), '在线法师被职业条件排除');
+});
+
+test('r40 type=7 搜索位图：性别/国籍/种族', () => {
+  const t = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const me = accounts.createPlayer(`uid-r40g-${t}`, `搜G${t.slice(-4)}`, {}).player;
+  // av.D = {男, 女} → gender 0 男 / 1 女；av.B[1..4] = East/Nordic/Poseidon/Maya
+  const female = accounts.createPlayer(`uid-r40gf-${t}`, `女East${t.slice(-4)}`, { gender: 1, race: 1 }).player;
+  const male = accounts.createPlayer(`uid-r40gm-${t}`, `男Maya${t.slice(-4)}`, { gender: 0, race: 4 }).player;
+  const king = accounts.createPlayer(`uid-r40gk-${t}`, `国王${t.slice(-4)}`, {}).player;
+  assert.equal(social.createNation(king, `搜国${t}`).ok, true);
+
+  const idsOf = (f) => {
+    const out = [];
+    for (let page = 0; page < 60; page++) {
+      const buf = handleEquipment({ pid: String(me.id), type: '7', page: String(page), f: String(f) });
+      const n = buf.readInt16BE(3);
+      if (!n) break;
+      const p = reader(buf, 5);
+      for (let i = 0; i < n; i++) {
+        out.push(Number(buf.readInt32BE(p.pos)));
+        readBxDetail(buf, p, true);
+      }
+      assert.equal(p.pos, buf.length, '搜索字节完全消费');
+      if (n < 20) break;
+    }
+    return out;
+  };
+
+  const girl = idsOf(0x8);            // 女
+  assert.ok(girl.includes(Number(female.id)) && !girl.includes(Number(male.id)), '0x8 = 女');
+  const boy = idsOf(0x4);             // 男
+  assert.ok(boy.includes(Number(male.id)) && !boy.includes(Number(female.id)), '0x4 = 男');
+
+  const hasNation = idsOf(0x4000);    // 国籍 有
+  assert.ok(hasNation.includes(Number(king.id)) && !hasNation.includes(Number(male.id)), '0x4000 = 有国籍');
+  const noNation = idsOf(0x8000);     // 国籍 无
+  assert.ok(noNation.includes(Number(male.id)) && !noNation.includes(Number(king.id)), '0x8000 = 无国籍');
+
+  const east = idsOf(0x10000);        // 种族 East = B[1] = race 1
+  assert.ok(east.includes(Number(female.id)) && !east.includes(Number(male.id)), '0x10000 = East(race1)');
+  const maya = idsOf(0x40000);        // 种族 Maya = B[4] = race 4
+  assert.ok(maya.includes(Number(male.id)) && !maya.includes(Number(female.id)), '0x40000 = Maya(race4)');
 });
