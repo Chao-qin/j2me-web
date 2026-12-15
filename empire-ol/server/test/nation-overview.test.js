@@ -91,33 +91,103 @@ test('r=83 mode=3 国家文本：5 行都有内容（公告/税率/入境费不�
   assert.equal(p, b.length);
 });
 
-test('r=84 尾字段 B/C = 国库金币/银币，不是成员数', () => {
+test('r=84 是国家列表：a=国家数字 id、i=国力；尾部 B/C=自己国库金/银', () => {
   const king = newPlayer('ntail');
   const created = social.createNation(king, `国库国${Date.now()}`);
   assert.equal(created.ok, true);
   const n = social.nationOf(king);
   n.treasury = 12345;
+  n.silver = 678;
   const b = handleNationInfo({ pid: String(king.id) });
   assert.equal(b[0], 84);
-  assert.equal(b.readInt16BE(3), 1, '1 行成员');
-  // 行：i32 a + UTF b + i32 i/e/f/g（客户端只显示 b/i，e/f/g 没有被成员列表读取）
+  const count = b.readInt16BE(3);
+  assert.ok(count >= 1, '至少包含自己国家');
+  // 行：i32 a + UTF b + i32 i/e/f/g
   let p = 5;
-  const rowA = b.readInt32BE(p); p += 4;
-  const len = b.readUInt16BE(p); p += 2;
-  const rowName = b.subarray(p, p + len).toString('utf8'); p += len;
-  const rowI = b.readInt32BE(p); p += 4;
-  const rowE = b.readInt32BE(p); p += 4;
-  const rowF = b.readInt32BE(p); p += 4;
-  const rowG = b.readInt32BE(p); p += 4;
-  assert.equal(rowA, Number(king.id));
-  assert.equal(rowName, king.name);
-  assert.equal(rowI, Number(king.level) || 1, 'i = 等级（成员列表第 2 列）');
-  assert.equal(rowE, 0, 'e 无读取点（war 对话读的是 r=83 的 bf）');
-  assert.equal(rowF, 0);
-  assert.equal(rowG, 0);
-  p += 1 + 1; // n2, by2
-  assert.equal(b.readInt32BE(p), 12345, 'B = treasury');
-  assert.equal(b.readInt32BE(p + 4), 0, 'C = silver');
+  const rows = [];
+  for (let i = 0; i < count; i += 1) {
+    const a = b.readInt32BE(p); p += 4;
+    const len = b.readUInt16BE(p); p += 2;
+    const name = b.subarray(p, p + len).toString('utf8'); p += len;
+    const val = b.readInt32BE(p); p += 4;
+    const wins = b.readInt32BE(p); p += 4;
+    const members = b.readInt32BE(p); p += 4;
+    const treasury = b.readInt32BE(p); p += 4;
+    rows.push({ a, name, val, wins, members, treasury });
+  }
+  const mine = rows.find(r => r.name === n.name);
+  assert.ok(mine, '自己的国家在列表里');
+  assert.equal(mine.a, social.nationNumId(n), 'a = 国家数字 id（客户端 bG 比较用）');
+  assert.equal(mine.val, social.nationPower(n), 'type=1 第二列 = 国力');
+  assert.equal(mine.members, 1);
+  assert.equal(mine.treasury, 12345);
+  assert.equal(b[p], 1, 'n2 = 列表类型 1');
+  assert.equal(b[p + 1], 0, 'by2 = 建筑筛选（非 type 2 为 0）');
+  p += 2;
+  assert.equal(b.readInt32BE(p), 12345, 'B = 自己国库金币');
+  assert.equal(b.readInt32BE(p + 4), 678, 'C = 自己国库银币');
+  assert.equal(b.readInt32BE(p + 8), 0, 'z = 最低储备金币（无配置）');
+  assert.equal(b.readInt32BE(p + 12), 0, 'A = 最低储备银币（无配置）');
+});
+
+test('r=84 type=4：第二列 = 战功（wins）；type=2 可按建筑等级筛选', () => {
+  const king = newPlayer('nwin');
+  const created = social.createNation(king, `战功国${Date.now()}`);
+  assert.equal(created.ok, true);
+  const n = social.nationOf(king);
+  n.wins = 7;
+  const b = handleNationInfo({ pid: String(king.id), type: '4' });
+  let p = 5;
+  const count = b.readInt16BE(3);
+  let mine = null;
+  for (let i = 0; i < count; i += 1) {
+    const a = b.readInt32BE(p); p += 4;
+    const len = b.readUInt16BE(p); p += 2;
+    const name = b.subarray(p, p + len).toString('utf8'); p += len;
+    const val = b.readInt32BE(p); p += 4;
+    p += 12;
+    if (a === social.nationNumId(n)) mine = { name, val };
+    if (a === social.nationNumId(n)) break;
+  }
+  assert.ok(mine);
+  assert.equal(mine.val, 7, 'type=4 第二列 = 战功');
+
+  // type=2 + blg=53（民居）：i = 该建筑等级，by2 回传筛选 id 供客户端显示建筑名
+  const nb = handleNationInfo({ pid: String(king.id), type: '2', blg: '53' });
+  const tailN2 = nb.readUInt8(nb.length - 18);
+  assert.equal(tailN2, 2, 'n2=2 → 客户端用 ck.a(by2)+级 作列名');
+});
+
+test('r=85：申请人以 bI=7 出现在成员列表，rank=7 只列申请人', () => {
+  const king = newPlayer('appk');
+  const applicant = newPlayer('appu');
+  const created = social.createNation(king, `申请国${Date.now()}`, { joinMode: 'approval' });
+  assert.equal(created.ok, true, JSON.stringify(created));
+  assert.equal(social.applyNation(applicant, created.nation.id).ok, true);
+
+  const parse85 = (params) => {
+    const b = handleNation({ pid: String(king.id), ...params });
+    assert.equal(b[0], 85);
+    const count = b.readInt16BE(1);
+    let p = 3 + 4;
+    const rows = [];
+    for (let i = 0; i < count; i += 1) {
+      const id = b.readInt32BE(p); p += 4;
+      const len = b.readUInt16BE(p); p += 2;
+      const name = b.subarray(p, p + len).toString('utf8'); p += len;
+      rows.push({ id, name, bI: b[p + 2], bM: b[p + 3] });
+      p += 4; // level/klass/bI/bM
+    }
+    return rows;
+  };
+  const all = parse85({ rank: '0', level: '0' });
+  const app = all.find(r => r.id === Number(applicant.id));
+  assert.ok(app, 'All 里包含申请人');
+  assert.equal(app.bI, 7, '申请人 bI=7（客户端「批准申请」按钮依据）');
+  assert.equal(all.find(r => r.id === Number(king.id)).bI, 4, '国王 bI=4');
+
+  const onlyApp = parse85({ rank: '7', level: '0' });
+  assert.deepEqual(onlyApp.map(r => r.id), [Number(applicant.id)], 'rank=7 只列申请人');
 });
 
 test('r=83 mode1 战争状态：l>0、敌对国名、攻/守角色 m/n', () => {
@@ -139,30 +209,6 @@ test('r=83 mode1 战争状态：l>0、敌对国名、攻/守角色 m/n', () => {
   assert.equal(ob.n, 1, '守方 n=1 → 应战');
   assert.equal(ob.o, na.nation.name);
   social.settleWar(w.war.id, nb.nation.id);   // 清理：避免影响其它 r=27 无战争用例
-});
-
-test('r=84 type=2 申请列表：返回 applicants，tail n2=2', () => {
-  const king = newPlayer('appk');
-  const applicant = newPlayer('appu');
-  const created = social.createNation(king, `申请国${Date.now()}`, { joinMode: 'approval' });
-  assert.equal(created.ok, true, JSON.stringify(created));
-  assert.equal(social.applyNation(applicant, created.nation.id).ok, true);
-
-  const b = handleNationInfo({ pid: String(king.id), type: '2', page: '1' });
-  assert.equal(b[0], 84);
-  const count = b.readInt16BE(3);
-  assert.equal(count, 1, '1 个申请者');
-  let p = 5;
-  assert.equal(b.readInt32BE(p), Number(applicant.id), 'a=申请者 pid');
-  p += 4;
-  const n = b.readUInt16BE(p); p += 2;
-  assert.equal(b.subarray(p, p + n).toString('utf8'), applicant.name);
-  p += n + 16;
-  assert.equal(b[p], 2, 'n2=2 → 名称后缀「级」');
-  assert.equal(b[p + 1], 1, 'by2=1 → 首领权限');
-
-  const members = handleNationInfo({ pid: String(king.id), type: '1', page: '1' });
-  assert.equal(members.readInt16BE(3), 1, '成员列表不含申请者');
 });
 
 test('bit9 实体带真实国家 id/名称/官阶/称号，不再读空字段', async () => {

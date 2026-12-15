@@ -2640,9 +2640,13 @@ matchOrderWithListing(buyer, seller, listing, order):
   `advanceWars(now)` 在 `battle` 且 `now > battleEndsAt` 时**自动结算**；
   `handleHeartbeat` 每次心跳推进一次（没人看战报也会结算）。
 - 胜负：国力 = 国库 + 成员数×100；高者胜，平局防守方胜。
-- 收益：胜方国库 `+= 储备金 + 败方国库 20%（战利品）`，败方国库扣除战利品；
-  `war.report` 记录 `reserveGold/spoils/payout/winnerNationName/loserNationName`，
-  并写入 `liveops.state.warReports`（保留最近 200 条）。
+- 收益（以客户端文案 game-strings 1187/1200 为准，12-15 修正）：
+  - 攻方胜：返还自己储备 R + 守方已付的同额 R（合计 2R）；
+    守方**未付**储备时改为抢败方国库 5% + 随机拆 1 座建筑；
+  - 守方胜：拿走攻方全部储备作为赔款（自己付过的储备退回）；
+  - `war.report` 记录 `reserveGold/reserveSilver/defenderPaid/payoutGold/
+    payoutSilver/spoilsGold/spoilsSilver/buildingRemoved`（并保留旧的
+    `payout/spoils` 金币口径），写入 `liveops.state.warReports`（最近 200 条）。
 - 客户端可见：
   - 双方成员收到 `xalter` 系统通知（`push.notify`，r13/heartbeat 尾部）；
   - `r=27 type=2`（战斗详情→观战）在活跃战况后追加已结算行：
@@ -3103,19 +3107,16 @@ matchOrderWithListing(buyer, seller, listing, order):
 - 测试：`nation-overview.test.js` 新增战争状态用例（宣战后 A 攻/B 守字段）；
   全量 **802 条（801 通过 + 1 PG 跳过，0 失败）**。
 
-## 七十三、r=84 type=2 申请加入列表 + n2 语义
+## 七十三、r=84 是「国家列表」（12-15 修正，原「申请列表」结论作废）
 
-- 客户端 `ai.a(int page,int type,int blg,String name)`（ai.java:2112）：
-  - `type=1` 成员列表；`type=2` 申请列表；`page` 从 1 开始、20/页。
-  - 证据：bi.java:12631 `ai.a(1,1,0,null)`（成员）、12653 `ai.a(0,2,n3,null)`（申请）。
-- 旧 `handleNationInfo` 忽略 `type/page`，永远只回成员；`n2=rows.length`。
-- 客户端 `bi.java:7555` 把尾 `n2` 当**行后缀模式**（2 → 名称后接「级」，
-  4 → 击打次数），不是行数。
-- 修复：
-  - `type===2` 取 `nation.applicants`，否则成员；
-  - `page` → `(page-1)*20` 分页；
-  - 尾 `n2=2`、`by2=leader?1:0`、`B/C=国库金币/银币`。
-- 测试：`nation-overview.test.js` 新增申请列表用例；全量 **803 条（802 通过 + 1 PG 跳过，0 失败）**。
+- `ai.a(int page,int type,int blg,String name)`（ai.java:2112）拼
+  `r=84&pid=&cid=&page=&type=&blg=`；窗口 93 标题 `av.d(82)` = **国家列表**。
+- 行是 `bf`（ai.java:5002）：`a`=国家数字 id（与 `ai.g.bG` 比较高亮）、
+  `b`=国名、`i`=第二列数值（国力/建筑等级/战功）；菜单 `av.aa @ av.java:1636`
+  含「进入国家 / 申请加入 / 成员列表 / 宣战」——都是对国家行操作。
+- 申请加入列表不在这里：申请人是 **r=85 成员列表里 `bI=7` 的行**
+  （客户端「批准申请」bi.java:17896-17905 把 bI 7→1），详见 §136。
+- 旧实现把 type=1/2 当成员/申请列表，已修正。
 
 ## 七十四、r=105 status=3 建筑详情产物字段
 
@@ -3886,9 +3887,12 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
 - 修正：r = `war.reserveGold`、s = 0（银储备当前未建模，保持 0）。
 
 ### 4. r=84 尾部 z/A（宣战最低储备）
-- 客户端只用于确认框「Treasury has gold: B (min z)」展示（`bi.java:18084-18090`），
-  校验 `ai.aE.u < ai.aE.r` 用的是 **bf.r/s**，不是 z/A；
-- 全客户端没有 z/A 的计算公式/下限常量 → 保持 0，记录为「无数据源」。
+- `bi.java:18088-18091` + `2954-2957`：
+  `Treasury has gold: B (min z)` / `With silver: C (min A)`；
+  输入校验：大于 B/C → 「Reserve over a cap」；**同时小于 z 和 A** →
+  「Less than the national minimum reserve」。
+- 即 z/A 是**最低储备**（金/银），语义已确认；数值没有客户端公式/常量，
+  目前服务端配置为 0（无下限），记录为「数值无源」。
 
 ### 已核对清单（r=83 mode1 全字段）
 | 字段 | 含义 | 服务端 | 状态 |
@@ -4069,8 +4073,9 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
   - `3 General` → bI 3
   - `4 King` → bI 4
   - `0 All`（或未带）→ 全部
-  - `5 Soldier` / `6 Mercenary` / `7 For new national` → 本实现没有国家军队/
-    雇佣兵行；入国申请走 r=84 type=2，因此这三类回空列表（记录为无数据源）。
+  - `5 Soldier` / `6 Mercenary` → 没有国家军队/雇佣兵行，回空；
+  - `7 For new national` → **入国申请**，返回 `nation.applicants` 行（bI=7）；
+    rank=0（All）也会把申请人追加在成员后（§136）。
 
 ### 未接线并记录：排序参数 `level`（av.aQ）
 - `level` 是窗口 141 的**排序方向**（`bi.java:11985-11997`）：
@@ -4819,3 +4824,61 @@ r24 quest  : by3=1 d=初次狩猎 e=击败3只… h=数量3 目标… i=经验10
 ### 测试
 - 新增 `server/test/e2e-flows.test.js`（4 条）；全量 **900 条
   （899 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百三十六、r=84 国家列表 / r=85 申请人 / r=88·r=89 国战宣战与应战
+
+### r=84 = 国家列表（不是成员/申请）
+- 请求 `r=84&pid=&cid=&page=&type=&blg=&name=`（ai.java:2112）；
+- 响应 `ai.a @ ai.java:5002`：`[84][i16 n] + n×(a i32,b UTF,i i32,e/f/g i32)
+  + u8 n2 + u8 by2 + i32 B/C/z/A`；
+- 行语义（窗口 93 标题 av.d(82)「国家列表」）：
+  - `a` = 国家数字 id（客户端与 `ai.g.bG` 比较高亮）；
+  - `b` = 国名；`i` = 第二列：type 1/3 = 国力，type 2 = 所选建筑等级，
+    type 4 = 战功（av.d(711) Beat number）；`e/f/g` 客户端不读；
+  - `n2` = 列表类型（2 → 客户端用 `ck.a(by2)+级` 作列名），
+    `by2` = type 2 的建筑筛选 id；
+  - `B/C` = 自己国库金/银（宣战输入框上限），`z/A` = 最低储备（配 0）。
+- 类型（`av.G={2,3,4,1,5}` + `av.F` 筛选项）：1 国力、2 建筑、
+  3 最新、4 战功、5 名称；20/页。
+
+### r=85 申请人 = bI 7
+- `nation.applicants` 以 `bI=7`（av.t「For new national」）出现在成员列表；
+- `rank=7` 只列申请人；`rank=0`（All）成员 + 申请人；
+- 客户端「批准申请」把 bI 7→1 并发 `xcountryaccept <pid>`（bi.java:17896-17905）。
+
+### r=88 宣战（带储备金）
+- `ai.a(int,int,int) @ ai.java:1648`：`r=88&pid=&df=<国家数字 id>&m1=<金>&m2=<银>`
+  （窗口 125 确认，bi.java:2959-2961；df = bf.a）；
+- 服务端：`df>0` → `social.declareWar(actor, nationByNumId(df).id, m1, {reserveSilver:m2})`；
+  `df=0` 仍是邮箱/GM/系统消息（原 m1=5 邮件分支不变）。
+- 宣战即从攻方国库扣储备金/银；失败回文案（未建国/非国王/同国/已交战/国库不足）。
+
+### r=89 守方应战（支付同额储备）
+- `ai.m(int) @ ai.java:1642`：`r=89&pid=&war=<warId>`（窗口 126 确认，bi.java:18064-18065）；
+- 服务端 `social.acceptWarDemand`：校验防守方 + 国王、扣同额金/银，
+  `war.defenderPaid=true`；重复应战幂等。
+
+### 结算（客户端文案 1187/1200）
+- 攻方胜：返还自己储备 R + 守方已付 R（双倍）；守方未付 →
+  抢败方国库 **5%** + 随机拆 1 座建筑；
+- 守方胜：拿攻方全部储备为赔款，自己付过的储备退回；
+- `war.report` 增补 `reserveSilver/defenderPaid/defenderReserveGold/
+  defenderReserveSilver/payoutGold/payoutSilver/spoilsGold/spoilsSilver/
+  buildingRemoved`；旧 `payout/spoils` 保留金币口径。
+- 修正：此前「败方国库 20%」与客户端文案不符，已改为 5%（未付储备时）。
+
+### HTTP 实测（main 重建后）
+```text
+r84 rows 4 n2=1 tail B/C=1120/0 z/A=0/0
+own row (numId 5, 国力 1220, wins 2, members 1, treasury 1120)
+r88 df=4 m1=100 → msg "…宣战（储备 100 金）"；war prep reserveGold=100
+r89 war=<id> → defenderPaid=true, defenderReserveGold=100
+auto settle → winner=攻方, payoutGold=200, spoilsGold=0, buildingRemoved=null
+r85 all  = [(24,bI=4), (1,bI=7)]；rank=7 = [(1,bI=7)]
+```
+
+### 测试
+- `war-demand.test.js` 4 条：88/89 全链路、未付 5%+拆建筑、守方胜赔款、失败分支；
+- `nation-overview.test.js`：r=84 国家列表/战功、r=85 申请人 bI=7；
+- `e2e-flows.test.js` / `war-settle.test.js` 按 5% 规则更新；
+- 全量 **905 条（904 通过 + 1 PG 跳过，0 失败）**。

@@ -23,7 +23,7 @@ function mk(tag, patch = {}) {
 }
 const deps = () => ({ resolvePlayer: id => accounts.findPlayer(String(id)), players: accounts.state.players || [] });
 
-test('国战：宣战 → 时间推进自动结算（国力判胜 + 20% 战利品）', () => {
+test('国战：宣战 → 时间推进自动结算（国力判胜；未付储备 → 5% 战利品）', () => {
   const a = mk('war-a', { gold: 5000 });
   const b = mk('war-b', { gold: 5000 });
   const na = social.createNation(a, `战争甲${seq}`).nation;
@@ -42,10 +42,11 @@ test('国战：宣战 → 时间推进自动结算（国力判胜 + 20% 战利�
   const war = wars.find(w => w.id === id);
   assert.equal(war.state, 'settled');
   assert.equal(war.winnerNationId, na.id, '国库 1000 > 500，攻方胜');
-  assert.equal(war.report.spoils, 100, '败方国库 500 的 20%');
-  assert.equal(war.report.payout, 100);
+  assert.equal(war.report.spoils, 25, '守方未付储备 → 抢 5% 国库（500×5%）');
+  assert.equal(war.report.payout, 25);
+  assert.equal(war.report.defenderPaid, false);
   assert.ok(war.report.captured, '胜方夺取据点');
-  assert.equal(social.nationPower(social.listNations().find(n => n.id === na.id)), 1100 + 100);
+  assert.equal(social.nationPower(social.listNations().find(n => n.id === na.id)), 1000 + 25 + 100);
 });
 
 test('农场：作物成熟 → 参观他人农场 → 偷菜成功（建筑转 idle，窃贼得产物）', () => {

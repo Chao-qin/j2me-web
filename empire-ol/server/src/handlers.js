@@ -4127,7 +4127,8 @@ export function handleNation(params) {
   //   （没有国家军队/雇佣兵行；入国申请走 r=84 type=2），按「该分类无成员」返回空。
   const rankFilter = Number.parseInt(params.rank ?? '0', 10) || 0;
   const RANK_TO_BI = { 2: 1, 3: 3, 4: 4 };
-  const EMPTY_RANK = new Set([5, 6, 7]);
+  // 5 战士 / 6 佣兵 在本实现没有对应成员模型；7「For new national」= 入国申请（bI=7）。
+  const EMPTY_RANK = new Set([5, 6]);
   const nowMs = Date.now();
   const lastActiveOf = p => (sessions.isOnline(p.id) ? nowMs : (Number(p.lastLoginAt) || 0));
   const contribOf = p => Number(playerStats.statsOf(p).nationContrib) || 0;
@@ -4143,11 +4144,27 @@ export function handleNation(params) {
     4: (a, b) => (lastActiveOf(b) - lastActiveOf(a)) || (Number(a.id) - Number(b.id)),
     5: (a, b) => ((Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)) || (Number(a.id) - Number(b.id)),
   }[mode];
-  const memberPlayers = (EMPTY_RANK.has(rankFilter) ? [] : nation.members)
+  // 申请人（国家列表「批准申请」操作的对象）在成员列表里以 bI=7 出现：
+  // 客户端窗口 142 菜单包含「批准申请」（av.d(92)），bi.java:17896-17905 会把
+  // 选中行 bI 从 7 改成 1 并发 `xcountryaccept <pid>`。所以 rank=7 只列申请人，
+  // rank=0（All）同时列成员 + 申请人；其它官阶筛选仍只列成员。
+  const applicantIds = (nation.applicants || []).map(String);
+  const memberIdSet = new Set((nation.members || []).map(String));
+  const applicantPlayers = applicantIds
+    .filter(id => !memberIdSet.has(id))
     .map(id => accounts.findPlayer(id))
-    .filter(Boolean)
-    .filter(p => !RANK_TO_BI[rankFilter]
-      || (social.nationRankCode(p) || 1) === RANK_TO_BI[rankFilter]);
+    .filter(Boolean);
+  let memberPlayers;
+  if (rankFilter === 7) {
+    memberPlayers = applicantPlayers;
+  } else {
+    memberPlayers = (EMPTY_RANK.has(rankFilter) ? [] : nation.members)
+      .map(id => accounts.findPlayer(id))
+      .filter(Boolean)
+      .filter(p => !RANK_TO_BI[rankFilter]
+        || (social.nationRankCode(p) || 1) === RANK_TO_BI[rankFilter]);
+    if (!rankFilter) memberPlayers = memberPlayers.concat(applicantPlayers);
+  }
   if (byMode) memberPlayers.sort(byMode);
   const members = memberPlayers
     .map(p => {
@@ -4161,10 +4178,11 @@ export function handleNation(params) {
           ? Math.max(0, Math.floor((nowMs - last) / 1000))
           : 0;
       }
+      const isApplicant = !memberIdSet.has(String(p.id)) && applicantIds.includes(String(p.id));
       return {
         id: Number(p.id) || 0, name: p.name ?? '',
         level: Number(p.level ?? 1), klass: Number(p.klass ?? 0),
-        bI: social.nationRankCode(p) || 1,
+        bI: isApplicant ? 7 : (social.nationRankCode(p) || 1),
         bM: sessions.isOnline(p.id) ? 1 : 0,
         bz,
       };
@@ -4547,23 +4565,50 @@ export function handleNationInfo(params = {}) {
   const acc = accounts.findPlayer(String(params.pid ?? '0'));
   const nation = acc ? social.nationOf(acc) : null;
   if (!nation) return nationInfoResponse(m?.nationInfo || [], m?.nationInfoTail || {});
-  // r=84 type：1=成员列表、2=申请加入列表（bi.java:12631/12653 调用）。
-  // page 从 1 开始（ai.a(1,1,0)），20/页；旧实现忽略 type/page，只回成员。
-  const type = Number.parseInt(params.type ?? '1', 10) || 1;
+  // ★ r=84 是「国家列表」（ai.a @ ai.java:5002，窗口 93，标题 av.d(82)），
+  //   不是成员/申请列表：成员走 r=85，申请人是 r=85 里 bI=7 的行。
+  //   证据：
+  //     - bi.java:7576-7590 行 = bf.b 国家名 + bf.i 第二列（默认 av.d(383) 国力）；
+  //     - 菜单 av.aa @ av.java:1636：总览/筛选/进入国家/申请加入/成员列表/宣战；
+  //     - 宣战用 `r=88&df=<bf.a>`（bi.java:18027-18036），bf.a 必须是国家数字 id。
+  //   类型（ai.a(n2,n3,n4,...) @ ai.java:2112）：
+  //     1 国力排序 / 2 建筑筛选（blg）/ 3 最新 / 4 战功 / 5 名称筛选（name）。
+  const type = Math.min(5, Math.max(1, Number.parseInt(params.type ?? '1', 10) || 1));
   const page = Math.max(1, Number.parseInt(params.page ?? '1', 10) || 1);
-  const ids = type === 2 ? (nation.applicants || []) : (nation.members || []);
+  const blg = Number.parseInt(params.blg ?? '0', 10) || 0;
+  const nameRaw = params.name == null ? '' : decodeClientText(String(params.name)).trim();
+  const nations = social.listNations().filter(n => Array.isArray(n.members) && n.members.length > 0);
+  const buildingLevelOf = (n, id) => Math.max(0, Math.trunc(Number(n.buildings?.[id]?.level) || 0));
+  const valueOf = n => (type === 4
+    ? Math.max(0, Math.trunc(Number(n.wins) || 0))
+    : (type === 2 && blg ? buildingLevelOf(n, blg) : social.nationPower(n)));
+  let list = nations;
+  if (type === 5 && nameRaw) {
+    const q = nameRaw.toLowerCase();
+    list = list.filter(n => String(n.name || '').toLowerCase().includes(q));
+  }
+  const cmp = {
+    1: (a, b) => social.nationPower(b) - social.nationPower(a),
+    2: (a, b) => buildingLevelOf(b, blg) - buildingLevelOf(a, blg) || social.nationPower(b) - social.nationPower(a),
+    3: (a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0),
+    4: (a, b) => (Number(b.wins) || 0) - (Number(a.wins) || 0) || social.nationPower(b) - social.nationPower(a),
+    5: (a, b) => String(a.name || '').localeCompare(String(b.name || '')),
+  }[type];
+  list = [...list].sort(cmp || ((a, b) => social.nationPower(b) - social.nationPower(a)));
   const start = (page - 1) * 20;
-  const rows = ids.slice(start, start + 20)
-    .map(id => accounts.findPlayer(String(id)))
-    .filter(Boolean)
-    .map(p => ({
-      a: Number(p.id) || 0, b: p.name ?? '',
-      i: Number(p.level ?? 1), e: 0, f: 0, g: 0,
-    }));
-  // ★ B/C = 国库金币/银币；z/A = 最低储备（bi.java:18088-18091 宣战输入框）。
-  //   n2=2 是客户端行后缀模式（2 → 名称后接「级」），不是行数。
+  const rows = list.slice(start, start + 20).map(n => ({
+    a: social.nationNumId(n),
+    b: n.name || '',
+    i: valueOf(n),
+    e: Math.max(0, Math.trunc(Number(n.wins) || 0)),
+    f: (n.members || []).length,
+    g: Math.max(0, Math.trunc(Number(n.treasury) || 0)),
+  }));
+  // 尾部：n2 = 列表类型（客户端据此决定第二列标题），by2 = 建筑筛选 id；
+  // B/C = 自己国家国库金/银（宣战输入框上限），z/A = 最低储备（无配置 → 0）。
   return nationInfoResponse(rows, {
-    n2: 2, by2: String(nation.leaderPid) === String(acc.id) ? 1 : 0,
+    n2: type,
+    by2: type === 2 ? (blg & 0xff) : 0,
     B: Math.max(0, Math.trunc(Number(nation.treasury) || 0)),
     C: Math.max(0, Math.trunc(Number(nation.silver) || 0)),
     z: 0, A: 0,
@@ -4611,6 +4656,50 @@ export function handleRecharge(params = {}) {
 export function handleTextMessage(params = {}) {
   const r = Number.parseInt(params.r ?? '88', 10) || 88;
   const m = mapOf(params);
+  // ── r=88 / r=89 的国战分支 ────────────────────────────────────────
+  // ai.a(int,int,int) @ ai.java:1648：`r=88&pid=&df=<国家数字 id>&m1=<金>&m2=<银>`
+  //   = 宣战 + 储备金（窗口 125，bi.java:2959-2961；df 就是 bf.a）。
+  // ai.m(int) @ ai.java:1642：`r=89&pid=&war=<warId>`
+  //   = 守方接受战争要求并支付储备金（窗口 126 确认，bi.java:18064-18065）。
+  // df=0 是邮箱/系统消息（下方分支），不能把 df=0 当成国家 0 宣战。
+  if (r === 88 && (Number.parseInt(params.df ?? '0', 10) || 0) > 0) {
+    const acc = accounts.findPlayer(String(params.pid ?? '0'));
+    if (!acc) return textMessageResponse(88, '角色不存在');
+    const target = social.nationByNumId(Number.parseInt(params.df, 10));
+    if (!target) return textMessageResponse(88, '目标国家不存在');
+    const reserveGold = Number.parseInt(params.m1 ?? '0', 10) || 0;
+    const reserveSilver = Number.parseInt(params.m2 ?? '0', 10) || 0;
+    const res = social.declareWar(acc, target.id, reserveGold, { reserveSilver });
+    if (!res.ok) {
+      const reason = {
+        not_in_nation: '你还没有国家',
+        no_permission: '只有国王可以宣战',
+        same_nation: '不能对自己国家宣战',
+        already_at_war: '已经与该国交战',
+        insufficient_treasury: '国库金币不足',
+        insufficient_silver: '国库银币不足',
+      }[res.reason] || '宣战失败';
+      return textMessageResponse(88, reason);
+    }
+    return textMessageResponse(88, `已向 ${target.name} 宣战（储备 ${reserveGold} 金）`);
+  }
+  if (r === 89 && params.war != null) {
+    const acc = accounts.findPlayer(String(params.pid ?? '0'));
+    if (!acc) return textMessageResponse(89, '角色不存在');
+    const res = social.acceptWarDemand(acc, params.war);
+    if (!res.ok) {
+      const reason = {
+        not_in_nation: '你还没有国家',
+        no_permission: '只有国王可以接受战争要求',
+        not_defender: '这场战争你不是防守方',
+        already_settled: '战争已结束',
+        insufficient_treasury: '国库金币不足，无法支付储备金',
+        insufficient_silver: '国库银币不足，无法支付储备金',
+      }[res.reason] || '接受失败';
+      return textMessageResponse(89, reason);
+    }
+    return textMessageResponse(89, '已接受战争要求并支付储备金');
+  }
   if (r === 88 && Number.parseInt(params.m1 ?? '-1', 10) === 5) {
     const acc = accounts.findPlayer(String(params.pid ?? '0'));
     const mail = acc ? mailbox.read(acc, params.m2 ?? '0') : null;
