@@ -40,6 +40,7 @@ const KEEP_MS = 2 * 60 * 60 * 1000;      // 结束后保留 2 小时
 // 赛事档位：客户端把等级限制显示成 `e-10 … e`（b.java:183），
 // 所以每个档位的 e 就是该场等级上限；10 级一档覆盖 1..100。
 // 报名费/奖项结构遵循 aq 字段（金额与物品由服务端排期决定）。
+const CONTEST_SCHEMA = 2;               // 排期/档位结构变更时递增
 const BRACKETS = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 const TEMPLATES = BRACKETS.map((cap, i) => ({
   key: i,
@@ -96,6 +97,7 @@ function minLevelOf(rec) {
 function makeRec(slotStart, t) {
   return {
     id: contestIdOf(slotStart, t.key),
+    schema: CONTEST_SCHEMA,
     key: t.key,
     name: t.name,
     mode: t.mode,
@@ -122,7 +124,16 @@ function ensureSlot(now) {
   for (const slot of [base - SLOT_MS, base, base + SLOT_MS]) {
     for (const t of TEMPLATES) {
       const id = contestIdOf(slot, t.key);
-      if (!st[id]) st[id] = makeRec(slot, t);
+      if (!st[id]) {
+        st[id] = makeRec(slot, t);
+        continue;
+      }
+      // 旧版本落盘的赛事（档位/奖项结构不同）：没人报名就原地升级，
+      // 已有人报名则保留到结束，避免吞掉玩家报名费。
+      const prev = st[id];
+      if (prev.schema !== CONTEST_SCHEMA && prev.status === 'open' && !(prev.applicants || []).length) {
+        st[id] = makeRec(slot, t);
+      }
     }
   }
   for (const rec of Object.values(st)) settleRec(rec, now);
