@@ -11,6 +11,8 @@ import * as shop from './shop.js';
 import * as quests from './quests.js';
 import * as mailbox from './mail.js';
 import * as social from './social.js';
+import * as farm from './farm.js';
+import * as worldStatus from './worldStatus.js';
 import * as pets from './pets.js';
 import * as arena from './arena.js';
 import * as auction from './auction.js';
@@ -20,7 +22,7 @@ import * as skills from './skills.js';
 import * as gm from './gm.js';
 import * as push from './push.js';
 import * as chat from './chat.js';
-import { playerFor } from './handlers.js';
+import { playerFor, pushWorldStatus } from './handlers.js';
 import { goldOf, ledgerTail, spendGold, economySummary, moneyOf } from './economy.js';
 
 function mapOf(body = {}) {
@@ -1294,6 +1296,44 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
         }
         const r = chat.mute(pid, body.seconds ?? 600, session()?.un ?? 'admin');
         return ok({ muted: true, until: r.until });
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/farm/points') {
+      return bodyOr(body => {
+        const p = accounts.findPlayer(String(body.pid ?? ''));
+        if (!p) return fail(404, '角色不存在');
+        const res = farm.grantPoints(p, body.points);
+        if (!res.ok) return fail(400, res.reason || '发放失败', res);
+        accounts.updatePlayer(p.id, { farm: p.farm });
+        liveops.audit({
+          actor: session()?.un ?? 'admin', action: 'farm_points_grant', pid: p.id,
+          detail: { granted: res.granted, points: res.points, reason: body.reason ?? 'gm_grant' },
+        });
+        return ok({ result: res });
+      });
+    }
+
+    // 世界状态（ce 18）：客户端没有申请入口，只能由服务端/运营下发。
+    if (method === 'POST' && pathname === '/api/admin/status') {
+      return bodyOr(body => {
+        const p = accounts.findPlayer(String(body.pid ?? ''));
+        if (!p) return fail(404, '角色不存在');
+        const res = body.clear
+          ? worldStatus.clear(p, body.kind)
+          : worldStatus.apply(p, {
+            kind: body.kind, state: body.state, value: body.value, minutes: body.minutes,
+          });
+        if (!res.ok) return fail(400, res.reason || '状态操作失败', res);
+        pushWorldStatus(p, res.event);
+        liveops.audit({
+          actor: session()?.un ?? 'admin', action: body.clear ? 'status_clear' : 'status_apply',
+          pid: p.id, detail: { ...res.event },
+        });
+        return ok({
+          result: res.event,
+          status: worldStatus.current(accounts.findPlayer(p.id)),
+        });
       });
     }
 

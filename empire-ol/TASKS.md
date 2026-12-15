@@ -65,6 +65,9 @@
 | 国战储备银 | `reserveSilver` 已存储/扣款；r=83 r/s、r=26 j/k、r=25 k 全部接线 | PROTOCOL §140 |
 | r=51 家园升级费用/时间 | 客户端 bt 读取四项；命令无参数、原服数值无来源 → 金价即时升级，其余 0 | PROTOCOL §140 |
 | r=93 ac/ad 银/铜价 | 寄售只有金价模型；银/铜价无输入 → 0 | PROTOCOL §140 |
+| 世界状态 ce18 | 实体 Y/Z/aa/ac/ad/ae + 心跳 type18 全链路；客户端无申请入口，后台 `/api/admin/status` 为唯一写入源；解毒草清 debuff | PROTOCOL §141 + world-status.test.js |
+| 农场点发放 | `farm.grantPoints` + `/api/admin/farm/points`（正数/100 万封顶/审计），守卫走真实 xfarmguarder | PROTOCOL §141 |
+| r=30/36 记录 70/71 | e/f/g/h/i/j/k 与暴击位按 ce.b/ab.a 解码回归 | PROTOCOL §141 + battle-round-wire.test.js |
 | r=85 批准入国 | `xcountryaccept` 后回写 nationId；HTTP r85 rank7 清空、bI 7→1 | PROTOCOL §138 |
 | r=84 `z/A` 宣战最低储备 | 语义=最低储备（低于 z 且低于 A → 客户端报错）；数值无客户端常量，服务端配 0 | PROTOCOL §106/§136 |
 | r=40 type=7「照片」组 `0x2/0x1` | 无自定义头像/照片字段（造型只有 face 0..3） | PROTOCOL §117 |

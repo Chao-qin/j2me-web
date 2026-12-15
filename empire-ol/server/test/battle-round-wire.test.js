@@ -10,7 +10,7 @@
 //   所以 12 不是合法相位；本轮数、计时为 0 也会让回合制逻辑错位。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { battleActionResponse, battleRoundResponse } from '../src/protocol.js';
+import { battleActionResponse, battleRoundResponse, ceActionHeader, ceHit } from '../src/protocol.js';
 import { accounts, handleBattleAction } from '../src/handlers.js';
 import { world } from '../src/world.js';
 
@@ -77,4 +77,49 @@ test('battleRoundResponse 也接受 head 覆盖（r=36 复用同一布局）', (
   assert.equal(got.round, 2);
   assert.equal(got.bid, 3);
   assert.equal(got.consumed, b.length);
+});
+/** 复刻 ce.b(byte[]) @ ce.java:2276-2293 的 case 70/71 字段读取。 */
+function decodeCeRecord(hex) {
+  const b = Buffer.from(hex, 'hex');
+  const type = b[0];
+  const rec = { type, e: b[1], f: b[2], g: b[3], h: b[4],
+    i: b.readInt16BE(5), j: b.readInt16BE(7), k: b.readInt16BE(9) };
+  if (type === 71) delete rec.k;   // case 71 只读到 j
+  return rec;
+}
+
+test('r=30/36 战斗记录：ceActionHeader/ceHit 按 ce.b case 70/71 解出 e/f/g/h/i/j/k', () => {
+  const records = [
+    ceActionHeader({ actor: 1, target: 12, g: 1, hits: 2, i: 77, j: 3, k: 4 }),
+    ceHit({ actor: 1, target: 12, action: 13, crit: true, delta: -120 }),
+    ceHit({ actor: 12, target: 1, action: 11, crit: false, delta: -35 }),
+  ];
+  const b = battleRoundResponse({ head: 30, round: 4, bid: 7, seconds: 25, aA: 5,
+    records, labels: ['普攻', '暴击', '反击'] });
+  const got = parseBattleRound(b);
+
+  const header = decodeCeRecord(got.records[0]);
+  assert.equal(header.type, 70);
+  assert.equal(header.e, 1, 'e = 出手槽位');
+  assert.equal(header.f, 12, 'f = 目标槽位');
+  assert.equal(header.g, 1, 'g = 动作组（ab.java:348 按 1/3/4 分支）');
+  assert.equal(header.h, 2, 'h = 后续命中记录数（bi.java:10860 分组）');
+  assert.equal(header.i, 77, 'i = 动作 id（ab.java:378 → ac.m）');
+  assert.equal(header.j, 3);
+  assert.equal(header.k, 4);
+
+  const crit = decodeCeRecord(got.records[1]);
+  assert.equal(crit.type, 71);
+  assert.equal(crit.g, (13 | 0x80), 'g 低 7 位=动作 id，高位=暴击（ab.java:530-531）');
+  assert.equal(crit.g & 0x7f, 13, '去掉高位仍是动作 13');
+  assert.equal((crit.g >> 7) & 1, 1, '暴击位');
+  assert.equal(crit.i, -120, 'i = HP 变化（负=伤害）');
+
+  const normal = decodeCeRecord(got.records[2]);
+  assert.equal(normal.g, 11, '非暴击不置高位');
+  assert.equal((normal.g >> 7) & 1, 0);
+  assert.equal(normal.i, -35);
+
+  assert.deepEqual(got.labels, ['普攻', '暴击', '反击'], 'n 条 UTF 与记录一一对应');
+  assert.equal(got.consumed, b.length, '字节恰好消费完');
 });

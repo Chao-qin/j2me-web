@@ -363,10 +363,13 @@ export function playerEntity(opts = {}) {
     parts.push(u8(opts.nationRank ?? 0));        // bI
   parts.push(i32(st.nationContrib ?? 0), i32(st.rep ?? 0),
              i32(st.wins ?? 0), i32(st.kills ?? 0)); // ar,aA,aE,aF
-  parts.push(u8(0));                        // Y
-  parts.push(i32(0), i32(0));               // Z, aa
-  parts.push(u8(0));                        // ac
-  parts.push(i32(0), i32(0));               // ad, ae
+  // Y/Z/aa = buff 状态/数值/剩余分钟；ac/ad/ae = debuff（ai.java:3395-3404）。
+  // 客户端 v.java:335-340 按 Y/ac 是否为 1..6/81 画状态图标。
+  const ws = opts.worldStatus || {};
+  parts.push(u8(ws.buffState ?? 0));                          // Y
+  parts.push(i32(ws.buffValue ?? 0), i32(ws.buffMinutes ?? 0)); // Z, aa
+  parts.push(u8(ws.debuffState ?? 0));                        // ac
+  parts.push(i32(ws.debuffValue ?? 0), i32(ws.debuffMinutes ?? 0)); // ad, ae
   // an = 宠物栏容量（am 构造 `new am(g)` 会 `a(g.an)` → h = an*10+19）。
   // 默认 3 → 20..49 槽（30 个宠物位），与客户端 bd/cp 的固定扫描区间一致。
   parts.push(u8(opts.petBagLevel ?? 3), u8(0), u8(0)); // an, ao, I
@@ -1986,6 +1989,21 @@ export function battleRoundResponse(opts = {}) {
   parts.push(u8(0));   // ai.m 在 ai.o 之后固定 readByte
   parts.push(u8(0));   // ai.u：0 条聊天
   return Buffer.concat(parts);
+}
+
+/** ce type18 世界状态（12 字节）：[18][i32 实体 id][e=清除?][f=1buff/2debuff]
+ *  [g=状态 id][h=数值][i16 分钟]。字段布局见 ce.b @ ce.java:2214-2221，
+ *  执行体 @ ce.java:1860-1890；图标显示 v.java:335-340。 */
+export function ceStatusCommand({ pid = 1, kind = 'buff', state = 0, value = 0, minutes = 0, clear = false } = {}) {
+  const b = Buffer.alloc(12);
+  b[0] = 18;
+  b.writeInt32BE(Number(pid) | 0, 1);
+  b[5] = clear ? 1 : 0;
+  b[6] = (String(kind) === 'debuff' || Number(kind) === 2) ? 2 : 1;
+  b[7] = state & 0xff;
+  b[8] = value & 0xff;
+  b.writeInt16BE(minutes | 0, 9);
+  return b;
 }
 
 // ce 战斗行动记录（12 字节，ce.b(byte[]) @ ce.java:2184 的 case 70/71）：

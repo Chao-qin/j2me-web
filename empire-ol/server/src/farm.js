@@ -311,6 +311,22 @@ export const GUARD_TYPES = {
 export const FARM_MAX_LEVEL = 10;
 export const FARM_UPGRADE_ITEM = 20006;   // 矿洞水晶（升级道具）
 
+/**
+ * 受控发放农场点（管理员/补偿用）：
+ * 客户端没有充值/购买农场点的入口，运营只能通过后台发放；这里是唯一写入口。
+ * 上限 1,000,000，避免一次误操作把排行榜/守卫经济打穿。
+ */
+export function grantPoints(player, points, { max = 1_000_000 } = {}) {
+  const farm = farmOf(player);
+  if (!farm) return { ok: false, reason: 'no_farm' };
+  const n = Math.trunc(Number(points) || 0);
+  if (!n) return { ok: false, reason: 'bad_amount' };
+  if (n < 0) return { ok: false, reason: 'bad_amount' };
+  const cur = Math.max(0, Number(farm.points) || 0);
+  farm.points = Math.min(Math.max(0, Math.trunc(Number(max) || 1_000_000)), cur + n);
+  return { ok: true, points: farm.points, granted: farm.points - cur };
+}
+
 export function guardInfo(farm) {
   if (!farm || !farm.guard) return null;
   if (Number(farm.guard.expiresAt || 0) <= Date.now()) {

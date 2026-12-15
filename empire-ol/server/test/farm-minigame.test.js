@@ -52,6 +52,32 @@ test('农场守卫：扣积分、24 小时有效；积分不足失败', () => {
   assert.equal(farm.hireGuard(p, 4).reason, 'insufficient_points');
 });
 
+test('农场点受控发放：grantPoints 只接受正数、100 万封顶，可直接雇守卫', () => {
+  const p = newPlayer('grant');
+  assert.equal(farm.grantPoints(p, 0).reason, 'bad_amount');
+  assert.equal(farm.grantPoints(p, -5).reason, 'bad_amount');
+  const g = farm.grantPoints(p, 900);
+  assert.equal(g.ok, true, JSON.stringify(g));
+  assert.equal(p.farm.points, 900);
+  assert.equal(g.granted, 900);
+
+  // 第二次发放超过上限：只加到 1,000,000
+  const cap = farm.grantPoints(p, 2_000_000);
+  assert.equal(cap.ok, true);
+  assert.equal(p.farm.points, 1_000_000);
+  assert.equal(cap.granted, 999_100);
+
+  // 从「受控发放」的点数直接走真实雇佣入口（不靠测试直接写 points）
+  const h = farm.hireGuard(p, 1);
+  assert.equal(h.ok, true, JSON.stringify(h));
+  assert.equal(p.farm.points, 999_000, '初级守卫 1000 点');
+  assert.equal(p.farm.guard.type, 1);
+
+  // 没有农场的玩家不可发放
+  const q = accounts.createPlayer(`uid-${Date.now()}-nf`, '无农场', {}).player;
+  assert.equal(farm.grantPoints(q, 100).reason, 'no_farm');
+});
+
 test('偷菜：无守卫可偷；守卫需按等级击败；自己的农场不可偷', () => {
   const owner = newPlayer('steal-owner');
   const thief = newPlayer('steal-thief');
