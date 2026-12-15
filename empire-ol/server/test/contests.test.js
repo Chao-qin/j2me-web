@@ -61,16 +61,18 @@ test('r=47：列表按客户端 aq 字段给出赛事、报名费、奖项、人
   assert.equal(first.p, 0);
   assert.equal(first.q, 0);
 
-  // 编码回包：head=47，count 与行数一致
+  // 编码回包：head=47，count 与「同一时刻」再取一次的行数一致
+  // （不能用上面 rows：测试可能跨整点，第二次 listRows 会切到下一小时）
   const buf = handleMail({ pid: '0', r: '47' });
   assert.equal(buf[0], 47);
   assert.equal(buf.readInt16BE(1), 0);
-  assert.equal(buf[3], rows.length);
+  assert.equal(buf[3], contests.listRows().length);
 });
 
 test('xapplymatch：按赛事 id 报名并扣三币种；重复报名/等级不符被拒', () => {
   reset();
-  const now = Math.floor(Date.now() / SLOT) * SLOT + 60 * 1000;
+  const slot = Math.floor(Date.now() / SLOT) * SLOT + SLOT;   // 下一个整点场，避免当前场已过报名截止
+  const now = slot + 60 * 1000;
   const open = rowsOf(now).find(r => r.b === 0 && r.g === 1);
   const p = makePlayer('新手', 5, 5);
 
@@ -101,7 +103,7 @@ test('xapplymatch：按赛事 id 报名并扣三币种；重复报名/等级不�
 
 test('结算：两人报名 → 1v1 对阵 → 40%/20% 奖金 + 参与奖', () => {
   reset();
-  const slot = Math.floor(Date.now() / SLOT) * SLOT;
+  const slot = Math.floor(Date.now() / SLOT) * SLOT + SLOT;
   const now = slot + 60 * 1000;
   const elite = contests.listRows(now).find(r => r.e === 30);
   const a = makePlayer('冠军', 28, 10);
@@ -137,7 +139,7 @@ test('结算：两人报名 → 1v1 对阵 → 40%/20% 奖金 + 参与奖', () =
 
 test('人数不足 2 人：到截止时间全额退报名费', () => {
   reset();
-  const slot = Math.floor(Date.now() / SLOT) * SLOT;
+  const slot = Math.floor(Date.now() / SLOT) * SLOT + SLOT;
   const now = slot + 60 * 1000;
   const open = contests.listRows(now).find(r => r.g === 1);
   const p = makePlayer('孤单', 5, 3);
@@ -155,7 +157,7 @@ test('人数不足 2 人：到截止时间全额退报名费', () => {
 
 test('r=48：按赛事 id 返回轮次与对阵（左/右方名与比赛 id）', () => {
   reset();
-  const slot = Math.floor(Date.now() / SLOT) * SLOT;
+  const slot = Math.floor(Date.now() / SLOT) * SLOT + SLOT;
   const now = slot + 60 * 1000;
   const elite = contests.listRows(now).find(r => r.e === 30);
   const a = makePlayer('左方', 28, 10);
@@ -178,7 +180,7 @@ test('r=48：按赛事 id 返回轮次与对阵（左/右方名与比赛 id）',
 
 test('r=35 观战：比赛 id 能反查到赛事与双方', () => {
   reset();
-  const slot = Math.floor(Date.now() / SLOT) * SLOT;
+  const slot = Math.floor(Date.now() / SLOT) * SLOT + SLOT;
   const now = slot + 60 * 1000;
   const elite = contests.listRows(now).find(r => r.e === 30);
   const a = makePlayer('观a', 28, 10);
@@ -197,7 +199,7 @@ test('r=35 观战：比赛 id 能反查到赛事与双方', () => {
 
 test('旧版本落盘赛事（不同档位结构）无人报名时原地升级', () => {
   reset();
-  const slot = Math.floor(Date.now() / SLOT) * SLOT;
+  const slot = Math.floor(Date.now() / SLOT) * SLOT + SLOT;
   const now = slot + 60 * 1000;
   // 12-15 上一版：key=1 是 30 级档、报名费 5、schema 缺失
   const id = Math.floor(slot / 60000) * 10 + 1;

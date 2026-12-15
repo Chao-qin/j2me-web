@@ -10,7 +10,7 @@ function newPlayer(tag) {
   return accounts.createPlayer(`uid-${t}`, `战${t.slice(-6)}`, {}).player;
 }
 
-test('battleEndsAt 后自动结算：国力高者胜，胜方得储备+20%战利品，双方战报可查', () => {
+test('battleEndsAt 后自动结算：国力高者胜，守方未付储备 → 5% 国库战利品', () => {
   const a = newPlayer('auto-a');
   const b = newPlayer('auto-b');
   const na = social.createNation(a, `强${Date.now() % 100000}`);
@@ -33,13 +33,13 @@ test('battleEndsAt 后自动结算：国力高者胜，胜方得储备+20%战利
   const war = list.find(w => w.id === warId);
   assert.equal(war.state, 'settled', '到点必须自动结算');
   assert.equal(war.winnerNationId, na.nation.id, '国力高（1000+成员×100）胜');
-  assert.equal(war.report.spoils, 100, '败方国库 500 的 20%');
-  assert.equal(war.report.payout, 100, '储备金 0 + 战利品 100');
+  assert.equal(war.report.spoils, 25, '败方国库 500 的 5%（守方未付储备）');
+  assert.equal(war.report.payout, 25, '储备金 0 + 战利品 25');
 
   const A2 = liveops.state.nations[na.nation.id];
   const B2 = liveops.state.nations[nb.nation.id];
-  assert.equal(A2.treasury, 1100, '胜方国库 1000 + 100');
-  assert.equal(B2.treasury, 400, '败方国库 500 - 100');
+  assert.equal(A2.treasury, 1025, '胜方国库 1000 + 25');
+  assert.equal(B2.treasury, 475, '败方国库 500 - 25');
 
   // r=27 type=2 战况里能看到结算结果（胜方/败方/+奖励）
   const buf = handleBattleReport({ type: '2' });
