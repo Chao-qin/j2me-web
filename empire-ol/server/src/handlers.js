@@ -30,6 +30,7 @@ import { sessionBindings } from './sessionBinding.js';
 import { sessionTokens } from './sessionTokens.js';
 import { errorResponse } from './protocol.js';
 import * as shop from './shop.js';
+import * as playerStats from './playerStats.js';
 import * as team from './team.js';
 import * as farm from './farm.js';
 import { SPA_ITEMS, homeOf, warehouseRows, warehouseCapacity } from './home.js';
@@ -3466,6 +3467,17 @@ export function handleBattleEnd(params = {}) {
     lastBattleLog.set(String(pid), entry);
   }
 
+  // 玩家统计：胜利 +1 胜场；PvE 击杀按怪物组成员数，PvP 击杀 1。
+  // 放在幂等 claim 之后，重复 r=33 不会重复累计。
+  if (acc && victory) {
+    playerStats.recordBattle(acc, {
+      victory: true,
+      pvp: isPvp,
+      kills: isPvp ? 1 : (group?.members?.length || 1),
+    });
+    accounts.updatePlayer(acc.id, { stats: acc.stats });
+  }
+
   // PvP：服务端权威，双方都要落库（客户端 r=33 只报自己的结果码）
   if (result?.kind === 'pvp') {
     settlePvp(acc, pid, result);
@@ -4027,6 +4039,8 @@ export function handleProfile(params = {}) {
     ? nationWireOf(p)
     : { bG: ov.bG ?? 0, bH: ov.bH ?? '', bI: ov.bI ?? 0 };
   const spouse = known ? (wedding.marriageOf(p.id)?.spouseName || '') : (ov.aH ?? '');
+  // c(95)/c(98)/c(99)：国家贡献度/胜利次数/杀敌次数（存在 player.stats）
+  const st = known ? playerStats.statsOf(p) : { kills: 0, wins: 0, nationContrib: 0 };
   return profileResponse({
     id: Number(p.id ?? params.pid ?? 1) || 1,
     name: p.name ?? ov.name ?? 'Player',
@@ -4040,8 +4054,11 @@ export function handleProfile(params = {}) {
     bF: ov.bF, bz: items.applyPartCode(p.bz ?? ov.bz, items.partCodeOf(p)), bA: ov.bA, by: ov.by, bn: ov.bn,
     bB: ov.bB, bC: ov.bC, bD: ov.bD, bG: wire.bG, bH: wire.bH,
     bI: wire.bI, bo: ov.bo,
-    aA: p.aA ?? ov.aA ?? 0, ar: p.ar ?? ov.ar ?? 0,
-    aH: spouse, aE: p.aE ?? ov.aE ?? 0, aF: p.aF ?? ov.aF ?? 0,
+    aA: p.aA ?? ov.aA ?? 0,
+    ar: st.nationContrib,                 // c(95) 国家贡献度
+    aH: spouse,
+    aE: st.wins,                          // c(98) 胜利次数
+    aF: st.kills,                         // c(99) 杀敌次数
   }, playerDataFor(params.pid, m).inventory);
 }
 

@@ -3522,3 +3522,22 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
 - 保持 0：仅资料页展示、服务端无玩家级贡献/战绩统计；
 - 若要显示真实值，需新增 `player.stats = { kills, wins, nationContrib }` 并在战斗结算/捐献处累加（新功能，另行评审）。
 - 全量 **838 条（837 通过 + 1 PG 跳过，0 失败）**。
+
+## 九十三、玩家统计：r=41 c(95)/c(98)/c(99) 接真实数据
+
+- 新增 `server/src/playerStats.js`：
+  - `statsOf(player)` 规范化 `{kills, wins, nationContrib}`；
+  - `recordBattle(player,{victory,kills,pvp})`：胜利 +1 胜场，
+    PvE 击杀按怪物组成员数、PvP 击杀 +1；
+  - `addStats(player,patch)`。
+- 接线：
+  - `handleBattleEnd` 在 permit/幂等校验通过后累计（重复 r=33 不会重复计）；
+  - `social.declareWar` 成功时给宣战者 `nationContrib +1`；
+  - `handleProfile` 的 `ar/aE/aF` 改为读取 `player.stats`
+    （c(95) 国家贡献度 / c(98) 胜利次数 / c(99) 杀敌次数）。
+- 测试：
+  - `player-stats.test.js` 纯函数（胜利才计胜场、负数归零、PvP 击杀 +1）；
+  - `battlePermit.test.js` r=33 胜利后 wins=1、kills=怪物组成员数；
+  - `world-war.test.js` 宣战后 nationContrib=1；
+  - `nation-overview.test.js` r=41 资料页 ar/aE/aF 下发统计值。
+- 全量 **839 条（838 通过 + 1 PG 跳过，0 失败）**。

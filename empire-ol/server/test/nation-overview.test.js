@@ -6,6 +6,7 @@ import { nationOverviewResponse } from '../src/protocol.js';
 import * as social from '../src/social.js';
 import * as wedding from '../src/wedding.js';
 import { sessions } from '../src/sessions.js';
+import { addStats } from '../src/playerStats.js';
 
 class DIS {
   constructor(b) { this.b = b; this.p = 0; }
@@ -179,6 +180,7 @@ test('r=41 角色详情：bm/bG/bH/bI/aH 用玩家真实称号/国家/官阶/配
   const created = social.createNation(king, `档案国${Date.now()}`);
   assert.equal(created.ok, true, JSON.stringify(created));
   wedding.setPlayerResolver(id => accounts.findPlayer(id));
+  addStats(king, { wins: 4, kills: 7, nationContrib: 1 });
   const wed = wedding.marry({ hostPid: king.id, spousePid: spouse.id });
   assert.equal(wed.ok, true, JSON.stringify(wed));
 
@@ -199,8 +201,10 @@ test('r=41 角色详情：bm/bG/bH/bI/aH 用玩家真实称号/国家/官阶/配
   assert.ok(b.readUInt8(p) === 0); p += 1; // bo
   p += 4; // aA
   assert.equal(b.readUInt8(p), 4, '尾部 bI 也是官阶'); p += 1;
-  p += 4; // ar
+  assert.equal(b.readInt32BE(p), 1, 'ar = 国家贡献度'); p += 4;
   assert.equal(utf(), spouse.name, 'aH = 配偶');
+  assert.equal(b.readInt32BE(p), 4, 'aE = 胜利次数'); p += 4;
+  assert.equal(b.readInt32BE(p), 7, 'aF = 杀敌次数');
 });
 
 test('r=85 成员行：bI=真实官阶，bM bit0=在线状态', () => {
@@ -234,3 +238,5 @@ test('r=85 成员行：bI=真实官阶，bM bit0=在线状态', () => {
   assert.equal(k.bM & 1, 0, '国王未建立会话 → 不在线');
   assert.equal(m.bM & 1, 1, '成员有会话 → 在线');
 });
+
+
