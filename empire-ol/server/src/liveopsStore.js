@@ -22,6 +22,8 @@ function emptyState() {
     pvpPairs: {},    // "a:b" -> [交手时间戳]
     season: null,    // { id, name, startsAt, endsAt }
     seasonHistory: [],
+    contests: {},    // 比武大会：id -> { id, name, fee, awards, applicants, matches, ... }
+    contestMatchSeq: 1_000_000_000, // 比赛 id 发号器（i32 内）
     approvals: [],   // 高额补发双人复核：{ id, action, payload, requestedBy, status, at }
     audit: [],       // { id, at, actor, action, pid, detail }
   };

@@ -2058,18 +2058,15 @@ matchOrderWithListing(buyer, seller, listing, order):
     `53` 打开 4 项菜单（查看详情 / 观战 / 参战 / 返回）→
     `56×2` 选「参战」→ `53` 打开确认框（窗口 200，按钮 取消/确定）→
     `56` 选「确定」→ `53` 发出 `xapplymatch <opponentPid>`。
-  - 「参战」确认（窗口 200）→ **`xapplymatch <opponentPid>`**（bi.java:11680）
-    → 服务端**不看参数**，把调用者入队 + `arena.tryMatch`，命中写
-    `pvpPending`。实测 A(24) 发 `xapplymatch 1000`、B(1000) 发
-    `xapplymatch 24`；A 单独报名时 `/api/arena.queue={size:1,pids:[24]}`，
-    B 报名后变 `{size:0}`（`tryMatch` 删两条），即配对成功。
-  - 「观战」确认（窗口 202）→ **`r=35&tid=<列表序号>`**（实机 tid=2，
-    不是 pid）；服务端用 r47 最近一次对手顺序反查真实 pid
-    （`resolveArenaTid`，含“返回”占位，试 n-1 / n-2），
-    pvpPending 存在时优先用配对结果。
-  - 服务端 r=47 = `arena.opponentsOf`（等级差 ≤10）。行格式复用 aq：
-    `c`=名字、`b`=单/队、`e`=等级；**`g/h/i` 是报名费（金/银/铜）**，
-    当前服务端不收费，必须发 0（发 hp/atk/def 会让确认框显示假费用）。
+  - 「参战」确认（窗口 200）→ **`xapplymatch <赛事 id>`**（bi.java:11681，
+    取 `aq2.a`，不是玩家 pid）→ 报名并扣报名费，见 §132。
+    *（12-15 之前误当成 `xapplymatch <opponentPid>` 的排队匹配，已修正。）
+  - 「观战」确认（窗口 202）→ **`r=35&tid=<比赛 id>`**（bi.java:8970-8976，
+    `bh.c()` 取 r=48 行里的比赛 id）。赛事比赛 id ≥ 1e9，
+    与旧「列表序号」快照（`resolveArenaTid`）不再冲突。
+  - 服务端 r=47 = 比武大会列表（aq 行）：`a`=赛事 id、`c`=开赛时间、
+    `d`=报名截止、`e`=等级上限、`f`=人数上限、`g/h/i`=报名费（金/银/铜）、
+    `j..o`=冠/亚/参与奖、`p/q`=报名人数。见 §132。
 
 - **r13 响应头 n4/n5/n6 = 三币种**（`ai.g.J/K/L`，ai.java:5109）：
   客户端购买校验 `ai.g.J >= bu.ab`（bi.java:15891）、主界面金币
@@ -4656,3 +4653,50 @@ r24 quest  : by3=1 d=初次狩猎 e=击败3只… h=数量3 目标… i=经验10
 - `wedding.test.js`：邀请后 601→591，重复邀请仍 591；r=40 type=16 好友行 bM=1；
 - `protocol.test.js`：type=10 只返回已接该任务的玩家；
 - 全量 **881 条（880 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百三十二、r=47 比武大会 / xapplymatch 报名 / r=48 赛况（修正旧「对手列表」实现）
+
+### 证据链
+- **列表**：窗口码 43（bi.java:5790）→ `ai.A()` = `r=47&pid=` →
+  `ai.j(byte[],Vector) @ ai.java:2468` 解析 aq 行；空列表时客户端弹
+  「There are currently no contest」（bi.java:8065）。
+- **aq 行字段**（顺序即协议）：
+  `a(i32 赛事 id) b(u8 单/团) c(UTF 开赛时间) e(i16 等级上限) f(i16 人数上限)
+   g/h/i(i32 报名费 金/银/铜) ——丢弃 i32—— j(UTF 冠军奖) k(i16 数量)
+   ——丢弃 i32—— l(UTF 亚军奖) m(i16) ——丢弃 i32—— n(UTF 参与奖) o(i16)
+   p(u8 在线人数) d(UTF 报名截止) q(i32 报名人数)`。
+- **详情页**（`b.java:174-230`）逐字段读：`c`「Resorting to violence time」、
+  `d`「Application deadline」、`p`「club online」、`e-10..e` 等级限制、
+  `b` 单/团、`f` 人数上限、`q` 已报名、`g/h/i` 三项报名费、
+  `j..o` 冠/亚/参与奖；奖项文案「1st place 40% of the total registration fee」
+  「Second received 20% of the entry fee」。
+- **报名**：窗口 200 确认 → `xapplymatch <aq.a>`（bi.java:11681）。
+  全反编译树中 `xapplymatch` 只有这一处，参数是**赛事 id**。
+- **观战**：「Watch resorting to violence will be fighting」→
+  `ai.s(aq.a)` = `r=48&match=<赛事 id>`（bi.java:9003）；
+  `ai.i @ ai.java:2433` 解析 `[48][i16 status][u8 轮次][u8 n]`
+  + n×(i32 比赛 id, UTF 左方名, i32 右方 id, UTF 右方名)；
+  `bh.java:21-46` 渲染「左方 Against 右方」，选中行把**比赛 id**回传。
+- **看比赛**：选中行 → 窗口 202 → `r=35&tid=<比赛 id>`（bi.java:8960-8976）。
+
+### 实现（server/src/contests.js）
+- 每小时 3 档赛事（新手 1 金/精英 5 金/王者 10 金），`:45` 截止报名，
+  `:45–:15` 进行中，结束后发奖；状态存 `liveops.state.contests`（JSON/PG 同源）。
+- `xapplymatch <赛事 id>`：校验赛事/截止/等级段（`max(1, e-10)..e`）/人数上限/重复报名，
+  用 `economy.recordMoney` 一次性扣金/银/铜（不足整体失败）。
+- 结算：报名费池冠军 40%、亚军 20%（客户端文案口径）；奖项名→内容库 defId
+  发物品（内容库没有同名物品时只记 `missing`，不臆造 id）。
+- 人数 <2：到截止时间全额退报名费。
+- r=48：`match=<赛事 id>` → 轮次 1 + 对阵行；`rankPairListResponse` 复用。
+- 旧 `arena.opponentsOf` 快照仍保留给 `resolveArenaTid` 的旧序号兼容路径。
+
+### 无法证据化 / 明确取舍
+- 客户端没有任何「赛程生成 / 胜负上报 / 观战快照」协议；对阵由服务端按报名顺序
+  两两配对、按（等级, 竞技积分, 报名先后）判胜负（服务端自有规则）。
+- `r=35&tid=<比赛 id>` 在客户端只接受**战斗开始包**（ai.z），没有观众视角包；
+  目前该 tid 落到普通战斗回退，未伪造观战数据（记录为无源）。
+
+### 测试
+- 新增 `server/test/contests.test.js` 6 条：aq 列表字段、报名扣费/重复/等级、
+  1v1 结算 40%/20%+参与奖、人数不足退款、r=48 对阵解析、比赛 id 反查。
+- 全量 **887 条（886 通过 + 1 PG 跳过，0 失败）**。

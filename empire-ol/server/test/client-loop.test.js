@@ -20,13 +20,15 @@ function newPlayer(prefix) {
   return { pid: String(p.id), player: playerFor(p.id, map) };
 }
 
-test('r47 是比武对手列表，不是邮件', () => {
+test('r47 是比武大会列表（aq 行），不是邮件', () => {
   const a = newPlayer('contest');
   newPlayer('contest2');
   const b = handleMail({ pid: a.pid, r: '47', map: String(map.id) });
   assert.equal(b[0], 47);
   assert.equal(b.readInt16BE(1), 0);
-  assert.ok(b[3] >= 1, '至少一个对手');
+  assert.ok(b[3] >= 1, '至少一场赛事');
+  // aq.a = 赛事 id（分钟序号×10+档位），不是玩家 pid
+  assert.ok(b.readInt32BE(4) >= 100_000, '赛事 id');
 });
 
 test('竞技场配对：心跳不推 head=35（客户端会丢包），改由 r=35 开局', () => {
@@ -70,7 +72,7 @@ test('V2 的 npcs 摆放会生成 ba 实体（带对话/选项）', () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('r47 行的 g/h/i 是报名费字段：不收费时必须是 0（不能拿 hp/atk/def 冒充）', () => {
+test('r47 行的 f/g/h/i 是人数上限与报名费（不能拿等级/属性冒充）', () => {
   const a = newPlayer('fee');
   newPlayer('fee2');
   const b = handleMail({ pid: a.pid, r: '47', map: String(map.id) });
@@ -91,10 +93,11 @@ test('r47 行的 g/h/i 是报名费字段：不收费时必须是 0（不能拿 
   const gold = readInt32();   // g
   const silver = readInt32(); // h
   const copper = readInt32(); // i
-  assert.ok(name.length > 0);
-  assert.ok(level >= 1);
-  assert.equal(limit, 0);
-  assert.equal(gold, 0, '报名费金币 = 0');
+  // aq.c 是客户端详情页的「Resorting to violence time」，即开赛时间（b.java:174）
+  assert.match(name, /^\d{2}-\d{2} \d{2}:\d{2}$/, `开赛时间: ${name}`);
+  assert.ok(level >= 1, '等级上限');
+  assert.ok(limit >= 2, '报名人数上限（b.java:214 用 f 显示「Limit the number of applicants」）');
+  assert.ok(gold >= 1, '报名费金币 = 1（新手场）');
   assert.equal(silver, 0, '报名费银币 = 0');
   assert.equal(copper, 0, '报名费铜币 = 0');
 });

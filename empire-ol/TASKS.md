@@ -31,7 +31,8 @@
 | r=83 mode2/mode3 | `ai.a(dis,bf) @ ai.java:4918/3715` | mode2：L(slot/type/level/remaining) + M(type/level/金/银/铜/铁/木/石/time/reqType/reqLevel)，`nationBuildingResponse` 一致；mode3：5×UTF 与 `nationTextResponse` 一致 |
 | r=21 工单/指令 | `ai.e(byte[],StringBuffer) @ ai.java:4638` | status<0 → UTF 提示；否则 i16 命令数 + n×12B；`combatCommandResponse([])` 返回 10 → 客户端关窗提示。att 30B = cf 的 l..q/g/h/k（金/银/铜/附件），服务端解码成摘要 |
 | r=63 创建角色 | `ai.E @ ai.java:5688` | `[63][i16 status][i32 pid][UTF name][i32 bz][i32 bA][u8 look][u8 level]`；错误码 -105/-111/-107 均带 UTF |
-| r=48 排行对列表 | `ai.i(byte[],Vector) @ ai.java:2433` | `[48][i16][u8 first][u8 n] + (i32,UTF,i32,UTF)` 与 `rankPairListResponse` 一致 |
+| r=48 赛况/排行对 | `ai.i(byte[],Vector) @ ai.java:2433` | `[48][i16][u8 轮次][u8 n] + (i32 比赛id,UTF 左方,i32 右方id,UTF 右方)`；`match=<赛事 id>` → 比武对阵（§132），无 match 时回排行对 |
+| r=47 比武大会 | `ai.j(byte[],Vector) @ ai.java:2468` | aq 行全部接线（赛事 id/开赛/截止/等级/人数/报名费/奖项/报名数）；`xapplymatch <赛事 id>` 报名扣费、结算 40%/20%、人数不足退款（§132） |
 | r=54 区服登录 | `ai.g(byte[]) @ ai.java:4280` | `[54][i16 status][UTF au] + ai.d(dis)`（id/name/bz/bA/by/look/level/bf），`zoneLoginResponse` 一致 |
 | r=59 服务器列表 | `ai.o(byte[]) @ ai.java:5611` | `[59][u8 count][(UTF name, UTF addr, UTF extra)]`，`handleServerList` 一致（addr 不带 http://） |
 | r=57 版本校验 | `ai.i(byte[]) @ ai.java:4337` | `[57][i16 0][UTF bb][UTF 丢弃][UTF bc]` 与 `versionCheckResponse` 一致 |

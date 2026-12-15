@@ -11,6 +11,7 @@
 import * as social from './social.js';
 import * as mailbox from './mail.js';
 import * as arena from './arena.js';
+import * as contests from './contests.js';
 import * as quests from './quests.js';
 import * as activities from './activities.js';
 import * as pets from './pets.js';
@@ -525,8 +526,16 @@ export function dispatchXCommand(player, raw, deps = {}) {
       break;
     }
 
-    // ── 竞技场报名
+    // ── 比武大会报名（窗口 200 → bi.java:11681 `xapplymatch <aq.a>`）
+    // ★ 参数是**赛事 id**，不是玩家 id；旧实现当竞技场排队处理，导致
+    //   报名费/奖项/截止时间全部丢失。只有在参数不是有效赛事时才回退旧排队。
     case 'xapplymatch': {
+      const contestId = num(args[0]);
+      const contest = contestId ? contests.get(contestId) : null;
+      if (contest) {
+        result = contests.apply(player, contestId);
+        break;
+      }
       arena.enqueue(player.id, Number(player.level ?? 1) || 1, Number(player.arenaPoints ?? 0) || 0);
       const match = arena.tryMatch(player.id);
       if (match && deps.onArenaMatch) deps.onArenaMatch(player, match);
