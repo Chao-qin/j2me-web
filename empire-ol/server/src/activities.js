@@ -345,7 +345,9 @@ export function dispatchCommands(player, commands = [], deps = {}) {
         // 卖出后按 bu.B × 数量加钱；客户端同样先本地记账再上报）
         if (code === 2) {
           const map = deps.map || null;
-          const row = (player.bag || [])[Number(f.j ?? 0) || 0];
+          const rawSlot = Number(f.j ?? 0) || 0;
+          const bagIdx = rawSlot >= 20 ? rawSlot - 20 : rawSlot;
+          const row = (player.bag || [])[bagIdx];
           if (!map || !row) return null;
           return shop.sell(player, map, { defId: Number(row.defId), count: amount });
         }
@@ -369,6 +371,14 @@ export function dispatchCommands(player, commands = [], deps = {}) {
         //   客户端确认时把所有增量一次发上来，e=79 是剩余点数（不必单独处理）。
         result = allocateAttribute(player, code, f.m)
           || saveClientSetting(player, code, f.m);
+        // ★ 活动地图进入（cq 窗口 n2==17，bi.java:16704）：
+        //   `ce.b(ah.f, ah.g, pid, ah.e)` = o=12 e=gx、i=gy、m=地图 id。
+        if (!result) {
+          const mapId = Number(f.m) || 0;
+          if (mapId > 0 && deps.isMap && deps.isMap(mapId) && deps.enterMap) {
+            result = deps.enterMap(player, mapId, Number(f.e) || 0, Number(f.i) || 0);
+          }
+        }
       }
     } else if (type === 20) {
       // ★ 附魔（type20）：客户端只发命令，不改本地；服务端改 bag 行并推增量。
@@ -379,6 +389,16 @@ export function dispatchCommands(player, commands = [], deps = {}) {
         result = enchant.apply(player, f.f, f.g, f.i, f.j);
       } else if (code20 === 6) {
         result = enchant.remove(player, f.f, f.g, f.i, f.j);
+      } else if (code20 === 0) {
+        // 宝石镶嵌（窗口 136 选宝石，bi.java:14505）：
+        // f=装备槽、g=宝石槽；items.socketGem 自动放第一个空孔并扣 1 颗。
+        const bag = player.bag || [];
+        const idx = v => (Number(v) >= 20 ? Number(v) - 20 : Number(v));
+        const equipRow = bag[idx(f.f)];
+        const gemRow = bag[idx(f.g)];
+        result = equipRow && gemRow
+          ? items.socketGem(player, equipRow.uid, gemRow.defId)
+          : { ok: false, reason: 'not_in_bag' };
       }
       if (result?.ok) {
         items.syncPlayerRows(player);
@@ -461,17 +481,25 @@ function warehouseOp(player, e, f = {}) {
     if (!row) return { ok: false, reason: 'not_in_bag' };
     const n = Math.min(count, Number(row.count) || 1);
     if (!items.removeItem(player, row.uid, n)) return { ok: false, reason: 'remove_failed' };
-    wh.push({ uid: `${key}_${player.id}_${Date.now().toString(36)}`, defId: Number(row.defId), count: n, slot: wh.length, at: Date.now() });
-    return { ok: true, kind: 'warehouse_put', container: key, defId: Number(row.defId), count: n, warehouseCount: wh.length };
+    // 客户端仓库槽从 50 起（现有行 slot=50/51）；新行接着往后排。
+    const used = wh.map(r => Number(r.slot)).filter(n2 => Number.isFinite(n2) && n2 >= 50);
+    const slotOut = used.length ? Math.max(50, ...used) + 1 : 50;
+    wh.push({ uid: `${key}_${player.id}_${Date.now().toString(36)}`, defId: Number(row.defId), count: n, slot: slotOut, at: Date.now() });
+    return { ok: true, kind: 'warehouse_put', container: key, defId: Number(row.defId), count: n, slot: slotOut, warehouseCount: wh.length };
   }
-  const idx = wh.findIndex((r, i) => Number(r.slot ?? i) === slot || i === slot);
+  // 取出：i 是仓库行 slot（现有行 50/51），兼容 0-based 下标/旧行无 slot。
+  const idx = wh.findIndex((r, i) => Number(r.slot) === slot
+    || i === slot || (slot >= 50 && i === slot - 50));
   if (idx < 0) return { ok: false, reason: 'not_in_warehouse', slot };
   const row = wh[idx];
-  const n = Math.min(count, Number(row.count) || 1);
-  items.addItem(player, row.defId, n);
-  row.count -= n;
+  const rowDef = Number(row.defId ?? row.id) || 0;
+  if (!rowDef) return { ok: false, reason: 'bad_warehouse_row', slot };
+  const have = Math.max(1, Number(row.count) || 1);
+  const n = Math.min(count, have);
+  items.addItem(player, rowDef, n);
+  row.count = have - n;
   if (row.count <= 0) wh.splice(idx, 1);
-  return { ok: true, kind: 'warehouse_take', container: key, defId: Number(row.defId), count: n, warehouseCount: wh.length };
+  return { ok: true, kind: 'warehouse_take', container: key, defId: rowDef, count: n, warehouseCount: wh.length };
 }
 
 /** type12 e=30/32/113：保存客户端设置（bB/bC/窗口参数），按原 e 存。 */

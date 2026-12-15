@@ -9,9 +9,10 @@ import * as items from '../src/items.js';
 import { dispatchCommands } from '../src/activities.js';
 
 items.setCatalog([
-  { id: 43001, name: '待分解剑', type: 12, level: 10, stats: { atk: 20 }, maxDurability: 100, price: 100 },
+  { id: 43001, name: '待分解剑', type: 12, level: 10, stats: { atk: 20 }, maxDurability: 100, price: 100, gemSlots: 2 },
   { id: 44001, name: '附魔卷轴·锋锐', type: 0, level: 1, price: 200 },
   { id: 44002, name: '附魔卷轴·坚壁', type: 0, level: 1, price: 200 },
+  { id: 47001, name: '红宝石', type: 0, level: 1, price: 50 },
 ]);
 
 function newPlayer(extra = {}) {
@@ -57,11 +58,17 @@ test('ce39 e=1/e=2：放入/取出仓库1，未开通报错', () => {
   assert.equal(p.warehouse[0].count, 2);
   assert.equal(items.findInBagByDefId(p, 43001).count, 1, '背包剩 1');
 
-  const take = dispatchCommands(p, [{ type: 39, fields: { e: 2, f: 0, i: 0, j: 1 } }]);
+  const take = dispatchCommands(p, [{ type: 39, fields: { e: 2, f: 0, i: 50, j: 1 } }]);
   assert.equal(take[0].ok, true, JSON.stringify(take[0]));
   assert.equal(take[0].kind, 'warehouse_take');
   assert.equal(p.warehouse[0].count, 1);
+  assert.equal(p.warehouse[0].slot, 50, '仓库槽从 50 起');
   assert.equal(items.findInBagByDefId(p, 43001).count, 2);
+
+  const legacy = newPlayer({ id: 'gap3', warehouse: [{ id: 516, name: '蓝宝石', slot: 50, count: null }] });
+  const got = dispatchCommands(legacy, [{ type: 39, fields: { e: 2, f: 0, i: 50, j: 1 } }]);
+  assert.equal(got[0].ok, true, JSON.stringify(got[0]));
+  assert.equal(items.findInBagByDefId(legacy, 516).count, 1, '兼容旧行 id/slot/count=null');
 
   const closed = newPlayer({ id: 'gap2' });
   const fail = dispatchCommands(closed, [{ type: 39, fields: { e: 1, f: 2, i: 20, j: 1 } }]);
@@ -105,4 +112,37 @@ test('ce12 e=30/32/113：设置原样落库', () => {
   assert.equal(r[0].kind, 'client_setting');
   assert.equal(p.settings['32'], 4096);
   assert.equal(p.settings['113'], 7);
+});
+
+test('ce20 e=0：宝石镶嵌（装备槽 f、宝石槽 g）', () => {
+  const p = newPlayer();
+  const equip = items.addItem(p, 43001, 1);
+  items.initItemRuntime(equip, items.catalogDef(43001));
+  items.addItem(p, 47001, 1);
+  const r = dispatchCommands(p, [{ type: 20, fields: { e: 0, f: 20, g: 21 } }]);
+  assert.equal(r[0].ok, true, JSON.stringify(r[0]));
+  assert.equal(equip.gemSlots[0], 47001);
+  assert.equal(items.findInBagByDefId(p, 47001), null, '消耗 1 颗宝石');
+});
+
+test('type15 e=2：商店卖出按 20 起的槽位取背包行', () => {
+  const p = newPlayer({ gold: 0 });
+  items.addItem(p, 20001, 2);
+  const map = { id: 1, shopItems: [] };
+  const r = dispatchCommands(p, [{ type: 15, fields: { e: 2, f: 1, g: 1, i: 1, j: 20 } }], { map });
+  assert.equal(r[0].ok, true, JSON.stringify(r[0]));
+  assert.equal(items.findInBagByDefId(p, 20001).count, 1);
+  assert.ok(p.gold > 0, '卖出得到金币');
+});
+
+test('ce12 活动地图进入：m=地图 id 时调用 enterMap(gx,gy)', () => {
+  const p = newPlayer();
+  const calls = [];
+  const deps = {
+    isMap: id => Number(id) === 999,
+    enterMap: (pl, id, gx, gy) => { calls.push({ id, gx, gy }); return { ok: true, mapId: id }; },
+  };
+  const r = dispatchCommands(p, [{ type: 12, fields: { e: 10, i: 3, m: 999 } }], deps);
+  assert.equal(r[0].ok, true, JSON.stringify(r[0]));
+  assert.deepEqual(calls, [{ id: 999, gx: 10, gy: 3 }]);
 });
