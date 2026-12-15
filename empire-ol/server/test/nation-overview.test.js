@@ -1,7 +1,7 @@
 // r=83 mode=1 国家总览（bf.a>0 才会读后续字段）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accounts, handleNationText } from '../src/handlers.js';
+import { accounts, handleNationText, handleNationInfo } from '../src/handlers.js';
 import { nationOverviewResponse } from '../src/protocol.js';
 import * as social from '../src/social.js';
 
@@ -84,4 +84,21 @@ test('r=83 mode=3 国家文本：5 行都有内容（公告/税率/入境费不�
   assert.equal(lines[3], '公告：文本公告');
   assert.ok(lines[4].includes('5%') && lines[4].includes('321'));
   assert.equal(p, b.length);
+});
+
+test('r=84 尾字段 B/C = 国库金币/银币，不是成员数', () => {
+  const king = newPlayer('ntail');
+  const created = social.createNation(king, `国库国${Date.now()}`);
+  assert.equal(created.ok, true);
+  const n = social.nationOf(king);
+  n.treasury = 12345;
+  const b = handleNationInfo({ pid: String(king.id) });
+  assert.equal(b[0], 84);
+  assert.equal(b.readInt16BE(3), 1, '1 行成员');
+  // 跳过 1 行：i32 a + UTF b + i32 i/e/f/g
+  let p = 5;
+  p += 4; const len = b.readUInt16BE(p); p += 2 + len; p += 16;
+  p += 1 + 1; // n2, by2
+  assert.equal(b.readInt32BE(p), 12345, 'B = treasury');
+  assert.equal(b.readInt32BE(p + 4), 0, 'C = silver');
 });
