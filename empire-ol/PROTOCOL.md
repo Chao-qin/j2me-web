@@ -3285,3 +3285,32 @@ matchOrderWithListing(buyer, seller, listing, order):
 - 未发现错位。
 
 - 全量 **812 条（811 通过 + 1 PG 跳过，0 失败）**。
+
+## 八十二、r=13 bit16/bit23/bit26 段核对 + 战绩字段结论
+
+### bit16 stats（`ai.i @ ai.java:3202`）
+- 格式：`u8 n` + 每条 `i16 id + u8 bC + u8 成员数 + 成员×(i16 defId + u8 flag)`；
+- `monsterGroupsSegment` 逐字节一致；
+- `bC>0` 时 `ai.N()`（ai.java:5526）为真，通关后触发 33 号后续战斗（bi.java:11046）；
+  当前内容所有组 `bC=0`，因此不会触发二次战斗，编码原样传递 `bC` 即可。
+- 回归：`map-segments-extra.test.js` 复刻 ai.i 解析并断言 `bC/成员`。
+
+### bit23 timer（`ai.n case 0x800000`）
+- 首字段 `i32 bJ`；`<=0` 直接跳过，后续 `v/w/x/y/bK/bL + 2×UTF` 不读；
+- 服务端 `i32(0)` 是安全空段；`ai.bJ` 在客户端只写不读（全工程无读取点），无可见缺口。
+
+### bit26 time（`ai.n case 0x4000000`）
+- 首字段 `i32 aU`；`<=0` 跳过。
+- `aU` 唯一读取点：`bi.java:13658 "Into the home"`（`aU < 0` → 「You have not Home!」）；
+  `homeOf()` 会自动创建家园，所以 `aU=0`（>=0）与「人人有家园」一致；
+  后续 `v/w/x/y/bK/bL` 同样只写不读。
+- 服务端 `i32(0)` 安全。
+
+### r=41 c(95)/c(98)/c(99) 结论
+- `c(95)` 国家贡献度、`c(98)` 胜利次数、`c(99)` 杀敌次数目前恒 0；
+- 服务端没有玩家级贡献/战绩统计表；这三个字段只用于资料页展示，不参与客户端逻辑；
+- **明确决定：保持 0**，不引入无证据的统计口径（PvE/PvP/佣兵/国战怎么计数需要产品定义）。
+  若以后要做，应作为新功能增加 `player.stats = { kills, wins, nationContrib }` 并在战斗结算/捐献处累加。
+- 回归：`map-segments-extra.test.js` 断言三个字段为 0，锁住当前决策。
+
+- 全量 **815 条（814 通过 + 1 PG 跳过，0 失败）**。
