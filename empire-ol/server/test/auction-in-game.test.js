@@ -17,7 +17,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as auction from '../src/auction.js';
-import { accounts, playerFor, handleItemDetail, handleAuctionConfirm, handleCommandResult, handleAuction } from '../src/handlers.js';
+import { accounts, playerFor, handleItemDetail, handleAuctionConfirm, handleCommandResult, handleAuction, matchesAuctionFilter } from '../src/handlers.js';
 import { world } from '../src/world.js';
 import * as items from '../src/items.js';
 
@@ -415,4 +415,19 @@ test('r=94 op=4 撤回挂单：action=4 且 n3=mid（客户端据此删本地行
   assert.equal(r[7], 4, 'action=4 撤挂单成功');
   assert.equal(r.readInt32BE(3), Number(mine[0].id), 'n3 = mid，客户端 aR 删 au.a==n3');
   assert.equal(auction.list({ status: 'open' }).filter(a => String(a.sellerPid) === String(seller.id)).length, 0);
+});
+
+test('r=93 type=3 分类过滤：刃归剑类、宝石归材料、部位按名称', () => {
+  const hit = (name, cat) => matchesAuctionFilter({ name, level: 10 }, [cat, 0, 0, 0]);
+  assert.equal(hit('天空之刃', 12), true, '刃归单手剑类');
+  assert.equal(hit('天空之刃', 2), false);
+  assert.equal(hit('矿工头盔', 2), true);
+  assert.equal(hit('矿工头盔', 12), false);
+  assert.equal(hit('风蚀护腕', 4), true);
+  assert.equal(hit('蛇皮护甲', 3), true);
+  assert.equal(hit('红宝石', 34), true, '宝石归材料');
+  assert.equal(hit('金创药', 30), true);
+  assert.equal(hit('交易卡', 30), true);
+  assert.equal(hit('时装·赤焰', 32), true);
+  assert.equal(hit('短剑', 37), false, '「返回」项不参与筛选');
 });
