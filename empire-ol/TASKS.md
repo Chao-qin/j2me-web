@@ -31,9 +31,15 @@
 | r=83 mode2/mode3 | `ai.a(dis,bf) @ ai.java:4918/3715` | mode2：L(slot/type/level/remaining) + M(type/level/金/银/铜/铁/木/石/time/reqType/reqLevel)，`nationBuildingResponse` 一致；mode3：5×UTF 与 `nationTextResponse` 一致 |
 | r=21 工单/指令 | `ai.e(byte[],StringBuffer) @ ai.java:4638` | status<0 → UTF 提示；否则 i16 命令数 + n×12B；`combatCommandResponse([])` 返回 10 → 客户端关窗提示。att 30B = cf 的 l..q/g/h/k（金/银/铜/附件），服务端解码成摘要 |
 | r=63 创建角色 | `ai.E @ ai.java:5688` | `[63][i16 status][i32 pid][UTF name][i32 bz][i32 bA][u8 look][u8 level]`；错误码 -105/-111/-107 均带 UTF |
+| r=48 排行对列表 | `ai.i(byte[],Vector) @ ai.java:2433` | `[48][i16][u8 first][u8 n] + (i32,UTF,i32,UTF)` 与 `rankPairListResponse` 一致 |
+| r=54 区服登录 | `ai.g(byte[]) @ ai.java:4280` | `[54][i16 status][UTF au] + ai.d(dis)`（id/name/bz/bA/by/look/level/bf），`zoneLoginResponse` 一致 |
+| r=59 服务器列表 | `ai.o(byte[]) @ ai.java:5611` | `[59][u8 count][(UTF name, UTF addr, UTF extra)]`，`handleServerList` 一致（addr 不带 http://） |
+| r=57 版本校验 | `ai.i(byte[]) @ ai.java:4337` | `[57][i16 0][UTF bb][UTF 丢弃][UTF bc]` 与 `versionCheckResponse` 一致 |
+| r=58 会话校验 | `ai.v(byte[],Vector) @ ai.java:4370` | `[58][i16 status][bool,bool,UTF,UTF]` 与 `sessionCheckResponse` 一致 |
+| r=81 物品使用 | `ai.u(byte[],Vector) @ ai.java:4185` | status 位即条数 + n×bu，与 `itemUseResponse` 一致 |
 | r=64 删除角色 | `ai.F @ ai.java:5723` | status<0 → UTF；成功 `i32 pid` 供客户端从角色列表移除；越权被守卫回 -111 |
 | r=65 主登录 | `ai.j(byte[]) @ ai.java:4395` | status=0 → 客户端返回 11（进入场景）；<0 弹错；服务端 `ok(...,0,65)` |
-| r=66/67 登录上报 | `ai.f(byte[]) @ ai.java:4206` | 成功解 loginFull 段；-2/-45 特殊分支在本服未使用（无数据源） |
+| r=66 / r=67 登录上报 | `ai.f(byte[]) @ ai.java:4206` | 成功解 loginFull 段；-2/-45 特殊分支在本服未使用（无数据源） |
 | r=68 账号操作 | `ai.h(byte[]) @ ai.java:4299` | `[68][u8 op][i16 status][UTF value]`；op=1/2/4 均正确回显；错误码 -104/-105/-106/-107/-111 |
 | r=107 任务/成就 | `ai.o @ ai.java:3750` | 富行/短行 + page×10 分页；领取后 listRows 过滤已领取（HTTP 6→5） |
 | r=105 status1/2/3 | `ai.p(byte[],Vector) @ ai.java:3798` | status2：csRecord 全字段（升级需求 u=等级×100、v/ w 道具）；status3：详情 a/b/c/g/h/i/k/j/l/o/e/f/d/biE/biH；`d`=Harvest protection 无模型保持 0，建筑状态 2（建造中）无模型 |

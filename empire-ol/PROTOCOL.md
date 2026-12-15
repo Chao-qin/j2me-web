@@ -4540,3 +4540,19 @@ r24 quest  : by3=1 d=初次狩猎 e=击败3只… h=数量3 目标… i=经验10
 
 ### TASKS.md
 - 待审计清单清空；无源项最终复核表已写入。
+
+## 一百二十七、注册路由覆盖核对（67 个 r 全部有解析器对照）
+
+用脚本比对 `server/src/index.js` 注册的 67 个 `register('rNN')` 与
+`PROTOCOL.md`/`TASKS.md` 的覆盖记录，补齐此前未显式列出的 4 个窗口：
+
+| 窗口 | 解析器 | 结构 |
+|---|---|---|
+| r=48 | `ai.i(byte[],Vector) @ ai.java:2433` | `[48][i16][u8 first][u8 n] + n×(i32,UTF,i32,UTF)`，`rankPairListResponse` 一致 |
+| r=57 | `ai.i(byte[]) @ ai.java:4337` | `[57][i16 0][UTF bb][UTF 丢弃][UTF bc]`，`versionCheckResponse` 一致 |
+| r=58 | `ai.v(byte[],Vector) @ ai.java:4370` | `[58][i16 status][bool,bool,UTF,UTF]`，`sessionCheckResponse` 一致 |
+| r=81 | `ai.u(byte[],Vector) @ ai.java:4185` | status 位即条数 + n×bu，`itemUseResponse` 一致 |
+| r=54 | `ai.g(byte[]) @ ai.java:4280` | `[54][i16 status][UTF au] + ai.d(dis)`（id/name/bz/bA/by/look/level/bf），`zoneLoginResponse` 一致 |
+| r=59 | `ai.o(byte[]) @ ai.java:5611` | `[59][u8 count][(UTF name/addr/extra)]`，addr 不带 `http://`，`handleServerList` 一致 |
+
+核对脚本结果：注册 67 个 r，未在文档中出现的数量 = 0。
