@@ -113,3 +113,11 @@ test('r=80&shop=3001：回显 shop id，行尾三段价 = 0/0/农场点单价', 
     m1.shopItems = before;
   }
 });
+
+test('r=80&shop=<未配置的农场店>：空列表，不回落到普通商品', () => {
+  const p = newPlayer('r80-empty');
+  const resp = handleShop({ pid: String(p.id), shop: '3002', type: '1' });
+  assert.equal(resp[0], 80);
+  assert.equal(resp.readInt32BE(1), 3002, '仍回显 shop id');
+  assert.equal(resp.readUInt8(6), 0, '没有该农场店 → 0 行，不能把普通商品按农场点卖');
+});
