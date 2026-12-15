@@ -3378,3 +3378,22 @@ matchOrderWithListing(buyer, seller, listing, order):
 - 测试：200 行 → 与截断到 127 行的输出完全一致，count 字节 = 127；
   `M>0` 且 count=1 的用例锁定「有商品才开窗」。
 - 全量 **822 条（821 通过 + 1 PG 跳过，0 失败）**。
+
+## 八十六、r=45/47/46/25 列表条数边界
+
+- 客户端条数字段：
+  - r=45 `ai.e`、r=46 type1 `ai.d`、r=47 `ai.j`：`readByte()`（>127 变负数 → 一行不读）；
+  - r=25 `ai.q`：`readShort()`（i16 上限 32767）。
+- 旧编码普遍 `count = min(len,127/32767)` 但循环仍遍历全部 rows：
+  count 与 payload 不一致（多余行被客户端忽略，但协议自相矛盾、浪费带宽）。
+- 修复（统一「先截断、再写 count、再循环」）：
+  - `bvListResponse`（r=45，127）；
+  - `mailListResponse`（r=47，127）；
+  - `simplePlayerListResponse`（r=46 type1，127）；
+  - `warListResponse`（r=25，32767）。
+- 测试：`list-count-bounds.test.js` 4 条：
+  - 200 行 r45/r47/r46 输出 === 截断到 127 行的输出，count 字节 = 127；
+  - r25 300 行不截断，count = 300。
+- r=107 成就分页此前已核对：`listRows` 先按 `page*PAGE` 切片再返回，
+  `taskListResponse` 的 i16 条数与实际行数同源，无边界错位。
+- 全量 **826 条（825 通过 + 1 PG 跳过，0 失败）**。
