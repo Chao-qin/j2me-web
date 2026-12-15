@@ -1448,7 +1448,19 @@ test('r90 世界地图列表 + 选图挂起（ai.b @ ai.java:1770）', () => {
   const e1 = `${m1.mapX},${m1.mapY}`; const e2 = `${m2.mapX},${m2.mapY}`;
   assert.ok([...seen].some(k => k === `${e1}-${e2}` || k === `${e2}-${e1}`),
     '荒村↔荒村外域连线存在');
-  assert.equal(b.readUInt8(p), 0); p += 1;   // 无附加图片
+  // 附图：flag=1 + 两张 PNG（背景/图标），客户端 cj 用 Image.createImage。
+  assert.equal(b.readUInt8(p), 1, '带世界地图背景'); p += 1;
+  const lenA = b.readUInt16BE(p); p += 2;
+  const imgA = b.subarray(p, p + lenA); p += lenA;
+  const lenB = b.readUInt16BE(p); p += 2;
+  const imgB = b.subarray(p, p + lenB); p += lenB;
+  for (const [name, img] of [['background', imgA], ['icon', imgB]]) {
+    assert.deepEqual([...img.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], `${name} PNG 头`);
+    assert.equal(img.subarray(12, 16).toString('ascii'), 'IHDR');
+  }
+  const w = imgA.readUInt32BE(16); const h = imgA.readUInt32BE(20);
+  assert.ok(w >= 700 && h >= 440, `背景尺寸 ${w}×${h} 必须覆盖节点范围`);
+  assert.equal(imgB.readUInt32BE(16), 24, '图标 24×24');
   assert.equal(p, b.length, 'r90 字节完全消费');
 
   // 选图确认（客户端再发一次 r90&map=<c>）→ 直接回 head=13，

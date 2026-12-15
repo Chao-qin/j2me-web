@@ -5,6 +5,7 @@ import { loadConfig } from '../src/config.js';
 import { accounts } from '../src/handlers.js';
 import { world } from '../src/world.js';
 import * as farm from '../src/farm.js';
+import * as social from '../src/social.js';
 
 let server;
 let base;
@@ -268,6 +269,37 @@ test('GM API：世界状态 /api/admin/status（ce 18，客户端无申请入口
   const audit = await api('/api/admin/audit?limit=20', { token: al.token });
   assert.ok(audit.body.audit.some(e => e.action === 'status_apply'));
   assert.ok(audit.body.audit.some(e => e.action === 'status_clear'));
+});
+
+test('GM API：国家等级/声望 /api/admin/nation/meta（r=83 D/t）', async () => {
+  const admin = newAccountPlayer('api-admin-nation');
+  accounts.state.accounts[admin.un].role = 'admin';
+  const { body: al } = await login(admin.un);
+  const king = newAccountPlayer('api-nation-king', 0);
+  const made = social.createNation(accounts.findPlayer(king.pid), `GM国${Date.now()}`);
+  assert.equal(made.ok, true);
+
+  const { body: tl } = await login(king.un);
+  const denied = await api('/api/admin/nation/meta', {
+    token: tl.token, method: 'POST', body: { nationId: made.nation.id, level: 9, rep: 999 },
+  });
+  assert.ok(denied.status === 401 || denied.status === 403, `status=${denied.status}`);
+
+  const set = await api('/api/admin/nation/meta', {
+    token: al.token, method: 'POST',
+    body: { nationId: made.nation.id, level: 9, rep: 4321 },
+  });
+  assert.equal(set.status, 200, JSON.stringify(set.body));
+  assert.equal(set.body.result.level, 9);
+  assert.equal(set.body.result.rep, 4321);
+
+  // r=83 mode1 的 D/t 必须反映真实存储值（字段序断言见 nation-overview.test.js）
+  const n = social.nationOf(accounts.findPlayer(king.pid));
+  assert.equal(n.level, 9);
+  assert.equal(n.rep, 4321);
+
+  const audit = await api('/api/admin/audit?limit=20', { token: al.token });
+  assert.ok(audit.body.audit.some(e => e.action === 'nation_meta_set'));
 });
 
 test('封禁账号登录被拒绝（-115）', async () => {

@@ -1337,6 +1337,21 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
       });
     }
 
+    if (method === 'POST' && pathname === '/api/admin/nation/meta') {
+      return bodyOr(body => {
+        const res = social.setNationMeta(body.nationId, {
+          level: body.level == null ? null : body.level,
+          rep: body.rep == null ? null : body.rep,
+        });
+        if (!res.ok) return fail(404, res.reason || '国家不存在');
+        liveops.audit({
+          actor: session()?.un ?? 'admin', action: 'nation_meta_set',
+          detail: { nationId: res.nationId, level: res.level, rep: res.rep },
+        });
+        return ok({ result: res });
+      });
+    }
+
     if (method === 'POST' && pathname === '/api/admin/grant') {
       return bodyOr(body => {
         const gold = Number(body.gold) || 0;

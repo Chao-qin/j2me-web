@@ -718,6 +718,10 @@ function syncNation(n) {
     n.resources[k] = Math.max(0, Math.trunc(Number(n.resources[k]) || 0));
   }
   n.taxRate = Math.max(0, Math.min(0.5, Number(n.taxRate) || 0));
+  // r=83 mode1 的 D（National level）/t（声望值）：只有读取点，客户端无写入，
+  // 由服务端数据驱动（后台/运营可设；默认 1/0）。
+  n.level = Math.max(1, Math.min(255, Math.trunc(Number(n.level) || 1)));
+  n.rep = Math.max(0, Math.min(2147483647, Math.trunc(Number(n.rep) || 0)));
   n.enterFee = Math.max(0, Math.trunc(Number(n.enterFee) || 0));
   n.message = String(n.message ?? '').slice(0, 200);
   n.buildings = n.buildings && typeof n.buildings === 'object' ? n.buildings : {};
@@ -1475,6 +1479,8 @@ export function createNation(player, name, { joinMode = 'open', taxRate = 0 } = 
     treasury: 0,
     wins: 0,
     losses: 0,
+    level: 1,
+    rep: 0,
     silver: 0,
     copper: 0,
     resources: { wood: 0, stone: 0, iron: 0 },
@@ -1489,6 +1495,22 @@ export function createNation(player, name, { joinMode = 'open', taxRate = 0 } = 
   liveops.audit({ actor: String(player.id), action: 'nation_create', pid: player.id, detail: { nationId: nation.id, name: n } });
   liveops.save();
   return { ok: true, nation };
+}
+
+/**
+ * 运营设置国家等级/声望（r=83 D/t）。客户端没有写入命令，
+ * 原服数值应由服务端事件/运营维护；这里提供唯一写入口并落库。
+ */
+export function setNationMeta(nationId, { level = null, rep = null } = {}) {
+  const n = liveops.state.nations[String(nationId)]
+    || Object.values(liveops.state.nations).find(x => nationNumId(x) === Number(nationId));
+  if (!n) return { ok: false, reason: 'not_found' };
+  syncNation(n);
+  if (level != null) n.level = Math.max(1, Math.min(255, Math.trunc(Number(level) || 1)));
+  if (rep != null) n.rep = Math.max(0, Math.min(2147483647, Math.trunc(Number(rep) || 0)));
+  liveops.audit({ actor: 'admin', action: 'nation_meta', detail: { nationId: n.id, level: n.level, rep: n.rep } });
+  liveops.save();
+  return { ok: true, nationId: n.id, level: n.level, rep: n.rep };
 }
 
 export function setNationTax(player, rate) {

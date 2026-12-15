@@ -284,7 +284,7 @@ test('拍卖：竞价加价 / 超价退款 / 一口价 / 到期结算 / 5% 税',
   assert.equal(noBidRow.outcome, 'expired');
   assert.equal(itemCount(seller.player, 513), before, '物品退回卖家');
 
-  // 到期有出价 → 成交，卖家净额 95，税 5 入国库
+  // 到期有出价 → 成交，卖家全款，出价时买家已付税入国库
   const expAuc = auction.sell(seller.player, {
     defId: 513, count: 1, mode: 'auction', startPrice: 100,
     minIncrement: 10, endAt: now + 1000, now,
@@ -292,14 +292,16 @@ test('拍卖：竞价加价 / 超价退款 / 一口价 / 到期结算 / 5% 税',
   assert.equal(auction.bid(b.player, expAuc.listing.id, 100, { now }).ok, true);
   assert.equal(b.player.gold, 900);
   const sellerGoldBefore = seller.player.gold;
-  const treasuryBefore = social.treasuryInfo(nat.nation.id).treasury;
+  const treasuryBefore = social.treasuryInfo(nat.nation.id);
   const exp2 = auction.settleExpired(now + 2000);
   const soldRow = exp2.settled.find(x => x.listingId === expAuc.listing.id);
   assert.equal(soldRow.outcome, 'sold');
   assert.equal(soldRow.price, 100);
-  assert.equal(soldRow.tax, 5);
-  assert.equal(soldRow.net, 95);
-  assert.equal(seller.player.gold, sellerGoldBefore + 95);
-  assert.equal(social.treasuryInfo(nat.nation.id).treasury, treasuryBefore + 5);
+  assert.deepEqual(soldRow.tax, { gold: 0, silver: 50, copper: 0 }, '出价时买家已付 5% 银税');
+  assert.equal(soldRow.net, 100);
+  assert.equal(seller.player.gold, sellerGoldBefore + 100, '卖家拿最高出价全款');
+  const treasuryAfter = social.treasuryInfo(nat.nation.id);
+  assert.equal(treasuryAfter.treasury, treasuryBefore.treasury, '税不进金币国库');
+  assert.equal(treasuryAfter.silver, treasuryBefore.silver + 50, '税进银币国库');
   assert.equal(itemCount(b.player, 513) >= 1, true);
 });

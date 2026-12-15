@@ -24,7 +24,7 @@ function newPlayer(prefix, gold = 100000) {
   const un = `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const acc = accounts.findOrCreate(un, 'pw');
   const p = accounts.createPlayer(acc.uid, `${prefix}${Date.now()}${Math.random().toString(36).slice(2, 4)}`).player;
-  accounts.updatePlayer(p.id, { gold, level: 20 });
+  accounts.updatePlayer(p.id, { gold, silver: 1_000_000, copper: 1_000_000, level: 20 });
   const pid = String(p.id);
   handleMap({ pid, map: String(map.id) });        // 先过首次全量段，后续才能按位取增量
   push.clear(pid);

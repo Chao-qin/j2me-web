@@ -23,9 +23,11 @@ function readAllJava() {
   return out.join('\n');
 }
 
-test('客户端所有 r= 字面量都有服务端 register（r33/r79 为动态拼接）', () => {
+test('客户端所有 r= 字面量都有服务端 register（r33/r79 为动态拼接）', (t) => {
+  if (!fs.existsSync(DECOMPILED)) return t.skip('decompiled/ 未随仓库检出');
   const java = readAllJava();
   const client = new Set([...java.matchAll(/"r=(\d+)/g)].map(m => Number(m[1])));
+  if (!client.size) return t.skip('decompiled/ 为空');
   const index = fs.readFileSync(path.join(ROOT, 'server', 'src', 'index.js'), 'utf8');
   const server = new Set([...index.matchAll(/register\('r(\d+)'/g)].map(m => Number(m[1])));
   assert.ok(client.size >= 60, `客户端路由太少：${client.size}`);
@@ -35,7 +37,8 @@ test('客户端所有 r= 字面量都有服务端 register（r33/r79 为动态�
   assert.ok(server.has(33) && server.has(79), 'r33/r79 动态请求也要注册');
 });
 
-test('客户端发出的 x 命令都有 case；xalter*/xenter_farm/xnewtopic 是下行通知', () => {
+test('客户端发出的 x 命令都有 case；xalter*/xenter_farm/xnewtopic 是下行通知', (t) => {
+  if (!fs.existsSync(DECOMPILED)) return t.skip('decompiled/ 未随仓库检出');
   const java = readAllJava();
   const cmds = new Set([...java.matchAll(/"(x[a-zA-Z0-9_]+)/g)].map(m => m[1].trim()));
   const xcmds = fs.readFileSync(path.join(ROOT, 'server', 'src', 'xcommands.js'), 'utf8');

@@ -5243,7 +5243,55 @@ server routes = server/src/index.js 的 register('rNN', ...)
 | 项 | 客户端证据 | 为什么无法复刻 |
 |---|---|---|
 | 外部 wappay 充值到账 | 充值档位 r=87 只展示（ai.D @ ai.java:5587）；支付跳外部 WAP，客户端没有「支付成功回调」请求构造 | 到账由外部支付系统回调，J2ME 协议里没有该报文；兑换码/后台补发已实现并验证 |
-| r=83 `t` 声望 / `D` 国家等级 | 读点 bi.java:6664/6684、列名 ck.java:555；r=83 请求 ai.java:2130-2133 只带 type/cid/pid | 客户端没有国家等级/国家声望命令（strings 353-373 只有官阶/建筑），无数据源；保持 1/0，不伪造 |
-| r=105 `d` / 状态 2 | 读点 ai.java:3840-3861、cs.java:206、bn.java:202/237；请求 ai.java:1594-1597 无时长 | 7 个农场命令（produce/harvest/guarder/steal/upgrade×2/create/delete）都没有建造/保护时长参数；保持 0 / 0–1 |
+| r=83 `t` 声望 / `D` 国家等级 | 读点 bi.java:6664/6684、列名 ck.java:555；写入点只有解析器 ai.java:4939/4952 | **已实现（§146）**：持久化 level/rep + 后台 meta 写入口，r=83 下发 |
+| r=105 `d` / 状态 2 | 读点 ai.java:3840-3861、cs.java:206、bn.java:202/237；状态文案 cs.java:51-72 | **已实现（§146）**：状态 2=成熟可收获；d=守卫剩余秒 |
 | 照片（View Photos） | bi.java:16359-16366 打开 `lkt/bbs/myalbum.do` | 走手机浏览器/WAP，不属于 J2ME 服务端协议；不是 r=40（r=40 是好友/黑名单/同任务/婚礼邀请） |
-| r=90 世界地图背景图 | ai.b @ ai.java:1781-1795 的 byte[2]/byte[3] | 内容包没有对应地图背景资源；连线已实现，图片资源缺失属于素材而非服务端逻辑 |
+| r=90 世界地图背景图 | ai.b @ ai.java:1781-1795 的 byte[2]/byte[3] | **已实现（§146）**：服务端生成 720×480 PNG 背景 + 24×24 图标随 extra 下发 |
+
+## 一百四十六、r83 D/t、r105 状态/d、r90 背景、竞拍税一致化（取代 §143/§145 对应结论）
+
+### 1. r=83 `D`（National level）/`t`（声望值）—— 穷尽写入路径 + 数据驱动实现
+静态穷尽（全 `decompiled/*.java`）：
+- `bf.D`：唯一赋值 `ai.java:4952`（r=83 解析器 `bf2.D = readByte()`），
+  唯一读取 `bi.java:6664`（总览第 3 行，列名 `ck.java:555` 的 `av.d(703)`）；
+- `bf.t`：唯一赋值 `ai.java:4939`（`bf2.t = readInt()`），
+  唯一读取 `bi.java:6684`（第 18 行，列名 `av.d(410)`「声望值」）；
+- 客户端命令表（strings 353-373）只有 `xcountryupgraderank/degraderank`（官阶）、
+  `xcountryupgrade <建筑槽>`（建筑），没有国家等级/国家声望写入；
+- r=83 唯一请求构造 `ai.d(int,int)` @ ai.java:2130-2133 只带 `type/cid/pid`。
+结论：客户端只读，服务端必须提供数据；原服事件来源未留在客户端。
+实现：`nation.level`（1..255，默认 1）与 `nation.rep`（>=0，默认 0）持久化，
+`syncNation` 收敛越界；r=83 直接下发；新增唯一写入口
+`POST /api/admin/nation/meta {nationId, level?, rep?}`（写审计）。
+测试：`nation-overview.test.js`（默认 1/0、设置 6/1234 后 r83 D/t、越界收敛）、
+`liveopsApi.test.js`（权限/审计）。
+
+### 2. r=105 `g` 状态 2 与 `d`（Harvest protection）
+- `cs.java:51-72` 状态文案：0=Idle（972）、1=生产倒计时（968）、
+  2=Has been harvested（971）；以前成熟后仍发 1。
+- `cs.java:206-208` `g()` 返回 `d`；`bn.java:202/237` 第 10 行标签
+  `av.d(1304)`「Harvest protection」；字符串 1295：「雇佣守卫后 24 小时内农场受保护」。
+- 实现：`farm.statusOf` 返回 0/1/2（growing 且剩余 0 → 2）；
+  `detailRow.d` = 守卫剩余秒数（`guard.expiresAt - now`，无守卫 0）。
+- 测试：`farm-minigame.test.js` 断言生产=1、到期未收=2、雇守卫后 d∈(23h,24h]、
+  收获后状态 0 但保护仍在。
+
+### 3. r=90 世界地图背景/图标
+- 客户端 `ai.b` @ ai.java:1781-1795：flag==1 时读两个 `byte[]`；
+  `bi.java:8119-8123` 传给 `new cj(...)`；`cj.java:34-39` 用 `Image.createImage`
+  并对背景取宽高决定节点定位/拖动范围。
+- 内容包没有原版素材：新增 `server/src/worldMapImage.js`，用 Node zlib 生成
+  720×480 PNG 背景 + 24×24 图标（确定性、无第三方依赖），r=90 随 `extra.a/b` 下发。
+- 测试：`protocol.test.js` 校验 flag=1、PNG 签名/IHDR、背景 ≥700×440、图标 24×24、
+  字节恰好消费完。
+
+### 4. 竞拍税一致化（bid/buyout/settle）
+- 出价即按当前最高价付 5% 税（银/铜，`taxOf` 同客户端公式），
+  同一买家加价只补差额；
+- 被超价退款 = 冻结金币 + 已付税；离线买家退款挂 `auctionRefunds`，
+  下次心跳 `claimPendingRefunds` 自动补发；
+- 一口价：最高出价者只补「金币差价 + 税差额」，其他出价者全额退款；
+- 到期成交：卖家拿最高出价全款，已付税入国家银/铜国库；
+- 测试：`liveops3.test.js`（出价/退款/一口价/到期税的银币数值）、
+  `push-notify.test.js`（被超价通知）。
+- 全量 930 条（929 通过 + 1 PG 跳过，0 失败）。
