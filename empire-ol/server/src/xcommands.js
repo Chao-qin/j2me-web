@@ -147,12 +147,14 @@ export function dispatchXCommand(player, raw, deps = {}) {
       if (!target) { result = { ok: false, reason: 'target_missing' }; break; }
       result = kind === 'friend'
         ? social.requestFriend(player, target)
-        : { ok: false, reason: 'unsupported_relation', kind };
+        : kind === 'enemy'
+          ? social.addEnemy(player, target.id)
+          : { ok: false, reason: 'unsupported_relation', kind };
       break;
     }
     case 'xrelationdel': {
       const targetPid = num(args[0] ?? args[1]);
-      result = social.removeFriend(player, targetPid);
+      result = social.removeRelation(player, targetPid);
       break;
     }
 
@@ -194,13 +196,13 @@ export function dispatchXCommand(player, raw, deps = {}) {
       break;
     }
     case 'xcountrydismiss':
-      result = callIf(social.dismissNation, player);
+      result = callIf(social.dismissNation, player, deps.players || []);
       break;
     case 'xcountrymodify': {
       const what = String(args[0] || '').toLowerCase();
       if (what === 'taxrate') result = social.setNationTax(player, Number(args[1]) || 0);
-      else if (what === 'msg') result = callIf(social.setNationMessage, player, args.slice(1).join(' '));
-      else if (what === 'enterfee') result = callIf(social.setNationEnterFee, player, num(args[1]));
+      else if (what === 'msg') result = social.setNationMessage(player, args.slice(1).join(' '));
+      else if (what === 'enterfee') result = social.setNationEnterFee(player, num(args[1]));
       else result = { ok: false, reason: 'unsupported_modify', what };
       break;
     }

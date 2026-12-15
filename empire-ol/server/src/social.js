@@ -125,6 +125,40 @@ export function addFriend(player, pid) {
   return { ok: true, friends: [...list] };
 }
 
+function enemies(player) {
+  if (!Array.isArray(player.enemies)) player.enemies = [];
+  return player.enemies;
+}
+
+export function listEnemies(player) {
+  return enemies(player).map(String);
+}
+
+/** xrelationadd enemy <pid>（t4 358）。 */
+export function addEnemy(player, pid) {
+  const id = String(pid ?? '');
+  if (!id || id === String(player.id)) return { ok: false, reason: 'bad_pid' };
+  const list = enemies(player);
+  if (list.includes(id)) return { ok: true, duplicate: true, enemies: [...list] };
+  if (list.length >= 100) return { ok: false, reason: 'enemy_limit' };
+  list.push(id);
+  return { ok: true, enemies: [...list] };
+}
+
+/** xrelationdel：先删好友，再删仇人；都没有返回 not_related。 */
+export function removeRelation(player, pid) {
+  const id = String(pid ?? '');
+  const friend = removeFriend(player, id);
+  if (friend.ok) return { ok: true, kind: 'friend', friends: friend.friends };
+  const list = enemies(player);
+  const i = list.indexOf(id);
+  if (i >= 0) {
+    list.splice(i, 1);
+    return { ok: true, kind: 'enemy', enemies: [...list] };
+  }
+  return { ok: false, reason: 'not_related', pid: id };
+}
+
 export function removeFriend(player, pid) {
   const list = friends(player);
   const i = list.indexOf(String(pid ?? ''));
@@ -661,6 +695,8 @@ function syncNation(n) {
   n.memberRanks = n.memberRanks && typeof n.memberRanks === 'object' ? n.memberRanks : {};
   n.treasury = Math.max(0, Math.trunc(Number(n.treasury) || 0));
   n.taxRate = Math.max(0, Math.min(0.5, Number(n.taxRate) || 0));
+  n.enterFee = Math.max(0, Math.trunc(Number(n.enterFee) || 0));
+  n.message = String(n.message ?? '').slice(0, 200);
   n.buildings = n.buildings && typeof n.buildings === 'object' ? n.buildings : {};
   n.diplomacy = n.diplomacy && typeof n.diplomacy === 'object' ? n.diplomacy : {};
   n.war = n.war && typeof n.war === 'object' ? n.war : null;
@@ -1250,6 +1286,8 @@ export function createNation(player, name, { joinMode = 'open', taxRate = 0 } = 
     joinMode: joinMode === 'approval' ? 'approval' : 'open',
     applicants: [],
     taxRate: Math.max(0, Math.min(0.5, Number(taxRate) || 0)),
+    enterFee: 0,
+    message: '',
     treasury: 0,
     treasuryLedger: [],
     buildings: {},
@@ -1271,6 +1309,52 @@ export function setNationTax(player, rate) {
   n.taxRate = Math.max(0, Math.min(0.5, Number(rate) || 0));
   liveops.save();
   return { ok: true, taxRate: n.taxRate };
+}
+
+/** xcountrymodify msg <文本>（t4 367）：国家公告，国王/官员可改。 */
+export function setNationMessage(player, text) {
+  const n = nationOf(player);
+  if (!n) return { ok: false, reason: 'not_in_nation' };
+  syncNation(n);
+  const rank = nationRankOf(n, player.id);
+  if (rank !== 'leader' && rank !== 'chancellor' && rank !== 'officer') return { ok: false, reason: 'no_permission' };
+  n.message = String(text ?? '').trim().slice(0, 200);
+  liveops.audit({ actor: String(player.id), action: 'nation_message', pid: player.id, detail: { nationId: n.id, length: n.message.length } });
+  liveops.save();
+  return { ok: true, nationId: n.id, message: n.message };
+}
+
+/** xcountrymodify enterfee <N>（t4 366）：入境费，国王/官员可改。 */
+export function setNationEnterFee(player, amount) {
+  const n = nationOf(player);
+  if (!n) return { ok: false, reason: 'not_in_nation' };
+  syncNation(n);
+  const rank = nationRankOf(n, player.id);
+  if (rank !== 'leader' && rank !== 'chancellor' && rank !== 'officer') return { ok: false, reason: 'no_permission' };
+  n.enterFee = Math.max(0, Math.min(1_000_000, Math.trunc(Number(amount) || 0)));
+  liveops.audit({ actor: String(player.id), action: 'nation_enter_fee', pid: player.id, detail: { nationId: n.id, enterFee: n.enterFee } });
+  liveops.save();
+  return { ok: true, nationId: n.id, enterFee: n.enterFee };
+}
+
+/** xcountrydismiss（t4 369）：国王解散国家，所有成员 nationId 清空。 */
+export function dismissNation(player, players = []) {
+  const n = nationOf(player);
+  if (!n) return { ok: false, reason: 'not_in_nation' };
+  syncNation(n);
+  if (String(n.leaderPid) !== String(player.id)) return { ok: false, reason: 'not_leader' };
+  const nationId = n.id;
+  for (const p of Array.isArray(players) ? players : []) {
+    if (p && String(p.nationId ?? '') === String(nationId)) {
+      p.nationId = null;
+      try { if (p.id != null) liveops.audit({ actor: String(player.id), action: 'nation_dismiss_member', pid: p.id, detail: { nationId } }); } catch { /* ignore */ }
+    }
+  }
+  player.nationId = null;
+  delete liveops.state.nations[String(nationId)];
+  liveops.audit({ actor: String(player.id), action: 'nation_dismiss', pid: player.id, detail: { nationId, name: n.name } });
+  liveops.save();
+  return { ok: true, nationId, name: n.name };
 }
 
 /**
