@@ -3171,17 +3171,23 @@ matchOrderWithListing(buyer, seller, listing, order):
 
 ## 七十七、r=26 战争状态 m/n/o + bit9 实体国家字段
 
-### r=26 战争状态（p 行 m/n/o）
-- 客户端 `bi.java:1032-1034`：`o==m` → 进攻方胜利、`o==n` → 防守方胜利，
-  否则（r=26 的 p.r 解析器不读，恒 0）→「不接受战争」。
-- 旧 `warNationRows` 把 `m=n=o=0` → `0==0`，**每一行都显示「进攻方胜利」**。
-- 修复：
-  - `m/n` = 进攻方/防守方国家数字 id（无战争时 = 我国/目标国）；
-  - `o` = 已结算战争的胜方数字 id；进行中/无战争为 **-1**
-    （不能发 0：陈旧战争/国家缺失时 m=0 会与 o=0 撞成「进攻方胜利」）；
-  - 战争双方国家任一已不存在时忽略该战争，按无战争处理；
-  - 已结算战争也用于「战争状态」显示，列表时间取 `settledAt`。
-- 测试：`world-war.test.js` 新增用例（无战争/进行中/攻方胜/守方胜）。
+### r=26 战争窗口字段（p 行，ad.java:96-140 修正）
+- ★ r=26 窗口是 `ad`（`bi.java:7000 case 26 → new ad()`），字段语义必须以
+  `ad.java:96-140` 为准（此前误用了 `bi.b(ae)` 另一个 p 列表窗口）：
+  - `d` = 争夺时间；`e` = 报名截止；
+  - `h` = 在线战斗（战场名）；`f-g` = 国家等级限制；
+  - `a(false)` = 备战费用：`j/k/l` 三币 + `m/n/o` = 木材/铁矿/石材；
+  - `i` = 当前占领（`strongholdOwnerOf` 的国名）；
+  - `q/p` = 可宣战国家数（`ad.java:129` `p2.q + "/" + p2.p`）。
+- 旧实现把 `i/e` 当进攻方/防守方、`m/n/o` 当国家 id，会把国家 id 显示成木材/铁矿/石材。
+- 修正：
+  - `m/n/o = 0`（备战资源未实现）；
+  - `e = 报名截止时间文本`；
+  - `i = strongholdOwnerOf(目标国) 的国名`，结算占领后跟着易主；
+  - `q = 除自己与已交战对手外的国家数`，`p = 其它国家总数`。
+- 说明：`o==m/o==n` 的「进攻方/防守方胜利」显示属于 **r=25** 的 p 列表窗口
+  （`bi.java:1032-1034`），r=25 由 `warListRows` 下发，语义保持 `m/n=双方 id、o=胜方 id`。
+- 测试：`world-war.test.js` 改为断言报名截止/当前占领/可宣战数/据点易主。
 
 ### bit9 实体（bx.a(dis,2) @ bx.java:881-884）
 - 读取：`bk, bl(名), bm(称号), bw(等级), bG(国家数字 id), bH(国家名), bI(官阶), bo`。
@@ -3219,3 +3225,12 @@ matchOrderWithListing(buyer, seller, listing, order):
   - `bI = social.nationRankCode(p) || 1`；
   - `bM = sessions.isOnline(p.id) ? 1 : 0`（SessionStore 新增 `isOnline`，与 others 同一 90s TTL）。
 - 测试：`nation-overview.test.js` 增至 9 条；全量 **811 条（810 通过 + 1 PG 跳过，0 失败）**。
+
+## 七十九、r=27 type=3 据点信息核对
+
+- 客户端 `ai.r @ ai.java:3961` mode=3 每行固定 3 个 UTF；
+- `bi.java:6983-6994` 表头 = 据点（av.d(923)）/ 国家名（382）/ 坐标（922）；
+- 服务端 `handleBattleReport type=3` 下发 `[据点名, 占领国名, "x,y"]`：
+  - 占领国来自 `social.strongholdOwnerOf(n.id)`（默认自己，国战胜利后易主）；
+  - 坐标取地图 entry/24。
+- 逐字段一致，未发现错位。
