@@ -813,6 +813,8 @@ export function treasuryInfo(nationId) {
     ok: true,
     nationId: n.id,
     treasury: n.treasury,
+    silver: Math.max(0, Math.trunc(Number(n.silver) || 0)),
+    copper: Math.max(0, Math.trunc(Number(n.copper) || 0)),
     taxRate: n.taxRate,
     ledger: n.treasuryLedger.slice(-50).map(e => ({ ...e })),
   };

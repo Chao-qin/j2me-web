@@ -262,14 +262,16 @@ test('拍卖：竞价加价 / 超价退款 / 一口价 / 到期结算 / 5% 税',
   assert.equal(nat.ok, true);
   const bo = auction.buyout(a.player, id, { now });
   assert.equal(bo.ok, true);
-  assert.equal(bo.tax, 25);
-  assert.equal(bo.net, 475);
+  assert.deepEqual(bo.tax, { gold: 0, silver: 250, copper: 0 }, '一口价税加在银币');
+  assert.equal(bo.net, 500);
   assert.equal(bo.refundedPid, b.pid);
   assert.equal(bo.refundedAmount, 110);
   assert.equal(a.player.gold, 450);
   assert.equal(b.player.gold, 1000);
-  assert.equal(seller.player.gold, 50 + 475);
-  assert.equal(social.treasuryInfo(nat.nation.id).treasury, 25);
+  assert.equal(seller.player.gold, 50 + 500, '卖家拿一口价全款');
+  const tre = social.treasuryInfo(nat.nation.id);
+  assert.equal(tre.treasury, 0, '税在银币上');
+  assert.equal(tre.silver, 250);
   assert.equal(itemCount(a.player, 513) >= 1, true);
 
   // 到期无出价 → 退回卖家

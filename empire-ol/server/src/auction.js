@@ -478,7 +478,19 @@ export function buyout(buyer, listingId, { now = Date.now() } = {}) {
     refundBidder(refundedPid, prevTop, `auction_refund:${a.id}:buyout`, at);
   }
 
-  const { tax, net } = settleProceeds(seller, price, `auction_buyout:${a.id}`);
+  // 一口价确认窗同样按客户端公式加税（cg.java:696-712），税由买家承担。
+  const tax = taxOf({ gold: price, silver: 0, copper: 0 });
+  if (!isZero(tax)) {
+    const taxed = payMoney(buyer, tax, {
+      reason: 'auction_buyout_tax', ref: `auction_buyout_tax:${a.id}`,
+    });
+    if (!taxed.ok) return { ok: false, reason: taxed.reason, need: tax };
+  }
+  gainMoney(seller, { gold: price, silver: 0, copper: 0 }, {
+    reason: 'auction_buyout_sell', ref: `auction_buyout:${a.id}`,
+  });
+  collectTaxMoney(seller, tax, `auction_buyout_tax:${a.id}`);
+  const net = price;
   items.addItem(buyer, a.defId, a.count);
   items.syncPlayerRows(buyer);
   a.status = 'sold';
