@@ -251,6 +251,12 @@ test('国战结算：胜方 wins+1 / 败方 losses+1，r=83 A/B 同步', () => {
   assert.equal(nb.ok, true, JSON.stringify(nb));
   const decl = social.declareWar(a, nb.nation.id, 0);
   assert.equal(decl.ok, true, JSON.stringify(decl));
+  // 国战中：p = 剩余分钟、r/s = 储备金（不是击打/战败）
+  const ow = parseOverview(handleNationText({ pid: String(a.id), type: '1' }));
+  assert.equal(ow.l, 1, '有战争');
+  assert.ok(ow.p > 0, `国战剩余分钟应 >0，实际 ${ow.p}`);
+  assert.equal(ow.r, 0, 'r = 储备金，不是 wins');
+  assert.equal(ow.s, 0, 's = 储备银');
   assert.equal(social.settleWar(decl.war.id, na.nation.id).ok, true);
 
   assert.equal(social.nationOf(a).wins, 1, '胜方击打 +1');
@@ -258,9 +264,24 @@ test('国战结算：胜方 wins+1 / 败方 losses+1，r=83 A/B 同步', () => {
 
   const oa = parseOverview(handleNationText({ pid: String(a.id), type: '1' }));
   assert.equal(oa.A, 1, 'r=83 A = 击打次数');
+  assert.equal(oa.r, 0, 'r/s 仍是储备金（结算后 wins=1 不能串到 r）');
   assert.equal(oa.B, 0, '胜方战败仍 0');
   const ob = parseOverview(handleNationText({ pid: String(b.id), type: '1' }));
   assert.equal(ob.A, 0);
   assert.equal(ob.B, 1, 'r=83 B = 战败次数');
   assert.equal(ob.consumed, ob.total, '字节仍消费完');
+});
+
+
+test('r=83 资源列顺序：x=木材、y=铁矿、z=石材（ck.q 23/24/25 列）', () => {
+  const p = newPlayer('reso');
+  const c = social.createNation(p, `资国${Date.now() % 100000}`);
+  assert.equal(c.ok, true, JSON.stringify(c));
+  const n = social.nationOf(p);
+  n.resources = { wood: 11, stone: 22, iron: 33 };
+  const o = parseOverview(handleNationText({ pid: String(p.id), type: '1' }));
+  assert.equal(o.x, 11, '木材');
+  assert.equal(o.y, 33, '铁矿（q[22]=av.d(402)）');
+  assert.equal(o.z, 22, '石材（q[23]=av.d(401)）');
+  assert.equal(o.consumed, o.total);
 });
