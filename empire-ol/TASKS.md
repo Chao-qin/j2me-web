@@ -43,7 +43,8 @@
 | r=66 / r=67 登录上报 | `ai.f(byte[]) @ ai.java:4206` | 成功解 loginFull 段；-2/-45 特殊分支在本服未使用（无数据源） |
 | r=68 账号操作 | `ai.h(byte[]) @ ai.java:4299` | `[68][u8 op][i16 status][UTF value]`；op=1/2/4 均正确回显；错误码 -104/-105/-106/-107/-111 |
 | r=107 任务/成就 | `ai.o @ ai.java:3750` | 富行/短行 + page×10 分页；领取后 listRows 过滤已领取（HTTP 6→5） |
-| r=105 status1/2/3 | `ai.p(byte[],Vector) @ ai.java:3798` | status2：csRecord 全字段（升级需求 u=等级×100、v/ w 道具）；status3：详情 a/b/c/g/h/i/k/j/l/o/e/f/d/biE/biH；`d`=Harvest protection 无模型保持 0，建筑状态 2（建造中）无模型 |
+| r=105 status1/2/3 | `ai.p(byte[],Vector) @ ai.java:3798` | status2：csRecord 全字段（升级需求 u=等级×100、v/ w 道具）；status3：详情 a/b/c/g/h/i/k/j/l/o/e/f/d/biE/biH；`d`=Harvest protection 无模型保持 0，建筑状态 2（建造中）无模型；农场偷菜 `xfarmsteal` 端到端已验证（§135） |
+| 国战/竞技/公会串行 | `declareWar/advanceWars`、`r=35/r=33`、`social.*` | 宣战→25h 自动结算（战利品 100、据点易主）、竞技积分 10/2→12/12、公会捐献/研究/仓库存取全部 HTTP 通过（§135、e2e-flows.test.js） |
 | r=93 搜索/分页 | `ai.a(Vector,byte[]) @ ai.java:6377` | type=1 我的寄售 / type=2 名称搜索 / type=3 四字节过滤；page×SIZE=30 分页；status 1/2 选窗口 |
 | r=94 拍卖动作 | `ai.q(byte[]) @ ai.java:6408` | op=1 买挂单 / op=2 撤挂单 / op=3 向求购单供货（cnt+背包槽，部分成交）/ op=4 撤销求购（回 n3）；`action` 1/2/3/4 与客户端文案一致（§134） |
 | r=95 拍卖/分页 | `ai.G @ ai.java:6458` | kind 0/1/2 三种 UTF 分支；page×15 分页；a/h/d/e/f/g 行字段一致 |
