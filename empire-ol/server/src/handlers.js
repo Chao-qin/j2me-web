@@ -4134,6 +4134,7 @@ export function handleNationText(params = {}) {
       viewerRank: social.nationRankCode(acc),
       warState: nation.war ? '战争中' : '无战争',
       battlefield,
+      power: social.nationPower(nation),
     });
   }
 

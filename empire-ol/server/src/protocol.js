@@ -2357,17 +2357,17 @@ export function nationOverviewResponse(n = {}, opts = {}) {
     i32(Math.trunc(Number(n.resources?.iron ?? n.iron) || 0)),   // z 铁矿
     i32(Math.trunc(Number(n.wins) || 0)),           // A 击打
     i32(Math.trunc(Number(n.losses) || 0)),         // B 战败
-    u8(0),                              // C
+    u8(Math.max(0, Math.min(255, Math.round((Number(n.taxRate) || 0) * 100)))), // C 税率%
     i32(Math.trunc(Number(n.enterFee) || 0)),       // e 进入费用（金）
     i32(0), i32(0),                     // f/g 银/铜
-    u8(0),                              // D
-    i16(Math.min(32767, Number(n.level) || 1)),     // c 国家等级
+    u8(Math.max(0, Math.min(255, Number(n.level) || 1))), // D 国家等级
+    i16(Math.min(32767, Math.trunc(Number(opts.power ?? n.power) || 0))), // c 国力
     i32(Math.min(2147483647, (n.members || []).length)), // d 人口
     i64(n.createdAt ?? 0),              // N
     utf(String(opts.leaderName ?? '')), // E 皇帝
     ...names.map(utf),                  // F..J 将军
     utf(String(opts.creatorName ?? opts.leaderName ?? '')), // K 创建者
-    i32(Math.round((Number(n.taxRate) || 0) * 100)), // l 税率%
+    i32(0),                             // l（客户端 mode1 不显示）
     u8(n.joinMode === 'approval' ? 1 : 0),           // m
     u8(0),                              // n
     i32(0),                             // 丢弃

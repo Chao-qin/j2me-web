@@ -3068,3 +3068,24 @@ matchOrderWithListing(buyer, seller, listing, order):
 - `r=107` 成就/称号行已按 `bm` 解析器逐字段核对：
   a/b/c/d/e/f/g/h/i/m/j/k/l/n 与 `achievements.listRows/titleRows` 一致，未发现错位。
 - 测试：`nation-overview.test.js` 增至 4 条；全量 **801 条（800 通过 + 1 PG 跳过，0 失败）**。
+
+## 七十一、r=83 mode1 国力/等级/税率字段错位
+
+- 客户端 `bi.java:6646-6694` 的 stringArray 与 `ck.q`（ck.java:555）对应：
+  - q[1]=国力 ← `bf2.c`
+  - q[2]=国家等级 ← `bf2.D`
+  - q[3]=人口 ← `bf2.d`
+  - q[10]=税率 ← `bf2.C%`
+  - q[17..25]=声望/国库/资源/战绩 ← t..B
+- 旧 `nationOverviewResponse` 把 `c` 写国家等级、`D=0`、`C=0`，导致：
+  - 国力显示成 1；
+  - 国家等级显示 0；
+  - 税率显示 0%。
+- 修复：
+  - `c = social.nationPower(n)`（国库 + 成员×100，social.js:948）；
+  - `D = nation.level`；
+  - `C = taxRate*100`；
+  - `l` 不再承载税率（客户端 mode1 不显示 l）。
+- `r=105 status=3`：`k/l` 在 cs.java 中无读取点，保留空串不构成可见缺口；
+- `r=107`：分页 `page`/成就领取过滤与 `bm` 行字段核对一致。
+- 测试：`nation-overview.test.js` 断言 C=10/D=1/c=国库+100；全量 **801 条（800 通过 + 1 PG 跳过，0 失败）**。

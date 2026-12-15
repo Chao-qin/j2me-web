@@ -949,6 +949,11 @@ function warPower(nationId) {
   return Math.max(0, Number(n.treasury) || 0) + (n.members || []).length * 100;
 }
 
+/** 对外：国力（r=83 mode1 的 c 字段）。 */
+export function nationPower(n) {
+  return Math.max(0, Number(n?.treasury) || 0) + (n?.members || []).length * 100;
+}
+
 /** 内部结算：发奖/扣款/写 warReports，不再触发 advanceWars（避免递归）。 */
 function settleWarNow(war, winnerNationId, at) {
   if (!war || war.state === 'settled') return { ok: false, reason: 'already_settled', war: war ? { ...war } : null };
