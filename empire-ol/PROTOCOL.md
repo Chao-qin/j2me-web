@@ -3732,3 +3732,32 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
 - `stall.test.js`：买家看摊位仍有 2 行 + 银价 3；摊主自己查看回显自己 pid；
 - `map-segments-extra.test.js`：`playerEntity({farmPoints:123})` 偏移 47 = 123。
 - 全量 **850 条（849 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百零一、农场点口径核对（收获 / 升级 / 守卫 / 客户端本地扣减）
+
+### 客户端读点
+- `bv.M`（`c(109)`）是农场点：农场窗 `bn.java:229` 显示；`ce.java:1277-1284`
+  在**农场商店购买**时校验并本地扣 `Y×数量`；`ce.java:1291-1294` 在
+  **农场商店/农场仓出售**时本地加 `B×数量`（`ai.j(商店id)` = id 3000..3999）。
+- 客户端只有这两处改 `c(109)`；**收获没有本地加点**（bi.java:8895 只发
+  `xfarmharvest <slot>`）。
+
+### 服务端口径
+- `farm.harvest`：产物进背包，`farm.points += 1`；
+- `farm.upgrade(mode=1)`：扣 `level×100`；`farm.hireGuard`：按守卫档扣 1000/3000/5000/10000，
+  不足返回 `insufficient_points`（`farm-minigame.test.js` 已覆盖）；
+- `mapSegmentPayload('player')` 把 `farm.points` 写进 `M`。
+
+### 核对结论
+- 收获：客户端不本地加 → 服务端 +1 不会双计；
+- 升级/守卫：只有服务端扣，客户端靠下一次 r13 的 `M` 刷新（没有可改 M 的 xalter 通道）；
+- 农场商店买卖（3000..3999）在当前内容里不存在，属于潜在路径：
+  服务端 `shop.buy/sell` 仍按金币结算，若以后启用农场商店需再补农场点扣/加；
+- 普通商店出售：客户端本地按 `bu.B` 加**铜币**，服务端 `shop.sell` 按
+  `price×0.5` 发**金币** —— 这是内容经济口径（B=1 铜 vs 金价）差异，
+  属于产品/内容决策，未在无证据时改动发放。
+
+### 测试
+- `farm.test.js` 新增：收获后 `mapSegmentPayload('player')` 偏移 47 = `farm.points`；
+  升级扣点后同一偏移同步为 400。
+- 全量 **851 条（850 通过 + 1 PG 跳过，0 失败）**。

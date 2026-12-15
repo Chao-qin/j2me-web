@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as farm from '../src/farm.js';
 import { dispatchXCommand } from '../src/xcommands.js';
-import { accounts, playerFor, handleHeartbeat, handleMap } from '../src/handlers.js';
+import { accounts, playerFor, handleHeartbeat, handleMap, mapSegmentPayload } from '../src/handlers.js';
 import { world } from '../src/world.js';
 
 function newPlayer(tag = 'farm') {
@@ -156,4 +156,26 @@ test('农场 bit25 建筑段：6 字节/栋，ap.c=0（让客户端走 /building
   assert.deepEqual(b0.slice(0, 3), [1, 0, 0],
     'kind=1 / level 字节=0（ap.c=0）/ by4=0');
   assert.equal(b0.length, 6, '每栋固定 6 字节');
+});
+
+
+test('农场点：r13 玩家实体 M(偏移47) 与 farm.points 同步（收获/升级扣减）', () => {
+  const p = newPlayer('points');
+  farm.create(p, 2);                 // 矿场：4×矿场（90s）
+  assert.equal(farm.produce(p, 0).ok, true);
+  p.farm.buildings[0].endAt = Date.now() - 1;
+  const h = farm.harvest(p, 0);
+  assert.equal(h.ok, true, JSON.stringify(h));
+  assert.equal(p.farm.points, 1);
+
+  // r13 bit1 player 实体：M 在偏移 47（id4 + 六维12 + hp4 + 3×i16 + lv1 + 5×i32 = 47）
+  let seg = mapSegmentPayload('player', 1, String(p.id));
+  assert.equal(seg.readInt32BE(47), 1, '收获后 M = farm.points');
+
+  // 升级扣点后同样同步
+  p.farm.points = 500;
+  assert.equal(farm.upgrade(p, 0, 1).ok, true);
+  assert.equal(p.farm.points, 400, '1 级升级扣 100 点');
+  seg = mapSegmentPayload('player', 1, String(p.id));
+  assert.equal(seg.readInt32BE(47), 400, '扣点后 M 同步为 400');
 });
