@@ -366,6 +366,8 @@ test('r=94 op=4：撤销我的求购单并退还托管金币（av.d(827)）', ()
   const revoke = handleCommandResult({ pid: buyer.id, op: '4', mid: String(mine[0].id) });
   assert.equal(revoke[0], 94);
   assert.equal(revoke[7], 4, 'action=4 撤销成功');
+  // ai.q @ ai.java:6440-6448：action==4 时客户端用 i32 n3 在 aR 里删 au.a==n3 的行
+  assert.equal(revoke.readInt32BE(3), Number(mine[0].id), 'n3 = mid，客户端据此删本地行');
   assert.equal(auction.listOrders({ buyerPid: buyer.id }).length, 0, '求购单已关闭');
   assert.equal(Number(accounts.findPlayer(buyer.id).gold), 1000, '托管金币退回');
 });
@@ -396,4 +398,21 @@ test('r=93 type=3 部位过滤：分类映射 + 真实挂单过滤', async () =>
   assert.ok(potion.rows.every(r => r.defId === 20001), '道具类结果只能是药');
   const all = parseR93(handleItemDetail({ pid: seller.id, type: '3', value: String(pack(0)), page: '0' }));
   assert.ok(all.rows.length >= potion.rows.length, '全部不过滤');
+});
+
+test('r=94 op=4 撤回挂单：action=4 且 n3=mid（客户端据此删本地行）', () => {
+  const seller = makePlayer('auc-rev');
+  items.addItem(seller, DEF_ID, 3);
+  assert.equal(parseR92(handleAuctionConfirm({
+    pid: seller.id, type: '1', sl: slHex({ count: 1, gold: 120, defId: DEF_ID }),
+  })).status, 0);
+  const mine = auction.list({ status: 'open' })
+    .filter(a => String(a.sellerPid) === String(seller.id));
+  assert.equal(mine.length, 1);
+
+  const r = handleCommandResult({ pid: seller.id, op: '4', mid: String(mine[0].id) });
+  assert.equal(r[0], 94);
+  assert.equal(r[7], 4, 'action=4 撤挂单成功');
+  assert.equal(r.readInt32BE(3), Number(mine[0].id), 'n3 = mid，客户端 aR 删 au.a==n3');
+  assert.equal(auction.list({ status: 'open' }).filter(a => String(a.sellerPid) === String(seller.id)).length, 0);
 });

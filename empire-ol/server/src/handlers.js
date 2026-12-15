@@ -2888,7 +2888,9 @@ export function handleCommandResult(params = {}) {
     if (myOrder) {
       const r = auction.cancelOrder(acc, myOrder.id);
       accounts.updatePlayer(pid, { gold: acc.gold, goldLedger: acc.goldLedger });
-      return commandResultResponse({ action: r.ok ? 4 : 0 });
+      // ★ ai.q(byte[]) @ ai.java:6440-6448：action==4 时客户端用响应的 i32 n3
+      //   在 aR 里删掉 `au.a == n3` 的本地行；不回 mid 就会留下一张幽灵单据。
+      return commandResultResponse({ n3: Number(defId) || 0, action: r.ok ? 4 : 0 });
     }
     // mid 可能是拍卖行列表序号（客户端 au.a 是数字），先按 id 找，
     // 找不到再按「我的挂单」序号回落。
@@ -2901,7 +2903,8 @@ export function handleCommandResult(params = {}) {
     }
     if (!res.ok) return commandResultResponse({ action: 0 });
     persistItems(acc);
-    return commandResultResponse({ action: 4 });
+    // 同上：撤挂单也走 action==4，必须回传 mid 供客户端删本地行。
+    return commandResultResponse({ n3: Number(defId) || 0, action: 4 });
   }
   return commandResultResponse({ action: 0 });
 }
