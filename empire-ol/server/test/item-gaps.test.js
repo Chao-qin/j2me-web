@@ -146,3 +146,15 @@ test('ce12 活动地图进入：m=地图 id 时调用 enterMap(gx,gy)', () => {
   assert.equal(r[0].ok, true, JSON.stringify(r[0]));
   assert.deepEqual(calls, [{ id: 999, gx: 10, gy: 3 }]);
 });
+
+test('ce12 e=15：金币扣款（融合天赋确认）', () => {
+  const p = newPlayer({ gold: 100 });
+  const r = dispatchCommands(p, [{ type: 12, fields: { e: 15, l: p.id, m: -20 } }]);
+  assert.equal(r[0].ok, true, JSON.stringify(r[0]));
+  assert.equal(r[0].kind, 'gold_change');
+  assert.equal(p.gold, 80);
+  const poor = dispatchCommands(p, [{ type: 12, fields: { e: 15, l: p.id, m: -1000 } }]);
+  assert.equal(poor[0].ok, false);
+  assert.equal(poor[0].reason, 'insufficient_gold');
+  assert.equal(p.gold, 80, '失败不扣款');
+});

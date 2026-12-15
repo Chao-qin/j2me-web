@@ -370,7 +370,8 @@ export function dispatchCommands(player, commands = [], deps = {}) {
         //   ce type12，e = 属性 id（4/5/9/8/7/6），m = 本次增量；
         //   客户端确认时把所有增量一次发上来，e=79 是剩余点数（不必单独处理）。
         result = allocateAttribute(player, code, f.m)
-          || saveClientSetting(player, code, f.m);
+          || saveClientSetting(player, code, f.m)
+          || applyGoldDelta(player, code, f.m);
         // ★ 活动地图进入（cq 窗口 n2==17，bi.java:16704）：
         //   `ce.b(ah.f, ah.g, pid, ah.e)` = o=12 e=gx、i=gy、m=地图 id。
         if (!result) {
@@ -500,6 +501,17 @@ function warehouseOp(player, e, f = {}) {
   row.count = have - n;
   if (row.count <= 0) wh.splice(idx, 1);
   return { ok: true, kind: 'warehouse_take', container: key, defId: rowDef, count: n, warehouseCount: wh.length };
+}
+
+/** type12 e=15：金币增减（av.r={15,2}，融合天赋确认时扣 2 金/剩余点）。只接受扣款。 */
+function applyGoldDelta(player, code, value) {
+  if (Number(code) !== 15) return null;
+  const delta = Math.trunc(Number(value) || 0);
+  if (delta >= 0) return null;
+  const cost = -delta;
+  const paid = spendGold(player, cost, { reason: 'fusion_talent_gold', ref: `fusion:${player.id}:${Date.now()}` });
+  if (!paid.ok) return { ok: false, reason: paid.reason || 'insufficient_gold', cost };
+  return { ok: true, kind: 'gold_change', delta, gold: goldOf(player) };
 }
 
 /** type12 e=30/32/113：保存客户端设置（bB/bC/窗口参数），按原 e 存。 */
