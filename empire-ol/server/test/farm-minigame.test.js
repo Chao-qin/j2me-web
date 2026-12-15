@@ -173,3 +173,21 @@ test('r=105 status=1 生产总览：生产中的槽 g=1/seconds，其它 g=0，�
   assert.equal(b.readInt32BE(q), 0, 't.c = 0'); q += 4;
   assert.equal(q, b.length, 'r=105 status=1 字节完全消费');
 });
+
+test('r=105 status=2 等级 2：农场点 200 / 矿洞水晶 2，和 xfarmupgrade 消耗一致', () => {
+  const p = newPlayer('req2');
+  const b0 = p.farm.buildings[0];
+  b0.level = 2;
+  const row = farm.listRows(p.farm)[0];
+  assert.equal(row.u, 200, 'u = 等级×100');
+  assert.equal(row.v, 2, 'v = 等级');
+  assert.equal(row.w, '矿洞水晶');
+  assert.equal(row.B, 1);
+  // 与真实扣费一致
+  const r1 = farm.upgrade(p, 0, 1);
+  assert.equal(r1.reason, 'insufficient_points');
+  assert.equal(r1.need, 200);
+  const r2 = farm.upgrade(p, 0, 2);
+  assert.equal(r2.reason, 'insufficient_item');
+  assert.equal(r2.need, 2);
+});

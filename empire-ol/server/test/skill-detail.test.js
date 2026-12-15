@@ -83,3 +83,30 @@ test('r=79：未学习技能 b=0，费用仍可显示', () => {
   assert.ok(row.o >= 0, '费用(技能点) 仍有值');
   assert.equal(row.g, 0);
 });
+test('r=79：非默认 upgradeCost + 需求等级 + 效果，g 仍为 0（无职业限制）', () => {
+  skills.setSkillDefs([{
+    id: 9001, name: '测试技', kind: 'attack', attackType: 2,
+    upgradeCost: 7, cost: 3, reqLevel: 5, maxLevel: 9, useMP: 11,
+    power1: 60, powerValue1: 9, power2: 61, powerValue2: 4,
+  }]);
+  const t = `skill79c-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const p = accounts.createPlayer(`uid-${t}`, `技${t.slice(-6)}`, {}).player;
+  p.skills = [{ id: 9001, level: 3 }];
+
+  const b = handleSkillDetail({ pid: String(p.id), type: '0' });
+  let q = 5; q += 1;
+  const n = b.readUInt8(q++);
+  assert.equal(n, 1);
+  const r = reader(b, q);
+  const row = readBz(r);
+  const w = r.u8(); const x = r.i32(); const y = r.i32(); const z = r.i32();
+  assert.equal(row.b, 3, 'b = 当前等级');
+  assert.equal(row.g, 0, 'g = 0（无职业限制）');
+  assert.equal(row.h, 5, 'h = reqLevel');
+  assert.equal(row.o, 7, 'o = upgradeCost 非默认值');
+  assert.equal(x, 0); assert.equal(y, 0); assert.equal(z, 0);
+  assert.equal(row.q, 60); assert.equal(row.r, 9);
+  assert.equal(row.t, 61); assert.equal(row.u, 4);
+  assert.equal(w, 1);
+  assert.equal(r.pos, b.length);
+});
