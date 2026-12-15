@@ -1198,8 +1198,11 @@ export function list24Response(by3 = 0, row = {}) {
 // 之前按 r=43 处理是把 case 号看串了；r=43 实际是宠物/角色详情实体。
 // 注意：结构里有 3 个「读后丢弃」的 i32（源码中 ((DataInputStream)object).readInt(); 无赋值）
 export function mailListResponse(mails = [], head = 47) {
-  const parts = [u8(head), i16(0), u8(Math.min(mails.length, 127))];
-  for (const m of mails) {
+  // 客户端 ai.j 用 `readByte()` 当条数（>127 变负数 → 一行都不读），
+  // count 与循环必须都基于截断后的列表。
+  const list = mails.slice(0, 127);
+  const parts = [u8(head), i16(0), u8(list.length)];
+  for (const m of list) {
     parts.push(
       i32(m.a ?? 0), u8(m.b ?? 0), utf(m.c ?? ''),      // id / 状态 / 标题
       i16(m.e ?? 0), i16(m.f ?? 0),                     // e f
@@ -1281,16 +1284,18 @@ export function bvEntity(e = {}) {
 // ── r=45/46/47 实体列表（ai.e(byte[],Vector) @ ai.java:2262）──
 // [u8 r][i16 status][u8 ?][u8 count][bv × count]
 export function bvListResponse(r, rows = []) {
-  const parts = [u8(r), i16(0), u8(0), u8(Math.min(rows.length, 127))];
-  for (const e of rows) parts.push(bvEntity(e));
+  const list = rows.slice(0, 127);
+  const parts = [u8(r), i16(0), u8(0), u8(list.length)];
+  for (const e of list) parts.push(bvEntity(e));
   return Buffer.concat(parts);
 }
 
 // ── r=46 雇佣/解雇操作（ai.d(byte[],Vector) @ ai.java:2235）──
 // [u8 46][i16 status][u8 ?][u8 count] + 每条 bk(i32) bl(UTF) bu(u8) bw(u8)
 export function simplePlayerListResponse(r, rows = []) {
-  const parts = [u8(r), i16(0), u8(0), u8(Math.min(rows.length, 127))];
-  for (const e of rows) {
+  const list = rows.slice(0, 127);
+  const parts = [u8(r), i16(0), u8(0), u8(list.length)];
+  for (const e of list) {
     parts.push(i32(e.id ?? 0), utf(e.name ?? ''),
       u8((e.klass ?? 0) & 0xff), u8(e.level ?? 1));
   }
@@ -1328,8 +1333,10 @@ export function mercenaryDetailResponse(d = {}) {
 // r=25「国战列表」（ai.q(byte[],Vector) @ ai.java:3869）：p 行 + 末位 bool。
 // 字段顺序必须与 p 类一致：a/m/i/n/e/d/j/k/l/h/o/bl（窗口中列 = d/i/e）。
 export function warListResponse(rows = []) {
-  const parts = [u8(25), i16(Math.min(rows.length, 32767))];
-  for (const r of rows) {
+  // i16 条数上限 32767；循环用同一截断列表，避免 count 与 payload 不一致。
+  const list = rows.slice(0, 32767);
+  const parts = [u8(25), i16(list.length)];
+  for (const r of list) {
     parts.push(
       i32(r.a ?? 0), i32(r.m ?? 0), utf(r.i ?? ''), i32(r.n ?? 0),
       utf(r.e ?? ''), utf(r.d ?? ''),
