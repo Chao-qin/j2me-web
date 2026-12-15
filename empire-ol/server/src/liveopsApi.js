@@ -1388,6 +1388,34 @@ export function handleLiveOpsApi(req, res, pathname, config = {}, deps = {}) {
       });
     }
 
+    // 兑换码：创建/查看（xcoupon 消耗）
+    if (method === 'POST' && pathname === '/api/admin/coupon') {
+      return bodyOr(body => {
+        const code = String(body.code ?? '').trim().toUpperCase();
+        if (!code || !/^[A-Z0-9_-]{3,32}$/.test(code)) return fail(400, '兑换码格式不合法（3-32 位字母数字）');
+        const gold = Math.max(0, Math.trunc(Number(body.gold) || 0));
+        const items = (Array.isArray(body.items) ? body.items : [])
+          .map(it => ({ defId: Number(it?.defId ?? it?.id) || 0, count: Math.max(1, Math.trunc(Number(it?.count) || 1)) }))
+          .filter(it => it.defId > 0);
+        if (!gold && !items.length) return fail(400, '至少配置金币或物品奖励');
+        if (!liveops.state.coupons || typeof liveops.state.coupons !== 'object') liveops.state.coupons = {};
+        liveops.state.coupons[code] = {
+          code, gold, items,
+          maxUses: Math.max(0, Math.trunc(Number(body.maxUses) || 0)),
+          expiresAt: Math.max(0, Math.trunc(Number(body.expiresAt) || 0)),
+          uses: Number(liveops.state.coupons[code]?.uses) || 0,
+          createdAt: Number(liveops.state.coupons[code]?.createdAt) || Date.now(),
+        };
+        liveops.audit({ actor: session()?.un ?? 'admin', action: 'coupon_create', pid: null, detail: { code, gold, items } });
+        liveops.save();
+        return ok({ coupon: liveops.state.coupons[code] });
+      });
+    }
+
+    if (method === 'GET' && pathname === '/api/admin/coupons') {
+      return ok({ coupons: Object.values(liveops.state.coupons || {}) });
+    }
+
     if (method === 'GET' && pathname === '/api/admin/tickets') {
       return ok({ tickets: gm.listTickets({ pid: q.get('pid') || null, status: q.get('status') || null }) });
     }

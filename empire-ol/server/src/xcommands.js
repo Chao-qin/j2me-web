@@ -23,6 +23,7 @@ import * as achievements from './achievements.js';
 import * as mercenary from './mercenary.js';
 import { homeOf, SPA_ITEMS, claimSpaItem } from './home.js';
 import * as push from './push.js';
+import { liveops } from './liveopsStore.js';
 
 /** URL 解码：客户端用 URLEncoder，空格会变成 '+'。 */
 export function decodeCmdText(raw) {
@@ -343,6 +344,59 @@ export function dispatchXCommand(player, raw, deps = {}) {
       } else {
         result = ach;
       }
+      break;
+    }
+
+    // ── 背包/仓库整理（窗口「Finishing backpack」/「Organize the warehouse」）
+    case 'xpackup': {
+      const mode = num(args[0]) || 0;
+      const key = mode === 1 ? 'warehouse'
+        : (mode === 2 && Array.isArray(player.warehouse2) ? 'warehouse2' : 'bag');
+      const list = Array.isArray(player[key]) ? player[key] : null;
+      if (!list) { result = { ok: false, reason: 'no_container', container: key }; break; }
+      const defIdOf = it => Number(it?.defId ?? it?.id ?? it?.l ?? 0) || 0;
+      const typeOf = it => Number(it?.type ?? it?.i ?? 0) || 0;
+      list.sort((a, b) => (typeOf(a) - typeOf(b)) || (defIdOf(a) - defIdOf(b)));
+      result = { ok: true, container: key, count: list.length, message: '整理完成' };
+      break;
+    }
+
+    // ── 雇佣兵恢复 HP/MP（窗口「Recover HP / MP」）
+    case 'xrecoversoldier': {
+      result = mercenary.recover(player, num(args[0]));
+      break;
+    }
+
+    // ── 兑换码（输入框菜单 9）
+    case 'xcoupon': {
+      const code = String(args.join(' ') || '').trim().toUpperCase();
+      const table = liveops.state.coupons;
+      const c = code && table && typeof table === 'object' ? table[code] : null;
+      if (!c) { result = { ok: false, reason: 'invalid_code' }; break; }
+      const now = Date.now();
+      if (Number(c.expiresAt) > 0 && now > Number(c.expiresAt)) {
+        result = { ok: false, reason: 'expired' };
+        break;
+      }
+      const used = Number(c.uses) || 0;
+      const maxUses = Number(c.maxUses) || 0;
+      if (maxUses > 0 && used >= maxUses) { result = { ok: false, reason: 'used_up' }; break; }
+      if (!player.redeemedCoupons || typeof player.redeemedCoupons !== 'object') player.redeemedCoupons = {};
+      if (player.redeemedCoupons[code]) { result = { ok: false, reason: 'already_used' }; break; }
+      player.redeemedCoupons[code] = now;
+      c.uses = used + 1;
+      const gold = Math.max(0, Math.trunc(Number(c.gold) || 0));
+      if (gold) economy.grantGold(player, gold, { reason: 'coupon', ref: `coupon:${code}:${player.id}` });
+      const got = [];
+      for (const it of Array.isArray(c.items) ? c.items : []) {
+        const defId = Number(it?.defId ?? it?.id) || 0;
+        const count = Math.max(1, Math.trunc(Number(it?.count) || 1));
+        if (!defId) continue;
+        items.addItem(player, defId, count);
+        got.push({ defId, count });
+      }
+      liveops.save();
+      result = { ok: true, code, gold, items: got, message: '兑换成功' };
       break;
     }
 
