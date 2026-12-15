@@ -3484,11 +3484,12 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
 
 ### r=87（`ai.D(byte[],Vector) @ ai.java:5587`）
 - 结构：`[87][i16 n] + n×(i32 value + UTF name)`；
-- 分发器 `case 87` 要求 vector 有两段（String[] 名 / int[] 值）且长度 > 0，
-  否则弹错误；服务端 `attributeListResponse` 逐字段一致；
-- 值来自 `attributeRowsOf`（装备/等级后的实际属性），标签用 `ATTR_LABELS`；
-- 测试：`attribute-message.test.js` 覆盖显式 `{value,name}`、`{a,b}` 两种行，
-  以及真实角色的属性行，均断言字节完全消费。
+- **语义是充值档位**（不是属性面板）：唯一调用点是「充值」菜单
+  Gold/Silver recharge（bi.java:13306-13309 → u(type,0) → ai.c →
+  `r=87&pid=&rmb=&type=`）；`value == -100` 是纯文本行（bi.java:10142），
+  其它 value 会被 `G(value)` 拿去打开设备上的 wappay 网关（bi.java:14883）。
+- 服务端实现见 §133（`server/src/recharge.js`）。旧实现回角色属性，
+  会把攻击/防御数值当商品 id 打开支付页，已修正。
 
 ### r=88 / r=89（`ai.b/ai.c(byte[],StringBuffer) @ ai.java:4155/4170`）
 - 结构：`[r][i16 status][UTF 文本]`；**status 后无条件读 UTF**，空串也必须存在；
@@ -4269,10 +4270,10 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
 
 ## 一百一十九、r=87/88/89/107/90 逐字段核对（结论 + r=90 回归）
 
-### r=87 属性列表（`ai.D @ ai.java:5587`）
+### r=87 充值档位（`ai.D @ ai.java:5587`）
 - `[87][i16 n] + n×(i32 value, UTF name)`；`attributeListResponse` 完全一致；
-- 客户端 `case 87 @ bi.java:7666-7687`：names=elementAt(0)、values=elementAt(1)，
-  长度/顺序都对；无未接字段。
+- 客户端 `case 87 @ bi.java:7666-7687` → 窗口 119；`value=-100` 为说明行，
+  其它 value 打开 wappay 支付网关（§133）。
 
 ### r=88/89 文本消息（`ai.b/ai.c @ ai.java:4155/4170`）
 - 两者逐字节相同：`[r][i16 status][UTF msg]`；`textMessageResponse` 一致；
@@ -4702,3 +4703,33 @@ r24 quest  : by3=1 d=初次狩猎 e=击败3只… h=数量3 目标… i=经验10
 - 新增 `server/test/contests.test.js` 6 条：aq 列表字段、报名扣费/重复/等级、
   1v1 结算 40%/20%+参与奖、人数不足退款、r=48 对阵解析、比赛 id 反查。
 - 全量 **887 条（886 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百三十三、r=87 充值档位（修正旧的「属性面板」语义）
+
+### 证据
+- 「充值」菜单（av.d(0)）展开 `av.H = {752 Gold recharge, 753 Silver recharge,
+  143 金→银, 144 金→铜, 145 银→铜, 927 Top-Mail}`（av.java:1616）。
+- 「Gold recharge」→ `u(0,0)`、「Silver recharge」→ `u(1,0)`（bi.java:13306-13309）；
+  `u(type,rmb)` @ bi.java:19609-19620 → `ai.c(type,rmb)` =
+  `r=87&pid=&rmb=&type=`（ai.java:2097-2103）。
+- `ai.D @ ai.java:5587`：`[87][i16 n] + n×(i32 value, UTF name)`；
+  `case 87 @ bi.java:7666-7687` 把它建成窗口 119。
+- 窗口 119：`V @ bi.java:14868-14887`：
+  - `value == -100` → 点击只弹 `name` 里 `\n` 之后的详情（bi.java:10142-10145）；
+  - 其它 value → `G(value)` → `bw.a(ai.ac, ai.ad, ...)` 打开 wappay 支付网关。
+- `ai.ac/ai.ad`（网关地址）来自本机 RecordStore `wappay_gil_api`
+  或设备预置（av.java:860-900，bi.java:809），**服务端不参与**。
+
+### 实现
+- `server/src/recharge.js`：`rows(products, type)`：
+  - 内容 `rechargeProducts = [{ id, type(0 金/1 银), name, desc }]` 有配置时按 type
+    下发（name 用 `\n` 拼「标题 / 详情」）；
+  - 未配置时回 `value=-100` 的说明行（「当前服务器未配置支付渠道」），
+    不再把属性数值当商品 id。
+- `handleRecharge` 接管 `r=87`；`handleAttributes` 保留为内部工具/测试。
+
+### 无法复刻（记录，不伪造）
+- 实际支付与到账依赖外部 wappay 网关及设备端密钥，客户端协议没有
+  支付回调、订单号或查询接口；服务端只能提供档位表。
+- 兑换码/补发通过后台运营接口（liveops 审批）处理，不在客户端协议内。
+- 测试：`recharge.test.js` 4 条（-100 说明行、内容档位、按 type 过滤、报文消费）。

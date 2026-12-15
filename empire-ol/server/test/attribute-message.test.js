@@ -1,4 +1,5 @@
-// r=87 属性列表 / r=88、r=89 文本消息。
+// r=87 报文（i32 value + UTF name）与属性工具、r=88/r=89 文本消息。
+// 注意：r=87 的真实语义是充值档位（见 recharge.test.js / PROTOCOL §133）。
 //
 // 证据：
 //   ai.D(byte[],Vector) @ ai.java:5587：[87][i16 n] + n×(i32 value + UTF name)

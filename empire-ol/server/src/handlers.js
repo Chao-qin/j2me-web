@@ -40,6 +40,7 @@ import * as social from './social.js';
 import * as pets from './pets.js';
 import * as arena from './arena.js';
 import * as contests from './contests.js';
+import * as recharge from './recharge.js';
 import * as wedding from './wedding.js';
 import * as auction from './auction.js';
 import * as gems from './gems.js';
@@ -4572,6 +4573,16 @@ export function handleAttributes(params = {}) {
     value: r.b, name: ATTR_LABELS[r.a] || `属性${r.a}`,
   }));
   return attributeListResponse(rows);
+}
+
+// r=87 充值档位（ai.D @ ai.java:5587；客户端唯一入口是「充值」菜单 →
+// Gold/Silver recharge，bi.java:19609-19620）。协议同 `[87][i16 n][i32,UTF]`。
+// ★ 真正的支付/到账由设备上的 wappay 网关完成（ai.ac/ai.ad 来自 RecordStore），
+//   客户端没有回调/订单查询字段；未配置档位时只回 -100 说明行（不伪造商品 id）。
+export function handleRecharge(params = {}) {
+  const type = Number.parseInt(params.type ?? '0', 10) || 0;
+  const configured = mapOf(params)?.rechargeProducts;
+  return attributeListResponse(recharge.rows(configured, type));
 }
 
 // r=88/89 文本消息（ai.b/ai.c(byte[],StringBuffer) @ ai.java:4155/4170）
