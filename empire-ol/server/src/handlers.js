@@ -4165,9 +4165,59 @@ export function handleProfile(params = {}) {
   }, playerDataFor(params.pid, m).inventory);
 }
 
-// r=40 装备列表（ai.B(byte[],Vector) @ ai.java:5536）
+// r=40 社交列表（ai.B(byte[],Vector) @ ai.java:5536）
+//
+// ★ 语义修正（12-15）：r=40 **不是装备列表**，而是好友/黑名单/搜索玩家列表。
+//   证据：
+//   · 请求构造 `ai.a(byte,byte,byte,byte,int) @ ai.java:1881-1884`：
+//     `r=40&pid=&type=<by2>&page=<by4>&psize=20&f=<n2>`；
+//   · 客户端解析 `ai.B` 每行是 `bx.a(dis,3)`（完整玩家实体）+ `bM`，
+//     并用 `bx.B()`（bM bit0）显示第二列「在线/不在线」（bi.java:9771-9783）；
+//     `bM` 是**在线状态**，不是装备标记；
+//   · 打开入口（bi.java:11300/13777/13804/13813/5744）：
+//     `type=1` → av.d(71)「好友列表」、`type=2` → av.d(72)「黑名单」、
+//     `type=7` → av.d(149/150)「快速/按条件搜索」、
+//     `type=10` → av.d(1347)「相同任务的玩家」、`type=16` → 婚礼邀请名单。
+//   旧实现把 `player.equipment`（穿戴装备行）当玩家实体发出去 →
+//   好友窗显示的是装备名、且在线状态恒 0。
+//
+// 当前实现：
+//   type=1 好友（social.listFriends）、type=2 黑名单（social.listEnemies）、
+//   type=7 搜索：返回其他玩家（按页 20 条，搜索条件模型未建模）；
+//   type=10 相同任务 / type=16 婚礼邀请：无对应数据模型 → 空列表（记录）。
 export function handleEquipment(params = {}) {
-  return equipmentListResponse(playerDataFor(params.pid, mapOf(params)).equipment);
+  const acc = accounts.findPlayer(String(params.pid ?? '0'));
+  const type = Number.parseInt(params.type ?? '1', 10) || 1;
+  const page = Math.max(0, Number.parseInt(params.page ?? '0', 10) || 0);
+  const SIZE = 20;
+  let ids = [];
+  if (acc) {
+    if (type === 1) ids = social.listFriends(acc);
+    else if (type === 2) ids = social.listEnemies(acc);
+    else if (type === 7) {
+      // 搜索玩家：条件在请求 f（位图）里，当前没有筛选模型 → 列其他玩家。
+      ids = (accounts.state.players || [])
+        .map(p => String(p.id)).filter(id => id !== String(acc.id));
+    }
+    // type 10/16：没有「相同任务」「婚礼邀请」数据模型，回空列表。
+  }
+  const rows = ids
+    .map(id => accounts.findPlayer(String(id)))
+    .filter(Boolean)
+    .slice(page * SIZE, page * SIZE + SIZE)
+    .map(p => {
+      const wire = nationWireOf(p);
+      return {
+        id: Number(p.id) || 0, name: p.name ?? '', title: p.title ?? '',
+        level: Number(p.level ?? 1), gender: p.gender ?? 0,
+        race: p.race ?? 0, klass: p.klass ?? 0, face: p.face ?? 0,
+        gx: 8, gy: 6,
+        bz: items.applyPartCode(p.bz ?? 0, items.partCodeOf(p)),
+        bG: wire.bG, bH: wire.bH, bI: wire.bI,
+        bM: sessions.isOnline(p.id) ? 1 : 0,
+      };
+    });
+  return equipmentListResponse(rows);
 }
 
 // r=42 仓库（ai.y(byte[],Vector) @ ai.java:4788）

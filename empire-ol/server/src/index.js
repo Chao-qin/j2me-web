@@ -127,7 +127,7 @@ register('r27', handleBattleReport);
 register('r28', handleQuery28);
 // 第五批：角色详情/仓库/技能/装备/商店/国家（证据见 handlers.js 注释）
 register('r41', handleProfile);       // 角色详情（ai.p @ ai.java:5651）
-register('r40', handleEquipment);     // 装备列表（ai.B @ ai.java:5536）
+register('r40', handleEquipment);     // 社交列表：好友/黑名单/搜索（ai.B @ ai.java:5536）
 register('r42', handleWarehouse);     // 仓库（ai.y @ ai.java:4788）
 register('r55', handleRankList);      // 排行榜一页（ai.C @ ai.java:5561，type 来自 r=56）
 register('r80', handleShop);          // 商店列表（ai.g @ ai.java:4729）
