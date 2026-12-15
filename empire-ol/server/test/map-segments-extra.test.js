@@ -165,3 +165,28 @@ test('bit19 fra propSegment：组数/帧表边界不溢出、v 为空的条目�
   assert.deepEqual([...c.subarray(q, q + ulen)], [3, 4]); q += ulen;
   assert.equal(q, c.length, 'propSegment 字节完全消费');
 });
+
+test('bit24 flag：无载荷（ai.n case 0x1000000 只置 bl=true）', () => {
+  const b = mapSegmentPayload('flag', 1, 1);
+  assert.equal(b.length, 0, 'flag 段没有字节，解析器也不读');
+});
+
+test('r=76/108 商店行：count 与实际下发行数一致（>127 截断）', async () => {
+  const { merchantListResponse } = await import('../src/protocol.js');
+  const rows = Array.from({ length: 200 }, (_, i) => ({
+    id: 1000 + i, name: `商品${i}`, count: 1, slot: i,
+    as: 10 + i, at: 0, au: 0,
+  }));
+  const all = merchantListResponse(76, rows);
+  const cut = merchantListResponse(76, rows.slice(0, 127));
+  assert.deepEqual(all, cut, 'count 与 payload 必须都是 127 行');
+  assert.equal(all.readUInt8(6), 127);
+});
+
+test('r=76/108 状态字段：有商品时 M=1，客户端据此打开商店窗', async () => {
+  const { merchantListResponse } = await import('../src/protocol.js');
+  const b = merchantListResponse(108, [{ id: 1, name: 'x', count: 1, as: 5 }]);
+  assert.equal(b[0], 108);
+  assert.equal(b.readInt32BE(1), 1, 'M>0 才开窗');
+  assert.equal(b.readUInt8(6), 1, '1 行');
+});

@@ -3358,3 +3358,23 @@ matchOrderWithListing(buyer, seller, listing, order):
   边界加固防止内容包/后续改动踩坑。
 - 测试：200 prop → 首字节 254；空 v 条目被过滤且整段恰好消费完。
 - 全量 **819 条（818 通过 + 1 PG 跳过，0 失败）**。
+
+## 八十五、r=13 bit24 flag + r=76/108 商店行
+
+### bit24 flag（`ai.n case 0x1000000`）
+- 解析器只置 `bl = true`，**不读任何字节**；
+- `mapSegmentPayload('flag')` 返回空 Buffer，字节数 0，一致；
+- `'monster'` 分支不在 `MAP_SEGMENTS` 里，`mapSegmentPayload` 只会被已登记的 bit 调用，
+  属于不可达的 legacy default，不影响解析。
+
+### r=76/108 商店行（`ai.d @ ai.java:4027`）
+- 头：`u8 r + i32 M(错误状态) + u8 u + u8 n2(count)`；
+- 每行：`bu + i16 aj/am/ap（材料 id）+ UTF ak/an/aq + u8 al/ao/ar + i32 as/at/au（三币价格）`；
+- `ai.d` 的返回值是 **n2（行数）**，分发器 `case 76/108` 用它判断「无商品」，
+  `M` 只用于 `<0` 错误；
+- 旧编码 `count = min(len,127)`，但循环仍遍历**全部** rows：
+  count 与实际 payload 行数不一致（多余行虽被客户端忽略，但协议自相矛盾）；
+- 修复：`items.slice(0,127)` 后同时用于 count 与循环；
+- 测试：200 行 → 与截断到 127 行的输出完全一致，count 字节 = 127；
+  `M>0` 且 count=1 的用例锁定「有商品才开窗」。
+- 全量 **822 条（821 通过 + 1 PG 跳过，0 失败）**。

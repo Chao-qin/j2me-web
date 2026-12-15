@@ -1691,8 +1691,11 @@ export function moveAckResponse(r = 15) {
 export function merchantListResponse(r = 76, items = []) {
   // ★ 分发器 case 76/108：`if (var1_5 == 0) 显示无商品`，所以有商品时
   //   ai.d 的返回值 M 必须 > 0，否则解析完也不打开 cc 商店窗口。
-  const parts = [u8(r), i32(items.length ? 1 : 0), u8(0), u8(Math.min(items.length, 127))];
-  for (const it of items) {
+  // 条数是 u8，客户端只读 count 条；循环必须用同一个截断后的列表，
+  // 否则 count=127 但 payload 里还有多余行（虽然会被忽略，但属于自相矛盾）。
+  const list = items.slice(0, 127);
+  const parts = [u8(r), i32(list.length ? 1 : 0), u8(0), u8(list.length)];
+  for (const it of list) {
     parts.push(
       buItem(it),
       i16(it.aj ?? 0), utf(it.ak ?? ''), u8(it.al ?? 0),
