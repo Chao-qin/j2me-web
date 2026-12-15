@@ -4181,6 +4181,13 @@ export function handleShop(params = {}) {
     if (hit) m = hit;
   }
   const u = Number.parseInt(params.u ?? params.type ?? '0', 10) || 0;
+  const farmShop = shop.isFarmShopId(shopId);
+  // 农场店（3000..3999）在内容里必须有对应 shopId 行；否则不能回落到
+  // 当前地图的普通商品（那会把普通货按农场点计价卖出去）。
+  if (farmShop && !(Array.isArray(m?.shopItems)
+    && m.shopItems.some(it => Number(it.shopId) === shopId))) {
+    return shopListResponse([], u & 0xff, shopId);
+  }
   const acc = playerFor(String(params.pid ?? '0'), m);
   if (!acc) return shopListResponse(m?.shopItems || [], u & 0xff, shopId);
   // 一张图有多个商店时，只回请求的那个 shop（否则商城 6 个分类会混在一起）。
@@ -4189,7 +4196,6 @@ export function handleShop(params = {}) {
     const hasShopId = m.shopItems.some(it => Number(it.shopId) === shopId);
     if (hasShopId) m = { ...m, shopItems: m.shopItems.filter(it => Number(it.shopId) === shopId) };
   }
-  const farmShop = shop.isFarmShopId(shopId);
   const rows = shop.listShop(m, acc).map(r => ({
     ...(r.raw || {}),
     id: r.defId,
