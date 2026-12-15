@@ -1196,55 +1196,52 @@ export function warNationRows(player, { now = Date.now(), battlefieldOf = null }
   const mine = player ? nationOf(player) : null;
   const all = Object.values(liveops.state.nations);
   const activeWars = warStore().filter(w => w.state !== 'settled');
-  return all
-    .filter(n => !mine || String(n.id) !== String(mine.id))
-    .map(n => {
-      syncNation(n);
-      const nationById = id => liveops.state.nations[String(id)] || null;
-      // 双方国家都必须还在，否则 m=0 会与 o=0 撞成「进攻方胜利」。
-      const involvesAndAlive = w =>
-        nationById(w.attackerNationId) && nationById(w.defenderNationId) &&
-        (String(w.attackerNationId) === String(n.id) || String(w.defenderNationId) === String(n.id));
-      const activeWar = activeWars.find(involvesAndAlive);
-      // ★ 已结算战争也要参与「战争状态」显示：bi.java:1032-1034
-      //   `o==m` → 进攻方胜利、`o==n` → 防守方胜利，否则「不接受战争」。
-      //   旧实现 m=n=o=0 → 0==0，任何行都显示「进攻方胜利」。
-      const settledWar = !activeWar
-        ? [...warStore()].reverse().find(w => w.state === 'settled' && involvesAndAlive(w))
-        : null;
-      const war = activeWar || settledWar;
-      const attacker = war ? liveops.state.nations[String(war.attackerNationId)] : mine;
-      const defender = war ? liveops.state.nations[String(war.defenderNationId)] : n;
-      const winner = settledWar?.winnerNationId
-        ? liveops.state.nations[String(settledWar.winnerNationId)] : null;
-      const numOf = x => (x ? nationNumId(x) : 0);
-      const warAt = activeWar
-        ? Number(activeWar.battleStartedAt || activeWar.prepEndsAt || activeWar.createdAt || now)
-        : settledWar
-          ? Number(settledWar.settledAt || settledWar.battleEndsAt || settledWar.createdAt || now)
-          : now + WAR_PREP_MS;
-      const numId = nationNumId(n);
-      return {
-        a: numId,
-        // 列表第二列 = `b + "战斗"`：交战时显示「正在战斗」
-        b: activeWar ? '正在' : '',
-        c: warAt,
-        d: warTimeText(warAt),
-        e: defender?.name || '',
-        f: 1,
-        g: 99,
-        h: battlefieldOf ? battlefieldOf(n) : '',
-        i: attacker?.name || '',
-        // 备战费用：已交的战争储备放在「金」
-        j: activeWar ? Math.max(0, Math.trunc(Number(activeWar.reserveGold) || 0)) : 0,
-        k: 0, l: 0,
-        // m/n = 进攻方/防守方国家数字 id，o = 已结算胜方（客户端据此显示胜利方）；
-        // 没有胜方用 -1，避免和「国家 id 缺失时 m/n=0」撞上。
-        m: numOf(attacker), n: numOf(defender), o: winner ? numOf(winner) : -1,
-        p: Math.max(0, all.length - 1),
-        q: activeWar ? 1 : 0,
-      };
-    });
+  const others = all.filter(n => !mine || String(n.id) !== String(mine.id));
+  // 「可宣战国家数」：排除自己 + 已与我方交战的对手（ad.java:129 `q/p`）。
+  const atWarWithMe = new Set();
+  if (mine) {
+    for (const w of activeWars) {
+      if (String(w.attackerNationId) === String(mine.id)) atWarWithMe.add(String(w.defenderNationId));
+      else if (String(w.defenderNationId) === String(mine.id)) atWarWithMe.add(String(w.attackerNationId));
+    }
+  }
+  const canDeclare = mine ? others.filter(n => !atWarWithMe.has(String(n.id))).length : 0;
+  const nationById = id => liveops.state.nations[String(id)] || null;
+  const involvesAndAlive = w =>
+    nationById(w.attackerNationId) && nationById(w.defenderNationId);
+  return others.map(n => {
+    syncNation(n);
+    const activeWar = activeWars.find(w => involvesAndAlive(w) &&
+      (String(w.attackerNationId) === String(n.id) || String(w.defenderNationId) === String(n.id)));
+    const numId = nationNumId(n);
+    const warAt = activeWar
+      ? Number(activeWar.battleStartedAt || activeWar.prepEndsAt || activeWar.createdAt || now)
+      : now + WAR_PREP_MS;
+    // ★ r=26 的窗口是 ad（bi.java:7000 case 26 → new ad()），字段语义以 ad.java:96-140 为准：
+    //   d=争夺时间、e=报名截止、h=在线战斗、f-g=等级限制、a(false)=备战费用（j/k/l 三币 + m/n/o 木/铁/石）、
+    //   i=当前占领、q/p=可宣战国家数。
+    //   旧实现把 i/e 当进攻方/防守方、m/n/o 当国家 id（那是 bi.b(ae) 另一个窗口），
+    //   在 ad 详情里会把国家 id 当木材/铁矿/石材显示。
+    const ownerId = strongholdOwnerOf(n.id);
+    const ownerName = nationById(ownerId)?.name || n.name || '';
+    return {
+      a: numId,
+      // 列表第二列 = `b + "战斗"`：交战时显示「正在战斗」
+      b: activeWar ? '正在' : '',
+      c: warAt,
+      d: warTimeText(warAt),
+      e: warTimeText(activeWar ? (activeWar.prepEndsAt || activeWar.createdAt || now) : now + WAR_PREP_MS),
+      f: 1,
+      g: 99,
+      h: battlefieldOf ? battlefieldOf(n) : '',
+      i: ownerName,
+      // 备战费用：已交的战争储备放在「金」，木材/铁矿/石材未实现
+      j: activeWar ? Math.max(0, Math.trunc(Number(activeWar.reserveGold) || 0)) : 0,
+      k: 0, l: 0, m: 0, n: 0, o: 0,
+      p: others.length,
+      q: canDeclare,
+    };
+  });
 }
 
 /** r=27 type=2「观战」行：[国家名, 状态, 军力]（3×UTF）。 */

@@ -62,12 +62,14 @@ test('r=26 世界大战：列出别国（数字 id/名称/日期）+ 尾部我�
   assert.equal(got.myNumId, social.nationNumId(na.nation), '尾部 = 我的国家数字 id');
   const mine = got.rows.find(r => r.a === social.nationNumId(nb.nation));
   assert.ok(mine, '列表包含对方国家');
-  // 客户端：列表两列 = p.d（时间）/ p.b+「战斗」；详情 = 国战时间 p.d、
-  // 国家战场 p.h、进攻方 p.i、防守方 p.e（ad.java:20-29 / bi.java:1015-1031）。
-  assert.match(mine.d, /^\d{2}-\d{2} \d{2}:\d{2}$/, 'd = 国战时间文本');
-  assert.equal(mine.e, nb.nation.name, 'e = 防守方（目标国）');
-  assert.equal(mine.i, na.nation.name, 'i = 进攻方（我国）');
-  assert.ok(mine.h.endsWith('据点'), 'h = 国家战场（据点）');
+  // r=26 窗口是 ad（bi.java:7000 → new ad()），字段语义见 ad.java:96-140：
+  // d=争夺时间、e=报名截止、h=在线战斗、i=当前占领、q/p=可宣战国家数。
+  assert.match(mine.d, /^\d{2}-\d{2} \d{2}:\d{2}$/, 'd = 争夺时间文本');
+  assert.match(mine.e, /^\d{2}-\d{2} \d{2}:\d{2}$/, 'e = 报名截止文本');
+  assert.equal(mine.i, nb.nation.name, 'i = 当前占领（默认自己）');
+  assert.ok(mine.h.endsWith('据点'), 'h = 在线战斗（战场名）');
+  assert.deepEqual(mine.money.slice(3), [0, 0, 0], 'm/n/o = 木/铁/石，未实现为 0');
+  assert.ok(mine.q <= mine.p, 'q/p = 可宣战/其它国家数');
   assert.ok(!got.rows.some(r => r.a === social.nationNumId(na.nation)), '不列自己的国家');
   assert.ok(Number(mine.c) > 1_600_000_000_000n, '争夺时间是完整毫秒（big64，不是被 |0 截断）');
 });
@@ -101,9 +103,8 @@ test('xjoinworldwar <国家数字id> <日期>：国王宣战成功，列表变�
   const row = got.rows.find(x => x.a === numId);
   assert.ok(row);
   assert.equal(row.b, '正在', '第二列渲染为「正在战斗」');
-  assert.equal(row.e, nb.nation.name, '交战后防守方');
-  assert.equal(row.i, na.nation.name, '交战后进攻方');
-  assert.ok(Number(row.money[0]) >= 0, '备战费用（金，j）');
+  assert.match(row.e, /^\d{2}-\d{2} \d{2}:\d{2}$/, '报名截止仍是时间文本');
+  assert.equal(row.i, nb.nation.name, '未结算前当前占领仍是目标国');
 
   // r=27 type=1（已参战国家列表）与 type=2（观战）
   const t1 = handleBattleReport({ type: '2' });
@@ -173,35 +174,32 @@ test('r=25 国战列表：时间/进攻方/防守方 + 应战/胜利标记', () 
   assert.equal(after.bl, 0, '已结算不再显示「应战」');
 });
 
-test('r=26 战争状态 m/n/o：无战争不误报胜利；结算后 o=胜方 id', () => {
+test('r=26 可宣战数 q/p、当前占领 i、结算后据点易主', () => {
   const a = newPlayer('ww-st-a');
   const b = newPlayer('ww-st-b');
   const na = social.createNation(a, `态${Date.now() % 100000}`);
   const nb = social.createNation(b, `势${Date.now() % 100000}`);
   assert.equal(na.ok, true);
   assert.equal(nb.ok, true);
-  const myNum = social.nationNumId(na.nation);
   const tgtNum = social.nationNumId(nb.nation);
 
-  // 无战争：m/n 是双方 id，o=0（客户端：「不接受战争」，不是「进攻方胜利」）
+  // 无战争：可宣战数 = 其它国家总数；当前占领 = 目标国自己
   let row = parseR26(handleWorldWarList({ pid: String(a.id) })).rows.find(r => r.a === tgtNum);
-  assert.deepEqual(row.money.slice(3), [myNum, tgtNum, -1]);
+  assert.deepEqual(row.money.slice(3), [0, 0, 0], 'm/n/o = 木/铁/石 = 0');
+  assert.equal(row.i, nb.nation.name, '当前占领 = 目标国');
+  const total = row.p;
+  assert.equal(row.q, total, '无战争时全部国家可宣战');
 
-  // 宣战（prep/battle）：仍无胜方
+  // 宣战后：与我国交战的目标从可宣战数里扣除
   const joined = dispatchXCommand(a, `xjoinworldwar ${tgtNum} 2026-12-14`, deps()).result;
   assert.equal(joined.ok, true, JSON.stringify(joined));
   row = parseR26(handleWorldWarList({ pid: String(a.id) })).rows.find(r => r.a === tgtNum);
-  assert.deepEqual(row.money.slice(3), [myNum, tgtNum, -1], '进行中 o=-1');
+  assert.equal(row.q, total - 1, '交战国不再计入可宣战数');
+  assert.equal(row.i, nb.nation.name, '未结算前占领不变');
 
-  // 结算给进攻方
+  // 结算给进攻方 → 目标国据点易主
   social.settleWar(joined.war.id, na.nation.id);
   row = parseR26(handleWorldWarList({ pid: String(a.id) })).rows.find(r => r.a === tgtNum);
-  assert.deepEqual(row.money.slice(3), [myNum, tgtNum, myNum], 'o=进攻方 id → 客户端显示进攻方胜利');
-
-  // 再打一局并结算给防守方
-  const again = dispatchXCommand(a, `xjoinworldwar ${tgtNum} 2026-12-15`, deps()).result;
-  assert.equal(again.ok, true, JSON.stringify(again));
-  social.settleWar(again.war.id, nb.nation.id);
-  row = parseR26(handleWorldWarList({ pid: String(a.id) })).rows.find(r => r.a === tgtNum);
-  assert.deepEqual(row.money.slice(3), [myNum, tgtNum, tgtNum], 'o=防守方 id → 显示防守方胜利');
+  assert.equal(row.i, na.nation.name, '结算后当前占领 = 胜方');
 });
+
