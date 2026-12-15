@@ -67,3 +67,43 @@ test('r=41 战绩/贡献字段明确保持 0（无服务端统计源）', async 
   assert.equal(aE, 0, 'c(98) 胜利次数：无统计源，保持 0');
   assert.equal(aF, 0, 'c(99) 杀敌次数：无统计源，保持 0');
 });
+test('bit21 notice：ai.v 无条件读第二个 u8，旧 1 字节会 EOF', () => {
+  // 复刻 ai.v @ ai.java:5387-5409
+  const parse = (b) => {
+    let p = 0;
+    const n = b.readUInt8(p++);
+    const lines = [];
+    for (let i = 0; i < n; i++) {
+      const len = b.readUInt16BE(p); p += 2;
+      lines.push(b.subarray(p, p + len).toString('utf8')); p += len;
+    }
+    const hasRecord = b.readUInt8(p++);   // ★ 无条件读取
+    return { lines, hasRecord, consumed: p };
+  };
+
+  const empty = mapSegmentPayload('notice', 1, 1);
+  assert.equal(empty.length, 2, '空公告也必须两个字节');
+  const e = parse(empty);
+  assert.deepEqual(e.lines, []);
+  assert.equal(e.hasRecord, 0);
+  assert.equal(e.consumed, empty.length);
+
+  const m = world.getMap(1);
+  const old = m.noticeText;
+  m.noticeText = '全服公告';
+  try {
+    const b = mapSegmentPayload('notice', 1, 1);
+    const got = parse(b);
+    assert.deepEqual(got.lines, ['全服公告']);
+    assert.equal(got.consumed, b.length);
+  } finally {
+    m.noticeText = old;
+  }
+});
+
+test('bit20 resourceSegment：帧数按 short 个数，超过 85 组截断防溢出', async () => {
+  const { resourceSegment } = await import('../src/protocol.js');
+  const many = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, png: Buffer.from([1, 2, 3]) }));
+  const b = resourceSegment(many);
+  assert.equal(b.readUInt8(0), 85 * 3, 'u8 最多 255 个 short');
+});
