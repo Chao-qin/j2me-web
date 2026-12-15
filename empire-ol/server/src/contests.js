@@ -37,36 +37,23 @@ const CLOSE_AFTER_MS = 45 * 60 * 1000;   // :45 截止报名
 const RUN_MS = 30 * 60 * 1000;           // :45→:15 进行中
 const KEEP_MS = 2 * 60 * 60 * 1000;      // 结束后保留 2 小时
 
-// 三档赛事（服务端自有排期；报名费/奖项结构遵循客户端字段）
-const TEMPLATES = [
-  {
-    key: 0, name: '新手单人比武', mode: 0, levelMax: 10, maxApplicants: 32,
-    fee: { gold: 1, silver: 0, copper: 0 },
-    awards: {
-      first: { name: '大还丹', count: 3 },
-      second: { name: '金创药', count: 2 },
-      join: { name: '金创药', count: 1 },
-    },
+// 赛事档位：客户端把等级限制显示成 `e-10 … e`（b.java:183），
+// 所以每个档位的 e 就是该场等级上限；10 级一档覆盖 1..100。
+// 报名费/奖项结构遵循 aq 字段（金额与物品由服务端排期决定）。
+const BRACKETS = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+const TEMPLATES = BRACKETS.map((cap, i) => ({
+  key: i,
+  name: `${cap} 级比武场`,
+  mode: i >= 4 ? 1 : 0,                 // 50 级以上按团队赛
+  levelMax: cap,
+  maxApplicants: 64,
+  fee: { gold: Math.max(1, Math.round(cap / 10)), silver: 0, copper: 0 },
+  awards: {
+    first: { name: '大还丹', count: 2 + i },
+    second: { name: '凝神丹', count: 2 + i },
+    join: { name: '金创药', count: 1 + Math.floor(i / 3) },
   },
-  {
-    key: 1, name: '精英团队比武', mode: 1, levelMax: 30, maxApplicants: 64,
-    fee: { gold: 5, silver: 0, copper: 0 },
-    awards: {
-      first: { name: '大还丹', count: 5 },
-      second: { name: '凝神丹', count: 3 },
-      join: { name: '金创药', count: 2 },
-    },
-  },
-  {
-    key: 2, name: '王者比武大会', mode: 1, levelMax: 50, maxApplicants: 64,
-    fee: { gold: 10, silver: 0, copper: 0 },
-    awards: {
-      first: { name: '大还丹', count: 8 },
-      second: { name: '凝神丹', count: 5 },
-      join: { name: '金创药', count: 3 },
-    },
-  },
-];
+}));
 
 // handlers.js 持有唯一的 AccountStore 实例；这里注入，避免与 handlers 互相 import。
 let playerStore = null;

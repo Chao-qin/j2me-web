@@ -52,8 +52,8 @@ test('r=47：列表按客户端 aq 字段给出赛事、报名费、奖项、人
   assert.equal(first.h, 0);
   assert.equal(first.i, 0);
   assert.equal(first.j, '大还丹');
-  assert.equal(first.k, 3);
-  assert.equal(first.l, '金创药');
+  assert.equal(first.k, 2);
+  assert.equal(first.l, '凝神丹');
   assert.equal(first.m, 2);
   assert.equal(first.n, '金创药');
   assert.equal(first.o, 1);
@@ -91,9 +91,9 @@ test('xapplymatch：按赛事 id 报名并扣三币种；重复报名/等级不�
   assert.equal(noMoney.ok, false);
   assert.equal(noMoney.reason, 'insufficient_gold');
 
-  // 精英场 20-30 级：5 级玩家报不上
-  const elite = rowsOf(now).find(r => r.g === 5);
-  const badLevel = contests.apply(p, elite.a, { now });
+  // 20 级档（10-20 级）：5 级玩家报不上
+  const bracket20 = rowsOf(now).find(r => r.e === 20);
+  const badLevel = contests.apply(p, bracket20.a, { now });
   assert.equal(badLevel.ok, false);
   assert.equal(badLevel.reason, 'level_restricted');
 });
@@ -102,13 +102,13 @@ test('结算：两人报名 → 1v1 对阵 → 40%/20% 奖金 + 参与奖', () =
   reset();
   const slot = Math.floor(Date.now() / SLOT) * SLOT;
   const now = slot + 60 * 1000;
-  const elite = contests.listRows(now).find(r => r.g === 5);
+  const elite = contests.listRows(now).find(r => r.e === 30);
   const a = makePlayer('冠军', 28, 10);
   const b = makePlayer('亚军', 25, 10);
 
   assert.equal(contests.apply(a, elite.a, { now }).ok, true);
   assert.equal(contests.apply(b, elite.a, { now }).ok, true);
-  assert.equal(economy.goldOf(a), 5);
+  assert.equal(economy.goldOf(a), 7, '30 级档报名费 3 金（10→7）');
 
   const runningAt = slot + DEADLINE + 60 * 1000;
   const cov = contests.coverage(elite.a, runningAt);
@@ -122,15 +122,15 @@ test('结算：两人报名 → 1v1 对阵 → 40%/20% 奖金 + 参与奖', () =
   contests.refresh(doneAt);
   const rec = contests.get(elite.a, doneAt);
   assert.equal(rec.status, 'done');
-  // 报名池 = 5×2 = 10 金 → 冠军 4、亚军 2
-  assert.equal(economy.goldOf(a), 5 + 4);
-  assert.equal(economy.goldOf(b), 5 + 2);
+  // 报名池 = 3×2 = 6 金 → 冠军 2、亚军 1（客户端：40% / 20%）
+  assert.equal(economy.goldOf(a), 7 + 2);
+  assert.equal(economy.goldOf(b), 7 + 1);
   const bagOf = p => (p.bag || []).reduce((s, x) => s + Number(x.count || 0), 0);
-  assert.ok(bagOf(a) >= 7, '冠军：大还丹 ×5 + 参与奖 金创药 ×2');
-  assert.ok(bagOf(b) >= 5, '亚军：凝神丹 ×3 + 参与奖 金创药 ×2');
+  assert.ok(bagOf(a) >= 5, '冠军：大还丹 ×4 + 参与奖 金创药 ×1');
+  assert.ok(bagOf(b) >= 5, '亚军：凝神丹 ×4 + 参与奖 金创药 ×1');
 
   const payout = rec.payouts.find(x => String(x.pid) === String(a.id));
-  assert.equal(payout.gold, 4);
+  assert.equal(payout.gold, 2);
   assert.equal(payout.place, 1);
 });
 
@@ -156,7 +156,7 @@ test('r=48：按赛事 id 返回轮次与对阵（左/右方名与比赛 id）',
   reset();
   const slot = Math.floor(Date.now() / SLOT) * SLOT;
   const now = slot + 60 * 1000;
-  const elite = contests.listRows(now).find(r => r.g === 5);
+  const elite = contests.listRows(now).find(r => r.e === 30);
   const a = makePlayer('左方', 28, 10);
   const b = makePlayer('右方', 25, 10);
   contests.apply(a, elite.a, { now });
@@ -179,7 +179,7 @@ test('r=35 观战：比赛 id 能反查到赛事与双方', () => {
   reset();
   const slot = Math.floor(Date.now() / SLOT) * SLOT;
   const now = slot + 60 * 1000;
-  const elite = contests.listRows(now).find(r => r.g === 5);
+  const elite = contests.listRows(now).find(r => r.e === 30);
   const a = makePlayer('观a', 28, 10);
   const b = makePlayer('观b', 25, 10);
   contests.apply(a, elite.a, { now });
