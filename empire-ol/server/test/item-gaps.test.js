@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as items from '../src/items.js';
 import { dispatchCommands } from '../src/activities.js';
+import { accounts, handleWarehouse } from '../src/handlers.js';
 
 items.setCatalog([
   { id: 43001, name: '待分解剑', type: 12, level: 10, stats: { atk: 20 }, maxDurability: 100, price: 100, gemSlots: 2 },
@@ -157,4 +158,17 @@ test('ce12 e=15：金币扣款（融合天赋确认）', () => {
   assert.equal(poor[0].ok, false);
   assert.equal(poor[0].reason, 'insufficient_gold');
   assert.equal(p.gold, 80, '失败不扣款');
+});
+
+
+test('r=42 仓库行：玩家存入的 {defId,count} 补齐 id/name/slot', () => {
+  const t = `wh-wire-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+  const p = accounts.createPlayer(`uid-${t}`, `仓${t.slice(-5)}`, {}).player;
+  accounts.updatePlayer(p.id, { warehouse: [{ defId: 43001, count: 2, slot: 50 }] });
+  const b = handleWarehouse({ pid: String(p.id), store: '1' });
+  assert.equal(b[0], 42);
+  assert.equal(b[3], 1, 'mode 回显');
+  assert.equal(b[4], 1, '1 行');
+  assert.equal(b.readUInt16BE(5), 43001, 'bu.id 来自 defId（i16 按 u16 截断）');
+  assert.ok(b.includes(Buffer.from('待分解剑', 'utf8')), 'bu.name 来自目录');
 });

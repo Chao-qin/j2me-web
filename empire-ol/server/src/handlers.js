@@ -4004,7 +4004,22 @@ export function handleEquipment(params = {}) {
 // 请求参数 store 决定仓库页（客户端把它写进 am.c）。
 export function handleWarehouse(params = {}) {
   const mode = Number.parseInt(params.store ?? params.type ?? '0', 10) || 0;
-  return warehouseResponse(mode & 0xff, playerDataFor(params.pid, mapOf(params)).warehouse);
+  // ★ 仓库行有两种来源：内容静态 m.warehouse（id/name/slot 全）和玩家存入
+  //   （{defId,count,slot}）。buItem 只认 id/name/count，必须在这里补齐，
+  //   否则 r=42 窗口显示 id=0/空名。
+  const rows = (playerDataFor(params.pid, mapOf(params)).warehouse || []).map((it, i) => {
+    const defId = Number(it.id ?? it.defId) || 0;
+    const def = defId ? items.catalogDef(defId) : null;
+    return {
+      ...it,
+      id: defId,
+      name: it.name ?? def?.name ?? '',
+      desc: it.desc ?? def?.desc ?? '',
+      slot: Number.isFinite(Number(it.slot)) ? Number(it.slot) : 50 + i,
+      count: Math.max(1, Number(it.count) || 1),
+    };
+  });
+  return warehouseResponse(mode & 0xff, rows);
 }
 
 // r=55 技能列表（ai.C(byte[],Vector) @ ai.java:5561）

@@ -1,5 +1,13 @@
 # 烬野 / Emberwild 逆向复活进度
 
+## 最新进展（2026-12-15 续 33：r=42 仓库行）
+
+- handleWarehouse 补齐玩家存入行的 id/name/desc/slot/count，避免窗口 id=0/空名。
+- 单测 item-gaps 11 条；全量 797 条（796 通过 + 1 PG 跳过）。
+
+---
+
+
 ## 最新进展（2026-12-15 续 32：任务目标坐标/战斗指令过滤）
 
 - missionRow 填 V/W/X/Y/Z + 第二组目标（questTargetOf 按怪物出现地图解析）。
