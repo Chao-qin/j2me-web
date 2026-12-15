@@ -2386,6 +2386,7 @@ export function handleAttack(params = {}) {
 // 客户端证据：bi.java:13551-13570（图鉴子菜单发 r=23）、br.java:29-140（列表渲染）、
 // l.java:31-58（detail 字段按 by3 分支）。
 export function handleList23(params) {
+  // 证据：ai.s/ai.t @ ai.java:4080/4109（列表行逐字段）
   const pid = String(params.pid ?? '0');
   const p = accounts.findPlayer(pid);
   const type = Number.parseInt(params.type ?? '0', 10) || 0;
@@ -3111,12 +3112,14 @@ function gemName(g = {}) {
 
 // r=97 进入商店（ai.a(byte[]) @2592）
 export function handleShopEnter(params = {}) {
+  // 证据：ai.a(byte[]) @ ai.java:2592（r=97 进入商店）
   const shop = Number.parseInt(params.shop ?? '0', 10) || 0;
   return shopEnterResponse(shop, -1);
 }
 
 // r=98 离开商店（ai.a(byte[],StringBuffer) @2612）
 export function handleShopLeave(params = {}) {
+  // 证据：ai.a(byte[],StringBuffer) @ ai.java:2612（r=98 离开商店）
   return shopLeaveResponse(0);
 }
 
@@ -3128,6 +3131,7 @@ export function handleMapUpdate(params = {}) {
 // r=77 摆摊发布（ai.l(byte[]) @ ai.java:4586，请求 sl=hex，每件 12 字节）
 // 成功：状态 0 + 行(slot,count,三币) → 客户端 am 标记 Z、ai.g.bn=3。
 export function handleStall(params = {}) {
+  // 证据：ai.l(byte[]) @ ai.java:4586（摊位列）
   const pid = String(params.pid ?? '0');
   const p = accounts.findPlayer(pid);
   if (!p) return stall.openResponse([]);
@@ -3295,6 +3299,7 @@ export function handleRank48(params = {}) {
 // ★ 客户端唯一请求点：bi.java:9018「Browse home warehouse」→ ai.H() = r=49&pid。
 //   旧实现把 r=49 当竞技场信息，导致家园仓库窗口永远是空的、xhomestore_get 无从取值。
 export function handleHomeWarehouse(params = {}) {
+  // 证据：ai.n(byte[],Vector) @ ai.java:3006（r=49 家园仓库）
   const pid = String(params.pid ?? '0');
   const p = accounts.findPlayer(pid);
   if (!p) return homeWarehouseResponse([], 0, 0);
@@ -3348,12 +3353,14 @@ export function handleHomeInfo(params = {}) {
 
 // r=51 旧名保留：无家园玩家请求时走竞技场详情（避免旧调用点断裂）。
 export function handleArenaDetail(params = {}) {
+  // 证据：ai.m(byte[]) @ ai.java:2976（r=51 详情）
   if (params.pid != null && params.type != null) return handleHomeInfo(params);
   return arenaDetailResponse(mapOf(params)?.arenaDetail || {});
 }
 
 // r=52 温泉可领物品（有 pid 且能查到玩家时）；否则保留排行行旧行为。
 export function handleRank52(params = {}) {
+  // 证据：ai.l(byte[],Vector) @ ai.java:2951（r=52 列表）
   const pid = params.pid == null ? '' : String(params.pid);
   if (pid && accounts.findPlayer(pid)) {
     return rankListResponse(SPA_ITEMS.map(it => ({ a: it.id, b: it.name })));
@@ -3839,6 +3846,7 @@ export function handleBattleAction(params = {}) {
 
 // r=54 区服登录（ai.g(byte[]) @4280）
 export function handleZoneLogin(params = {}, ctx = {}) {
+  // 证据：ai.g(byte[]) @ ai.java:4280（r=54 区服登录）
   const un = String(params.un ?? '');
   const pwd = String(params.pwd ?? '');
   const acc = accounts.findOrCreate(un, pwd);
@@ -3856,6 +3864,7 @@ export function handleZoneLogin(params = {}, ctx = {}) {
 // r=64 删除角色（ai.F(byte[],Vector) @5723）
 // 请求带 un/key（会话）或 Bearer token；只有角色所属账号能删。
 export function handleRemovePlayer(params = {}, ctx = {}) {
+  // 证据：ai.F(byte[]) @ ai.java:5723（r=64 删角色）
   const id = Number.parseInt(params.id ?? params.pid ?? '0', 10) || 0;
   const p = id ? accounts.findPlayer(id) : null;
   if (!p) return removePlayerResponse(0);
@@ -3876,6 +3885,7 @@ export function handleRemovePlayer(params = {}, ctx = {}) {
 
 // r=69 注册验证码/辅助数据（ai.b(byte[],Vector,StringBuffer) @6314）
 export function handleCaptcha(params = {}) {
+  // 证据：ai.b(byte[]) @ ai.java:6314（r=69 验证码）
   const { png } = issueCaptcha(String(params.pid ?? '0'));
   return captchaResponse(png);
 }
@@ -3932,6 +3942,7 @@ export function handleSkillInfo(params = {}) {
 
 // r=58 会话校验（ai.v(byte[],Vector) @4370）
 export function handleSessionCheck(params = {}) {
+  // 证据：ai.v(byte[]) @ ai.java:4370（r=58 会话校验）
   const un = String(params.un ?? '');
   const key = String(params.key ?? '');
   const ok = accounts.verifySession(un, key);
@@ -4476,6 +4487,7 @@ export function handleWarehouse(params = {}) {
 
 // r=55 技能列表（ai.C(byte[],Vector) @ ai.java:5561）
 export function handleRankList(params = {}) {
+  // 证据：ai.C(byte[]) @ ai.java:5561（r=55 排行一页）
   // r=55：排行榜一页（客户端固定 20/页；type 来自 r=56 分类表）。
   // 以前这里回的是「已学技能」，语义完全不对——技能走 r=91。
   const code = Number.parseInt(params.type ?? '0', 10) || 0;
