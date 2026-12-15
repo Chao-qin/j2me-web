@@ -100,9 +100,21 @@ test('r=84 尾字段 B/C = 国库金币/银币，不是成员数', () => {
   const b = handleNationInfo({ pid: String(king.id) });
   assert.equal(b[0], 84);
   assert.equal(b.readInt16BE(3), 1, '1 行成员');
-  // 跳过 1 行：i32 a + UTF b + i32 i/e/f/g
+  // 行：i32 a + UTF b + i32 i/e/f/g（客户端只显示 b/i，e/f/g 没有被成员列表读取）
   let p = 5;
-  p += 4; const len = b.readUInt16BE(p); p += 2 + len; p += 16;
+  const rowA = b.readInt32BE(p); p += 4;
+  const len = b.readUInt16BE(p); p += 2;
+  const rowName = b.subarray(p, p + len).toString('utf8'); p += len;
+  const rowI = b.readInt32BE(p); p += 4;
+  const rowE = b.readInt32BE(p); p += 4;
+  const rowF = b.readInt32BE(p); p += 4;
+  const rowG = b.readInt32BE(p); p += 4;
+  assert.equal(rowA, Number(king.id));
+  assert.equal(rowName, king.name);
+  assert.equal(rowI, Number(king.level) || 1, 'i = 等级（成员列表第 2 列）');
+  assert.equal(rowE, 0, 'e 无读取点（war 对话读的是 r=83 的 bf）');
+  assert.equal(rowF, 0);
+  assert.equal(rowG, 0);
   p += 1 + 1; // n2, by2
   assert.equal(b.readInt32BE(p), 12345, 'B = treasury');
   assert.equal(b.readInt32BE(p + 4), 0, 'C = silver');

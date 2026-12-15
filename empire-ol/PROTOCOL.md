@@ -3959,3 +3959,31 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
 - 无 `hid` 列表请求仍 by2=0 且 `d=数量`；
 - 旧 `op=combine` 路径仍可用。
 - 全量 **869 条（868 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百零九、r=84 行 e/f/g 与 r=91 列表/详情逐字段核对
+
+### r=84 行 e/f/g：无读取点（结论）
+- 解析 `ai.a(byte[],Vector,int[]) @ ai.java:5017-5025`：行 = a,b,i,e,f,g；
+- 客户端成员/申请窗口 `bi.java:7571-7582` 只取 `b`（名字）与 `i`（等级）渲染
+  两列；`e/f/g` 在列表里没有任何读取点；
+- 唯一的 `bf.e/f/g` 读取在国战确认框 `bi.java:18497-18500`，而那里的 `bf`
+  来自 `ck.e`（r=83 mode1 的 overview 对象），**不是 r=84 行**；
+- 结论：r=84 行 e/f/g 保持 0，服务端不发这些值不会丢信息。
+  回归：`nation-overview.test.js` 断言 `i=等级`、`e/f/g=0`、B/C=国库金/银。
+
+### r=91 列表/详情：已全部接线
+| 字段 | 含义 | 客户端读点 | 服务端 |
+|---|---|---|---|
+| a | 活动 id（i16，>=10000）| `cq` 列表 + `ai.n(a)` 分支 | `id & 0x7fff` |
+| b/c | 标题/时间列 | `cq.java:25` 两列 | title/状态文本 |
+| e/f/g | 目标地图 + 格坐标 | `bi.java:16704` ce type4 e/f/g | `enterMap/enterX/enterY` |
+| h | 最低等级 | `bi.java:16698` `ai.g.bw < ah.h` | `minLevel`（等级不足也下发）|
+| d | 详情文本（op=1/2/3）| 详情弹窗 | desc |
+| i/j | 选项 id/标签（op=2）| Vote 列表（`bi.java:6774`）| options |
+| k | 提交后消息（op=3）| Vote 弹框 | `submitOption.message` |
+
+- 测试：`activity-enter-map.test.js` 增加 `h=minLevel`（等级不足仍列出，由客户端拦）；
+  `r91-options.test.js` 已覆盖 a/d/i/j/k 与字节消费。
+
+### 全量
+- **869 条（868 通过 + 1 PG 跳过，0 失败）**。
