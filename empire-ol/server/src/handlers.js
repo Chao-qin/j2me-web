@@ -4345,12 +4345,19 @@ export function handleShop(params = {}) {
     });
     return shopListResponse(rows, 0, shopId);
   }
+  // ★ 玩家商店（摊位）：shop = 摊主 pid。只有**内容里没有同 id 的 NPC 商店**时才按
+  //   玩家处理；否则（极端的 pid 与 NPC 商店 id 撞号）仍走内容商店。
+  //   玩家没有摆摊时必须是**空列表**，不能回落到当前地图的 NPC 商品——
+  //   否则「查看某玩家商店」会显示/出售本地地图的货。
   const seller = shopId > 0 ? accounts.findPlayer(shopId) : null;
-  if (seller && seller.stall?.items?.length) {
-    return shopListResponse(stall.shopRows(seller), 0, shopId);
+  const contentShop = shopId > 0 && (world.allMaps?.() || [])
+    .some(x => (x.shopItems || []).some(it => Number(it.shopId) === shopId));
+  if (seller && !contentShop) {
+    const rows = seller.stall?.items?.length ? stall.shopRows(seller) : [];
+    return shopListResponse(rows, 0, shopId);
   }
   let m = mapOf(params);
-  if (shopId > 0) {
+  if (shopId > 0 && contentShop) {
     const hit = (world.allMaps?.() || [])
       .find(x => (x.shopItems || []).some(it => Number(it.shopId) === shopId));
     if (hit) m = hit;
