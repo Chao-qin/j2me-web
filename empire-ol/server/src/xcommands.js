@@ -142,7 +142,10 @@ export function dispatchXCommand(player, raw, deps = {}) {
     }
     // ── 好友/关系：357 xrelationadd friend <pid> / 358 enemy / 359 xrelationdel <pid>
     case 'xrelationadd': {
-      const kind = (args[0] || 'friend').toLowerCase();
+      // ★ 客户端唯一构造是 `xrelationadd friendID <pid>`（bi.java:2930），
+      //   不是 `friend`。手工命令仍可能写 friend/enemy，统一去掉末尾 "ID" 再比较。
+      const rawKind = String(args[0] || 'friend').toLowerCase();
+      const kind = rawKind.endsWith('id') ? rawKind.slice(0, -2) : rawKind;
       const target = deps.resolvePlayer ? deps.resolvePlayer(num(args[1] ?? args[0])) : null;
       if (!target) { result = { ok: false, reason: 'target_missing' }; break; }
       result = kind === 'friend'

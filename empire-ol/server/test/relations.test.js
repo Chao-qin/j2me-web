@@ -36,3 +36,14 @@ test('xrelationdel 也删好友', () => {
   assert.equal(r.kind, 'friend');
   assert.deepEqual(social.listFriends(a), []);
 });
+test('xrelationadd friendID（客户端真实命令）：发出好友申请', () => {
+  const a = newPlayer('rel-e');
+  const b = newPlayer('rel-f');
+  // bi.java:2930 → `xrelationadd friendID <pid>`；旧实现只认 friend/enemy，
+  // 会把 friendID 判成 unsupported_relation。
+  const r = dispatchXCommand(a, `xrelationadd friendID ${b.id}`, deps()).result;
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.pending, true);
+  assert.ok(b.friendRequestsIn.includes(String(a.id)), '对方收到申请');
+  assert.deepEqual(social.listFriends(a), [], '接受前还不是好友');
+});

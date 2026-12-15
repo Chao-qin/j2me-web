@@ -1,5 +1,13 @@
 # 烬野 / Emberwild 逆向复活进度
 
+## 最新进展（2026-12-15 续 41：xrelationadd friendID）
+
+- 客户端发的是 `xrelationadd friendID <pid>`，旧实现只认 friend/enemy → 加好友必然失败。
+- 现在统一去尾部 ID 再匹配；单测 relations 3 条；全量 805 条（804 通过 + 1 PG 跳过）。
+
+---
+
+
 ## 最新进展（2026-12-15 续 40：r=105 详情产物）
 
 - r=105 status=3 的 i/k 改为当前产物 defId/名称，不再永远 No props。

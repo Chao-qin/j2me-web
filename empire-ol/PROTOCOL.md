@@ -3132,3 +3132,15 @@ matchOrderWithListing(buyer, seller, listing, order):
   `j/l` 保持 0/''（客户端唯一构造的第二产物为空）。
 - 测试：`farm-minigame.test.js` 新增「r=105 status=3 详情 i/k 是当前产物」；
   全量 **804 条（803 通过 + 1 PG 跳过，0 失败）**。
+
+## 七十五、xrelationadd friendID（客户端真实命令）识别
+
+- 客户端唯一构造：`bi.java:2930`
+  `bi.e("xrelationadd friendID " + pid)`（「加好友（ID）」窗口）。
+- 旧 `xcommands` 只认 `friend` / `enemy`，`friendID` 落到
+  `unsupported_relation` → 客户端加好友**必然失败**。
+- 修复：kind 去掉末尾 `ID` 再比较（`friendID → friend`、`enemyID → enemy`），
+  手工命令 `friend` / `enemy` 仍可用。
+- 说明：反编译里没有 `xrelationdel` / 仇人添加的第二处构造，
+  这两个入口目前只有手工命令/接口，不存在未接的客户端请求。
+- 测试：`relations.test.js` 增至 3 条；全量 **805 条（804 通过 + 1 PG 跳过，0 失败）**。
