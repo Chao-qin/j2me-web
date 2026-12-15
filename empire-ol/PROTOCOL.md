@@ -4769,3 +4769,53 @@ r24 quest  : by3=1 d=初次狩猎 e=击败3只… h=数量3 目标… i=经验10
 - `auction-in-game.test.js`：op=3 供 1 件 → 订单剩 1 件（价 100）→ 再供 1 件成交；
   op=1 买挂单仍正常；
 - 全量 **896 条（895 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百三十五、端到端串行回归（国战 / 农场偷菜 / 竞技结算 / 公会）
+
+单点测试都过不代表串起来不断；本轮把客户端真实命令链按顺序跑通，
+并固化成 `server/test/e2e-flows.test.js`（4 条）。
+
+### 国战：宣战 → 时间推进 → 自动结算
+- 入口：`xjoinworldwar <国家数字 id> <日期>`（bi.java:1086）→ `social.declareWar`；
+- 时间线 `WAR_PREP_MS=24h`、`WAR_BATTLE_MS=1h`，`advanceWars(now)` 到
+  `battleEndsAt` 之后按国力（国库 + 成员×100）判胜负；
+- HTTP 实测（pid 24 攻 / pid 1000 守，储备 0）：
+  - 双方各贡金 1000 / 500 → 国力 1120 / 600；
+  - 宣战后 `GET /api/nations/wars` → `state=prep`；
+  - `GET /api/nations/wars?now=<created+25h+1s>` → `state=settled`，
+    `winner=攻方`，`report.spoils=100`（守方国库 20%）、`payout=100`，
+    `captured` 记录王城据点易主；
+  - 胜方国库 1020 → 1120（+100）。
+- 客户端展示：`r=83 type=1` 在未结算时带 `war {opponent, minutes, reserve}`，
+  结算后不再显示（`nation.war.state=settled`）。
+
+### 农场偷菜：成熟 → 进农场 → 偷
+- 证据：`xfarmproduce` / `xfarmsteal <slot>`（bi.java:8893/8895），
+  进入农场 `ce type4 e=10 f=10 m=0x20000000|pid`（bi.java:19201）；
+- HTTP 实测（pid 1000 农场）：
+  - `xfarmproduce 0 1` → r=105 type3 详情 `growing=1, seconds=26`；
+  - 轮询到 `growing=1, seconds=0`；
+  - 访客 `d=` 队列（head=24, type4, m=0x200003E8, e/f=10）→ `xfarmsteal 0`；
+  - 再看详情：`growing=0`，产物名 `凝神丹`（20002）——偷菜成功。
+- 守卫：客户端成本 t.a=1000/3000/5000/10000 农场点（t.java:64），
+  当前收获 +1 点，HTTP 账号点数不足无法走「雇守卫成功」；
+  该分支由 `farm-minigame.test.js` 覆盖（先打空守卫 HP 再偷）。
+
+### 竞技场：配对 → 开战 → 结算
+- `xapplymatch <非赛事 id>` 仍走旧竞技队列（赛事 id 走 §132）；
+- HTTP 实测：24/1000 先后报名 → 第二人 `matched=true`；
+  `r=35&tid=对方` 返回 `head=35, mode=2, bid`；
+  `r=33&bs=2&bid=` 结算后 `/api/arena` 积分 **10/2 → 12/12**（负 +2、胜 +10）。
+
+### 公会：创建 → 加入 → 捐献 → 科技 → 仓库
+- HTTP 实测：
+  - `POST /api/guilds/create`（24）、`/join`（1000）→ members `[24,1000]`；
+  - 成员 1000 捐 500 → funds 610、contribution 510；
+  - 会长 24 研究 `attack` L1 → funds 110、contribution 90、
+    `tech.attack=1`、`bonus=0.01`（成员研究返回 `no_permission`，权限符合预期）；
+  - 仓库存 2 取 1：`warehouse=[{defId:20001,count:1}]`。
+- `e2e-flows.test.js` 覆盖同样的四条链路（含农场 `no_farm_visit` 拒绝）。
+
+### 测试
+- 新增 `server/test/e2e-flows.test.js`（4 条）；全量 **900 条
+  （899 通过 + 1 PG 跳过，0 失败）**。
