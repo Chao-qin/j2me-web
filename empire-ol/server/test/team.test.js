@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as team from '../src/team.js';
+import * as arena from '../src/arena.js';
 import { accounts, handleHeartbeat } from '../src/handlers.js';
 import { sessions } from '../src/sessions.js';
 import { dispatchXCommand } from '../src/xcommands.js';
@@ -140,4 +141,67 @@ test('xteam 聊天命令：invite / accept / list / leave（客户端可见通�
   assert.equal(r.result.ok, true);
   assert.equal(team.leaderOf(accounts.findPlayer(b.id)), 0);
   assert.equal(team.leaderOf(accounts.findPlayer(a.id)), Number(a.id), '队员离队不影响队长');
+});
+
+/** ce type38 加入队伍 / type35 踢人 / type34 接受邀请。 */
+function socialHex(type, selfPid, targetPid, extra = [0, 0, 0]) {
+  const b = Buffer.alloc(12);
+  i32(selfPid).copy(b, 0);
+  b[4] = type;
+  i32(targetPid).copy(b, 5);
+  b[9] = extra[0]; b[10] = extra[1]; b[11] = extra[2];
+  return b.toString('hex');
+}
+
+test('队伍：ce38 加入 / ce35 踢人 / ce34 接受邀请', () => {
+  team.resetTeamState();
+  const a = newPlayer('teamJ1');
+  const b = newPlayer('teamJ2');
+  const c = newPlayer('teamJ3');
+
+  // a 先建队（邀请 b 并接受）
+  handleHeartbeat({ r: '12', pid: String(a.id), map: '1', d: inviteHex(a.id, b.id) });
+  handleHeartbeat({ r: '12', pid: String(b.id), map: '1', d: socialHex(34, Number(b.id), Number(a.id)) });
+  assert.equal(team.leaderOf(accounts.findPlayer(b.id)), Number(a.id), 'ce34 直接接受邀请');
+
+  // c 用 ce38 申请加入 a 的队伍
+  handleHeartbeat({ r: '12', pid: String(c.id), map: '1', d: socialHex(38, Number(c.id), Number(a.id)) });
+  assert.equal(team.leaderOf(accounts.findPlayer(c.id)), Number(a.id), 'ce38 加入队伍');
+
+  // a 用 ce35 踢掉 c
+  handleHeartbeat({ r: '12', pid: String(a.id), map: '1', d: socialHex(35, Number(a.id), Number(c.id)) });
+  assert.equal(team.leaderOf(accounts.findPlayer(c.id)), 0, 'ce35 踢出队员');
+  assert.equal(team.leaderOf(accounts.findPlayer(a.id)), Number(a.id), '队长仍在');
+});
+
+test('比武：ce40 邀请 → 心跳下发 ce40 → ce50 i=-3 接受进入匹配', () => {
+  team.resetTeamState();
+  const a = newPlayer('duelA');
+  const b = newPlayer('duelB');
+  // 等级差 > 5，避免 tryMatch 立即配对后队列清空（否则无法观察 enqueue）
+  accounts.updatePlayer(a.id, { level: 50 });
+  accounts.updatePlayer(b.id, { level: 1 });
+
+  handleHeartbeat({ r: '12', pid: String(a.id), map: '1', d: socialHex(40, Number(a.id), Number(b.id)) });
+
+  const resp = handleHeartbeat({ r: '12', pid: String(b.id), map: '1' });
+  assert.equal(resp[0], 12);
+  const total = resp.readUInt16BE(7);
+  const blob = resp.subarray(9, 9 + total);
+  let found = null;
+  for (let i = 0; i + 12 <= blob.length; i += 1 + blob[i]) {
+    if (blob[i] === 0) break;
+    const chunk = blob.subarray(i + 1, i + 13);
+    if (chunk[4] === 40) { found = chunk; break; }
+  }
+  assert.ok(found, '心跳里应带 ce40 比武邀请');
+  assert.equal(found.readInt32BE(0), Number(a.id), 'l = 发起者');
+  assert.equal(found.readInt32BE(5), Number(b.id), 'm = 被邀请者');
+
+  // 接受：ce50 e=0 i=-3 l=b m=a
+  const accept = socialHex(50, Number(b.id), Number(a.id), [0, 0xff, 0xfd]);
+  handleHeartbeat({ r: '12', pid: String(b.id), map: '1', d: accept });
+  // 双方进入竞技场队列（accepted → enqueue）
+  assert.ok(arena.queued(b.id), '被邀请者进入比武队列');
+  assert.ok(arena.queued(a.id), '发起者也进入比武队列');
 });

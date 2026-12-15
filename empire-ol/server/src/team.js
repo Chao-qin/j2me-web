@@ -127,6 +127,35 @@ export function accept(invitee, inviterPid, { players = [], now = Date.now() } =
   return { ok: true, leader, changed };
 }
 
+/** 加入队伍（ce type38 / av.d(38)「加入队伍」，bi.java:16157 → ce.c/e）。 */
+export function join(player, targetPid, { players = [] } = {}) {
+  if (!player || !num(player.id)) return { ok: false, reason: 'bad_player' };
+  if (inTeam(player)) return { ok: false, reason: 'already_in_team' };
+  const target = (players || []).find(p => num(p.id) === num(targetPid));
+  if (!target) return { ok: false, reason: 'target_missing' };
+  const leader = leaderOf(target) || num(target.id);
+  if (!leader) return { ok: false, reason: 'target_missing' };
+  if (leader === num(player.id)) return { ok: false, reason: 'self' };
+  if (countOf(players, leader) >= MAX_MEMBERS) return { ok: false, reason: 'team_full' };
+  const changed = [];
+  if (!inTeam(target)) { target.teamLeader = leader; changed.push(target); }
+  player.teamLeader = leader;
+  changed.push(player);
+  return { ok: true, leader, changed };
+}
+
+/** 踢出队员（ce type35 / av.d(40)「被踢出队伍」，bi.java:16164）。 */
+export function kick(actor, targetPid, { players = [] } = {}) {
+  if (!actor || !num(actor.id)) return { ok: false, reason: 'bad_player' };
+  const self = num(actor.id);
+  const leader = leaderOf(actor);
+  if (!leader || leader !== self) return { ok: false, reason: 'not_leader' };
+  const target = (players || []).find(p => num(p.id) === num(targetPid));
+  if (!target || leaderOf(target) !== self) return { ok: false, reason: 'not_in_team' };
+  target.teamLeader = null;
+  return { ok: true, leader, target: num(target.id), changed: [target] };
+}
+
 /** 离队；队长离队 = 解散。 */
 export function leave(player, { players = [] } = {}) {
   if (!player || !num(player.id)) return { ok: false, reason: 'bad_player' };
@@ -164,6 +193,28 @@ export function applyCommands(player, commands = [], { players = [], now = Date.
       if (res.ok) changed = true;
       continue;
     }
+    // ce type34：接受队伍邀请（bi.java:5385 收到 type37 后回 ce.b）
+    if (Number(cmd?.type) === 34) {
+      const inviterPid = num(f.m ?? cmd.l);
+      const res = accept(player, inviterPid, { players, now });
+      results.push({ action: 'team_accept', ...res });
+      if (res.ok) changed = true;
+      continue;
+    }
+    // ce type38：申请/加入队伍（av.d(38)「加入队伍」，bi.java:16157）
+    if (Number(cmd?.type) === 38) {
+      const res = join(player, num(f.m), { players });
+      results.push({ action: 'team_join', ...res });
+      if (res.ok) changed = true;
+      continue;
+    }
+    // ce type35：队长踢人（av.d(40)「被踢出队伍」，bi.java:16164）
+    if (Number(cmd?.type) === 35) {
+      const res = kick(player, num(f.m), { players });
+      results.push({ action: 'team_kick', ...res });
+      if (res.ok) changed = true;
+      continue;
+    }
     // 离队：ce type36
     if (Number(cmd?.type) === 36) {
       const res = leave(player, { players });
@@ -190,5 +241,7 @@ export function isAcceptCommand(cmd) {
   const l = num(cmd.l), m = num(f.m);
   if (!m || l !== m) return false;
   if (Number(f.e) !== 0) return false;
+  // f=-3 是比武邀请的接受（bi.java:5396），不能当队伍接受
+  if (Number(f.f) < 0) return false;
   return (m & 0xff) === (Number(f.f) & 0xff);
 }

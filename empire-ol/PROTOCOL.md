@@ -2929,3 +2929,21 @@ matchOrderWithListing(buyer, seller, listing, order):
   之前按 `str,vit,intel,wis,agi,x` 写，导致智力/敏捷/意志/灵巧错位；
   现按 `str,vit,agi,dex,wis,intel` 下发。
 - 测试：`item-sync-commands` 5 条、`attr-allocate` 3 条；全量 **776 条（775 通过 + 1 PG 跳过，0 失败）**。
+
+## 六十、社交心跳命令补齐（加入/踢人/比武）
+
+继续扫 `ce` 构造器，把最后 4 个“客户端有按钮、服务端没接”的社交命令补齐：
+
+- **ce type34 / type38 = 加入队伍**（`av.d(38)`「加入队伍」，bi.java:16157）：
+  - type34：收到 type37 邀请后回 `ce.b(自己, 邀请者)`（bi.java:5385），服务端按接受邀请处理；
+  - type38：菜单「加入队伍」直接申请，服务端把执行者并入目标的队伍（队长/队员都解析到 leader）；
+  - 上限 5 人，`team.join/accept`。
+- **ce type35 = 踢出队员**（`av.d(40)`「被踢出队伍」，bi.java:16164）：
+  - `l=队长, m=目标`；仅队长可踢，目标 `teamLeader=null`。
+- **ce type40 = 比武邀请**（`av.d(48)`「比武」，bi.java:16105）：
+  - 服务端记录 `duelInvites[to] = {fromPid, at}`，心跳里下发一次 `ce type40`；
+  - 客户端收到后 `bi.a(0, 发起者, -3)` → **ce type50 e=0 i=-3**（bi.java:5396）；
+  - 服务端收到 i=-3 时把双方 `arena.enqueue` 并 `tryMatch`，120 秒过期。
+- `commands.js` 补 34/35/38/40 的字段布局（l,m）。
+- 测试：`team.test.js` 新增 2 条（加入/踢人/接受邀请、比武邀请→接受→入队）；
+  全量 **778 条（777 通过 + 1 PG 跳过，0 失败）**。

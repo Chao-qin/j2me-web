@@ -1,6 +1,6 @@
 // 协议 handler 实现。每个 handler 的证据写在注释里，指向 decompiled/*.java 行号。
 // 原则：只返回源码证据支持的字节结构，不猜字段值。
-import { loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, petFusionResponse, bvListResponse, simplePlayerListResponse, warListResponse, playerDetailListResponse, worldWarNationListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, rankRowsResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationBuildingResponse, nationInfoResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, homeWarehouseResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, mercenaryDetailResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse, packText, packFaceCoords, questFlagSegment, questListSegment, missionSegment, ceMissionCommand, ceMissionProgress, ceBagAdd, ceHandshakeCommand, cePositionCommand, heartbeatCommands, ceTeamInviteCommand, ceNationInviteCommand } from './protocol.js';
+import { loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, petFusionResponse, bvListResponse, simplePlayerListResponse, warListResponse, playerDetailListResponse, worldWarNationListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, rankRowsResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationBuildingResponse, nationInfoResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, homeWarehouseResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, mercenaryDetailResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse, packText, packFaceCoords, questFlagSegment, questListSegment, missionSegment, ceMissionCommand, ceMissionProgress, ceBagAdd, ceHandshakeCommand, cePositionCommand, heartbeatCommands, ceTeamInviteCommand, ceNationInviteCommand, ceDuelInviteCommand } from './protocol.js';
 import gameStrings from './game-strings.json' with { type: 'json' };
 import { branding, applyBrandText } from './branding.js';
 import { AccountStore } from './accounts.js';
@@ -728,6 +728,9 @@ export function questWireRow(def = {}, st = null) {
 // 只在移动命令里更新，登录时若不补，NPC 交互的目标格会算在 (0,0) 附近，
 // 靠近 NPC 按确定永远「没有人」。两次后停发，避免和本地移动互相拽。
 const posSynced = new Map();
+// 比武邀请：toPid → { fromPid, at, sent }（ce type40；接受回 ce type4 e=0 f=-3）。
+const duelInvites = new Map();
+const DUEL_TTL_MS = 120_000;
 
 export function handleHeartbeat(params = {}) {
   // 国战自动结算：battleEndsAt 到点后按国力判胜负并发放奖励。
@@ -883,6 +886,32 @@ export function handleHeartbeat(params = {}) {
           const invited = Number(c.fields?.m) || 0;
           if (invited) social.inviteNation(actor, invited);
         }
+        // 比武邀请：ce type40 l=发起者 m=被邀请者（bi.java:16105，av.d(48)「比武」）。
+        if (Number(c.type) === 40) {
+          const target = Number(c.fields?.m) || 0;
+          if (target && target !== Number(actor.id)) {
+            duelInvites.set(String(target), { fromPid: Number(actor.id), at: Date.now(), sent: false });
+          }
+        }
+        // 比武接受：客户端收到 type40 后 `bi.a(0, 发起者, -3)` → ce type50 i=-3（bi.java:5396）。
+        if (Number(c.type) === 50 && Number(c.fields?.i) === -3) {
+          const fromPid = Number(c.fields?.m) || 0;
+          const inv = duelInvites.get(String(actor.id));
+          if (inv && Number(inv.fromPid) === fromPid && Date.now() - inv.at <= DUEL_TTL_MS) {
+            duelInvites.delete(String(actor.id));
+            const opponent = accounts.findPlayer(String(fromPid));
+            if (opponent) {
+              const level = n => Number(n) || 1;
+              arena.enqueue(actor.id, level(actor.level), Number(actor.arenaPoints) || 0);
+              arena.enqueue(opponent.id, level(opponent.level), Number(opponent.arenaPoints) || 0);
+              const match = arena.tryMatch(actor.id);
+              if (match) {
+                try { push.notify(actor.id, `比武匹配成功：${opponent.name ?? fromPid}`, { name: '比武' }); } catch { /* ignore */ }
+                try { push.notify(opponent.id, `比武匹配成功：${actor.name ?? actor.id}`, { name: '比武' }); } catch { /* ignore */ }
+              }
+            }
+          }
+        }
       }
       const teamRes = team.applyCommands(actor, q.commands, { players: accounts.state.players || [] });
       if (teamRes.changed) {
@@ -966,6 +995,16 @@ function pendingPushChunks(pid, mapId, map) {
   // （bi.java:5401）。只投一次，避免重复接受。
   for (const inv of social.pendingNationInvites(pid).slice(0, 3)) {
     chunks.push(ceNationInviteCommand(inv.inviterPid, Number(pid) || 1));
+  }
+  // 比武邀请：ce type40，只投一次；120 秒过期。
+  const duel = duelInvites.get(String(pid));
+  if (duel) {
+    if (Date.now() - duel.at > DUEL_TTL_MS) {
+      duelInvites.delete(String(pid));
+    } else if (!duel.sent) {
+      duel.sent = true;
+      chunks.push(ceDuelInviteCommand(duel.fromPid, Number(pid) || 1));
+    }
   }
   const synced = Number(posSynced.get(pid) || 0);
   if (synced < 1 && Number(mapId) > 0 && accounts.findPlayer(pid)) {
