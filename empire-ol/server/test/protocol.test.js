@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readEnvelope, loginResponse, stringTableResponse, u8, i16, utf, resourceSegment, propSegment, coScene, bxListResponse, playerDetailListResponse, bxNameListResponse, inventorySegment, packFaceCoords, unpackFaceCoords, zoneLoginResponse, bxDetailEntity, shopFarmResponse, warListResponse } from '../src/protocol.js';
 import { handleLogin, handleStringTable, handleMove, handleHeartbeat, handlePList, handleNation, handleQuery28, resetPlayerPosition, handleMainLogin, playerDataFor, playerFor, handleMap, accounts } from '../src/handlers.js';
 import { world } from '../src/world.js';
+import * as social from '../src/social.js';
+import { sessions } from '../src/sessions.js';
 import * as farmMod from '../src/farm.js';
 
 test('响应信封大端序解析', () => {
@@ -841,15 +843,36 @@ function readBu(b, p) {
   else p.i16();
 }
 
-test('r40 装备列表：bx.a(dis,3) + bM 完全消费', () => {
-  const b = handleEquipment({});
+test('r40 好友列表：bx.a(dis,3) + bM=在线，完全消费', () => {
+  // r=40 不是装备列表：type=1 好友 / type=2 黑名单 / type=7 搜索。
+  const t = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const me = accounts.createPlayer(`uid-r40-${t}`, `好友甲${t.slice(-4)}`, {}).player;
+  const friend = accounts.createPlayer(`uid-r40f-${t}`, `好友乙${t.slice(-4)}`, {}).player;
+  const stranger = accounts.createPlayer(`uid-r40s-${t}`, `路人丙${t.slice(-4)}`, {}).player;
+  assert.equal(social.addFriend(me, friend.id).ok, true);
+  sessions.touch(friend.id, { mapId: 1, x: 8, y: 6 });   // 只有好友在线
+
+  const b = handleEquipment({ pid: String(me.id), type: '1' });
   assert.equal(b[0], 40);
   assert.equal(b.readInt16BE(1), 0);
   const n = b.readInt16BE(3);
-  assert.ok(n >= 1, '默认数据至少 1 件装备');
+  assert.equal(n, 1, '只回好友，不含路人');
   const p = reader(b, 5);
-  for (let i = 0; i < n; i++) readBxDetail(b, p, true);
+  const rows = [];
+  for (let i = 0; i < n; i++) {
+    const id = b.readInt32BE(p.pos);   // bk
+    readBxDetail(b, p, true);
+    const bM = b.readUInt8(p.pos - 1);
+    rows.push({ id, bM });
+  }
   assert.equal(p.pos, b.length, 'r40 字节完全消费');
+  assert.equal(rows[0].id, Number(friend.id));
+  assert.equal(rows[0].bM & 1, 1, '在线好友 bM bit0=1');
+
+  // type=2 黑名单走 enemies
+  social.addEnemy(me, stranger.id);
+  const e = handleEquipment({ pid: String(me.id), type: '2' });
+  assert.equal(e.readInt16BE(3), 1, '黑名单 1 人');
 });
 
 test('r41 角色详情：bx 详情 + 扩展字段 + 背包段', () => {

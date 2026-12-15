@@ -4119,3 +4119,35 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
   - 撤销求购单：`action=4` 且 `n3 == 求购单 id`；
   - 撤回挂单：`action=4` 且 `n3 == 挂单 id`，挂单被移除；
 - 全量 **875 条（874 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百一十四、r=40 语义修正：不是装备列表，而是好友/黑名单/搜索玩家
+
+### 证据
+- 请求构造 `ai.a(byte,byte,byte,byte,int) @ ai.java:1881-1884`：
+  `r=40&pid=&type=<by2>&page=<by4>&psize=20&f=<n2>`；
+- 解析 `ai.B(byte[],Vector) @ ai.java:5536`：`[40][i16 status][i16 n]`，
+  每行 `bx.a(dis,3)`（完整玩家实体）+ `bM`；
+- 客户端用 `bx.B()`（`bM & 1`）渲染第二列：`bi.java:9771-9783`
+  → `av.d(509)`「在线」/ `av.d(510)`「不在线」；
+- 打开入口：
+  - `type=1` → `av.d(71)`「好友列表」（`bi.java:11300/13804`）；
+  - `type=2` → `av.d(72)`「黑名单」（`bi.java:13813`）；
+  - `type=7` → `av.d(149/150)`「快速/按条件搜索」（`bi.java:13777/14837`）；
+  - `type=10` → `av.d(1347)`「相同任务的玩家」（`bi.java:1148-1152/5744`）；
+  - `type=16` → 婚礼邀请名单（`bi.java:5744`）。
+- 旧实现把 `player.equipment`（穿戴装备行）当玩家实体发出 → 好友窗显示装备名，
+  且 `bM` 恒 0（全部显示「不在线」）。
+
+### 修复
+- `handleEquipment` 改按 `type` 取社交列表：
+  - type=1 `social.listFriends`；type=2 `social.listEnemies`；
+  - type=7 搜索：返回其他玩家（搜索条件位图 `f` 未建模，按页 20 条）；
+  - type=10 相同任务 / type=16 婚礼邀请：没有对应数据模型 → 空列表（记录）；
+- 每行 `bM = sessions.isOnline(p.id) ? 1 : 0`，其余字段用玩家真实数据
+  （`nationWireOf` 补国家/官阶，`items.applyPartCode` 补造型）。
+- 分页：客户端 `page` 0 基、20/页（窗口标题 `n*20+1 - n*20+2`）。
+
+### 测试
+- `protocol.test.js`：好友甲 + 好友乙（在线）+ 路人丙，
+  `type=1` 只回好友 1 行、`bM bit0=1`、字节完全消费；`type=2` 回黑名单 1 人；
+- 全量 **875 条（874 通过 + 1 PG 跳过，0 失败）**。
