@@ -125,3 +125,27 @@ test('r=83 mode1 战争状态：l>0、敌对国名、攻/守角色 m/n', () => {
   assert.equal(ob.o, na.nation.name);
   social.settleWar(w.war.id, nb.nation.id);   // 清理：避免影响其它 r=27 无战争用例
 });
+
+test('r=84 type=2 申请列表：返回 applicants，tail n2=2', () => {
+  const king = newPlayer('appk');
+  const applicant = newPlayer('appu');
+  const created = social.createNation(king, `申请国${Date.now()}`, { joinMode: 'approval' });
+  assert.equal(created.ok, true, JSON.stringify(created));
+  assert.equal(social.applyNation(applicant, created.nation.id).ok, true);
+
+  const b = handleNationInfo({ pid: String(king.id), type: '2', page: '1' });
+  assert.equal(b[0], 84);
+  const count = b.readInt16BE(3);
+  assert.equal(count, 1, '1 个申请者');
+  let p = 5;
+  assert.equal(b.readInt32BE(p), Number(applicant.id), 'a=申请者 pid');
+  p += 4;
+  const n = b.readUInt16BE(p); p += 2;
+  assert.equal(b.subarray(p, p + n).toString('utf8'), applicant.name);
+  p += n + 16;
+  assert.equal(b[p], 2, 'n2=2 → 名称后缀「级」');
+  assert.equal(b[p + 1], 1, 'by2=1 → 首领权限');
+
+  const members = handleNationInfo({ pid: String(king.id), type: '1', page: '1' });
+  assert.equal(members.readInt16BE(3), 1, '成员列表不含申请者');
+});
