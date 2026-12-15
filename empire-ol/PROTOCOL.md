@@ -3119,3 +3119,16 @@ matchOrderWithListing(buyer, seller, listing, order):
   - `page` → `(page-1)*20` 分页；
   - 尾 `n2=2`、`by2=leader?1:0`、`B/C=国库金币/银币`。
 - 测试：`nation-overview.test.js` 新增申请列表用例；全量 **803 条（802 通过 + 1 PG 跳过，0 失败）**。
+
+## 七十四、r=105 status=3 建筑详情产物字段
+
+- 客户端 `bn.a(cs,byte)`（bn.java:222-227）：
+  - `stringArray[1] = this.a.i > 0 ? this.a.k : "No props"`
+  - `stringArray[3] = this.a.j > 0 ? this.a.l : "No props"`
+- 解析器 `ai.p case 3`（ai.java:3838-3856）读 `i(int) k(UTF) j(int) l(UTF)`。
+- 旧 `farm.detailRow` 固定 `i=0/j=0/k=''/l=''` → 详情窗口两行永远显示 **No props**，
+  即使该建筑已经在生产。
+- 修复：`i/k` 取当前产物（`b.product`，缺省用建筑类型产物），
+  `j/l` 保持 0/''（客户端唯一构造的第二产物为空）。
+- 测试：`farm-minigame.test.js` 新增「r=105 status=3 详情 i/k 是当前产物」；
+  全量 **804 条（803 通过 + 1 PG 跳过，0 失败）**。
