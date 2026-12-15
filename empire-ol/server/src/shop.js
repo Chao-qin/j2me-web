@@ -31,11 +31,48 @@ function shopRows(map) {
   return Array.isArray(map?.shopItems) ? map.shopItems : [];
 }
 
-export function priceOf(map, defId) {
+/**
+ * 三段价（金/银/铜）：客户端商店行 `cb` 的 as/at/au，购买时逐项本地扣
+ * （ce.java:1419-1445）。
+ */
+export function pricesOf(map, defId) {
   const row = shopRows(map).find(x => Number(x.id) === Number(defId));
-  if (row) return Math.max(0, Math.floor(Number(row.v1 ?? row.price ?? 0) || 0));
-  const def = items.catalogDef(defId);
-  return Math.max(0, Math.floor(Number(def?.price ?? 1) || 1));
+  if (!row) {
+    const def = items.catalogDef(defId);
+    return { gold: Math.max(0, Math.floor(Number(def?.price ?? 1) || 1)), silver: 0, copper: 0 };
+  }
+  const pick = (...vals) => {
+    for (const v of vals) if (v != null) return Math.max(0, Math.floor(Number(v) || 0));
+    return 0;
+  };
+  // cb 的价格字段是 as/at/au（ai.java:4056-4058）；v1/v2/v3 是 r=80 的
+  // 商品行字段（v2/v3 另有含义，不能当银/铜价）。
+  return {
+    gold: pick(row.as, row.v1, row.price, 0),
+    silver: pick(row.at, 0),
+    copper: pick(row.au, 0),
+  };
+}
+
+/** 兼容旧调用：金币单价。 */
+export function priceOf(map, defId) {
+  return pricesOf(map, defId).gold;
+}
+
+/**
+ * 材料需求：cb 行三段 `aj/ak/al`、`am/an/ao`、`ap/aq/ar`（id/名/数量）。
+ * 客户端 e=6 购买前按这些字段校验并扣背包（ce.java:1431-1445）。
+ */
+export function materialsOf(map, defId) {
+  const row = shopRows(map).find(x => Number(x.id) === Number(defId));
+  if (!row) return [];
+  const out = [];
+  for (const [idKey, cntKey] of [['aj', 'al'], ['am', 'ao'], ['ap', 'ar']]) {
+    const id = Math.trunc(Number(row[idKey]) || 0);
+    const count = Math.trunc(Number(row[cntKey]) || 0);
+    if (id > 0 && count > 0) out.push({ defId: id, count });
+  }
+  return out;
 }
 
 export function listShop(map, player = null) {
@@ -75,9 +112,27 @@ export function buy(player, map, { defId, count = 1, ref = null } = {}) {
   }
   const stock = stockOf(map, row);
   if (stock && stock.count < n) return { ok: false, reason: 'out_of_stock', stock: stock.count };
-  const total = priceOf(map, id) * n;
-  const pay = spendGold(player, total, { reason: 'shop_buy', ref: ref ?? `shop_buy:${id}:${Date.now()}` });
+  const unit = pricesOf(map, id);
+  const total = unit.gold * n;
+  const silver = unit.silver * n;
+  const copper = unit.copper * n;
+  // 材料校验（客户端同一套：aj/al、am/ao、ap/ar）
+  const mats = materialsOf(map, id).map(m => ({ defId: m.defId, count: m.count * n }));
+  for (const m of mats) {
+    const have = items.findInBagByDefId(player, m.defId);
+    if (!have || Number(have.count) < m.count) {
+      return { ok: false, reason: 'insufficient_material', need: m, total, gold: goldOf(player) };
+    }
+  }
+  // ★ 三段价一次扣：任一币种不足整体失败（不做部分扣款），与客户端本地扣减同口径。
+  const pay = recordMoney(player, { gold: -total, silver: -silver, copper: -copper }, {
+    reason: 'shop_buy', ref: ref ?? `shop_buy:${id}:${Date.now()}`,
+  });
   if (!pay.ok) return { ok: false, reason: pay.reason, total, gold: goldOf(player) };
+  for (const m of mats) {
+    const have = items.findInBagByDefId(player, m.defId);
+    if (have) items.removeItem(player, have.uid, m.count);
+  }
   if (stock) {
     if (!liveops.state.shopStock) liveops.state.shopStock = {};
     liveops.state.shopStock[stock.key] = { count: stock.count - n, at: stock.at };
@@ -85,7 +140,10 @@ export function buy(player, map, { defId, count = 1, ref = null } = {}) {
   }
   const item = items.addItem(player, id, n);
   items.syncPlayerRows(player);
-  return { ok: true, total, entry: pay.entry, item, gold: goldOf(player) };
+  return {
+    ok: true, total, silverPaid: silver, copperPaid: copper, materials: mats,
+    entry: pay.entry, item, gold: goldOf(player),
+  };
 }
 
 // ── 农场商店（shop id 3000..3999）──────────────────────────────────

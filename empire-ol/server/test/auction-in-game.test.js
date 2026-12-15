@@ -205,7 +205,58 @@ test('r=92 type=1 上架扣物品；type=2 是「求购单」并托管金币（�
   assert.equal(Number(items.findInBagByDefId(buyer, DEF_ID)?.count || 0), buyerOwnedBefore, '求购不会立刻拿到物品');
 });
 
-test('买现有挂单走 r=94 op=3（mid=au.a），挂单成交、物品到手、金币转移', () => {
+test('r=94 op=3 是向求购单供货（cnt/pos=背包槽），支持部分成交', () => {
+  const seller = makePlayer('auc-supply-s');
+  const buyer = makePlayer('auc-supply-b', { gold: 1000 });
+  items.addItem(seller, DEF_ID, 4);
+
+  // 买家先发求购：2 件，总价 200（客户端 19 字节里就是总价）
+  const orderResp = handleAuctionConfirm({
+    pid: buyer.id, type: '2', sl: slHex({ count: 2, gold: 200, defId: DEF_ID }),
+  });
+  assert.equal(parseR92(orderResp).status, 0);
+  const order = auction.listOrders({ buyerPid: buyer.id })[0];
+  assert.ok(order);
+  assert.equal(Number(accounts.findPlayer(buyer.id).gold), 800, '求购托管 200 金');
+
+  const bagRow = items.bagRowsOf(seller).find(r => Number(r.id) === DEF_ID);
+  assert.ok(bagRow);
+  const sellerGold0 = Number(accounts.findPlayer(seller.id).gold) || 0;
+  const buyerCount0 = Number(items.findInBagByDefId(buyer, DEF_ID)?.count || 0);
+  const sellerCount0 = Number(items.findInBagByDefId(seller, DEF_ID)?.count || 0);
+
+  // 供 1 件：按比例 100 金成交（税 5% → 卖家到账 95），订单剩 1 件继续挂着
+  const part = handleCommandResult({
+    pid: seller.id, op: '3', mid: String(order.id), cnt: '1', pos: String(bagRow.slot),
+  });
+  assert.equal(part[0], 94);
+  assert.equal(part.readInt16BE(1), 0);
+  assert.equal(part[7], 3, 'action=3 = 成功出售');
+  assert.equal(Number(accounts.findPlayer(seller.id).gold) - sellerGold0, 95, '卖家到账 95（100-5% 税）');
+  assert.equal(Number(items.findInBagByDefId(buyer, DEF_ID)?.count || 0), buyerCount0 + 1, '买家拿到 1 件');
+  assert.equal(items.findInBagByDefId(seller, DEF_ID).count, sellerCount0 - 1, '卖家扣 1 件');
+  let open = auction.listOrders({ buyerPid: buyer.id })[0];
+  assert.equal(open.status, 'open');
+  assert.equal(open.count, 1, '订单剩余 1 件');
+  assert.equal(open.price, 100, '剩余托管价 100');
+
+  // 再供 1 件：订单成交关闭
+  const rest = handleCommandResult({
+    pid: seller.id, op: '3', mid: String(order.id), cnt: '1', pos: String(bagRow.slot),
+  });
+  assert.equal(rest.readInt16BE(1), 0);
+  assert.equal(Number(items.findInBagByDefId(buyer, DEF_ID)?.count || 0), buyerCount0 + 2);
+  open = auction.listOrders({ buyerPid: buyer.id, status: 'all' })[0];
+  assert.equal(open.status, 'filled');
+  assert.equal(open.count, 0);
+
+  // 自己的求购不能自己供货
+  const own = auction.fulfillOrder(buyer, order.id, { count: 1 });
+  assert.equal(own.ok, false);
+  assert.equal(own.reason, 'not_found', '订单已成交');
+});
+
+test('r=94 op=1 才是买挂单：挂单成交、物品到手、金币转移', () => {
   const seller = makePlayer('auc-buy-s');
   const buyer = makePlayer('auc-buy-b', { gold: 1000 });
   items.addItem(seller, DEF_ID, 4);
@@ -213,12 +264,11 @@ test('买现有挂单走 r=94 op=3（mid=au.a），挂单成交、物品到手�
   const listing = auction.list({ status: 'open' }).find(a => String(a.sellerPid) === String(seller.id));
   assert.ok(listing);
 
-  // 客户端：窗口 88（某物品的在售列表）确认 → ai.d(3, au.a, cnt) + &pos=（bi.java:2806）
   const ownedBefore = Number(items.findInBagByDefId(buyer, DEF_ID)?.count || 0);
-  const buy = handleCommandResult({ pid: buyer.id, op: '3', mid: String(listing.id), cnt: '2', pos: '1' });
+  const buy = handleCommandResult({ pid: buyer.id, op: '1', mid: String(listing.id) });
   assert.equal(buy[0], 94);
   assert.equal(buy.readInt16BE(1), 0);
-  assert.equal(buy[7], 3, 'action=3 拍卖购买成功');
+  assert.equal(buy[7], 1, 'action=1 购买成功');
   assert.equal(Number(accounts.findPlayer(buyer.id).gold), 750, '扣 250 金');
   assert.equal(Number(items.findInBagByDefId(buyer, DEF_ID)?.count || 0), ownedBefore + 2);
   assert.equal(auction.list({ status: 'open' }).some(a => a.id === listing.id), false, '挂单不再 open');

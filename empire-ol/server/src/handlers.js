@@ -1890,12 +1890,27 @@ export function handleMerchant(params = {}) {
   //   客户端购买时直接按它们逐个扣（ce.java:1419-1445），材料按 aj/al 等扣。
   //   旧实现发的是 m.merchants（价格字段全 0）→ 客户端认为商品 0 价，而服务端
   //   shop.buy 却扣 v1 → 口径分裂。现在统一从 shopItems 生成，整价放「金」。
-  const rows = shop.listShop(m).map(x => ({
-    ...x.raw,
-    id: x.defId, name: x.name, desc: x.desc,
-    as: x.price, at: 0, au: 0,               // 金 / 银 / 铜
-    aj: 0, ak: '', al: 0, am: 0, an: '', ao: 0, ap: 0, aq: '', ar: 0,
-  }));
+  const rows = shop.listShop(m).map(x => {
+    const p = shop.pricesOf(m, x.defId);
+    const mats = shop.materialsOf(m, x.defId);
+    const mat = (i) => {
+      const mrow = mats[i];
+      if (!mrow) return { id: 0, name: '', count: 0 };
+      return {
+        id: mrow.defId, count: mrow.count,
+        name: items.catalogDef(mrow.defId)?.name || '',
+      };
+    };
+    const m1 = mat(0); const m2 = mat(1); const m3 = mat(2);
+    return {
+      ...x.raw,
+      id: x.defId, name: x.name, desc: x.desc,
+      as: p.gold, at: p.silver, au: p.copper,   // 金 / 银 / 铜
+      aj: m1.id, ak: m1.name, al: m1.count,
+      am: m2.id, an: m2.name, ao: m2.count,
+      ap: m3.id, aq: m3.name, ar: m3.count,
+    };
+  });
   return merchantListResponse(r, rows.length ? rows : (m?.merchants || []));
 }
 
@@ -2858,23 +2873,22 @@ export function handleCommandResult(params = {}) {
     return commandResultResponse({ action: 2 });
   }
   if (op === 3) {
-    // 拍卖购买：客户端 bi.java:2806 发 `r=94&op=3&mid=<行 id>&cnt=..&pos=<列表序号>`。
-    // 之前把 op=3 当成「上架」，购买会挂错单。
-    const pos = Number.parseInt(params.pos ?? '0', 10) || 0;
-    const open = auction.list({ status: 'open' });
-    const listing = open.find(a => String(a.id) === String(defId)) || open[pos - 1] || null;
-    const seller = listing ? accounts.findPlayer(listing.sellerPid) : null;
-    const res = !listing
-      ? { ok: false, reason: 'not_found' }
-      : listing.mode === 'auction'
-        ? auction.buyout(acc, listing.id)
-        : (seller ? auction.buy(acc, seller, listing.id) : { ok: false, reason: 'seller_missing' });
+    // ★ 向求购单供货（不是买挂单）：窗口 88「求购单列表」→ Sell items →
+    //   `ai.d(3, au.a, cnt)` + `&pos=<背包槽>`（bi.java:2803-2810）。
+    //   au.a 是求购单 id；买挂单走 op=1。支持部分成交（cnt 可小于订单数量）。
+    const bagSlot = Number.parseInt(params.pos ?? '0', 10) || 0;
+    const res = auction.fulfillOrder(acc, defId, {
+      count, bagSlot: bagSlot || null,
+      // handlers 持有 AccountStore；不依赖 index 的全局注入（单测/HTTP 都能用）。
+      resolve: id => accounts.findPlayer(String(id)),
+    });
     if (!res.ok) return commandResultResponse({ action: 0 });
     persistItems(acc);
-    if (seller) persistItems(seller);
-    accounts.updatePlayer(pid, { gold: acc.gold, goldLedger: acc.goldLedger });
-    if (seller) accounts.updatePlayer(seller.id, { gold: seller.gold, goldLedger: seller.goldLedger });
-    return commandResultResponse({ action: 3, item: items.catalogDef(listing?.defId ?? defId) });
+    const buyer = accounts.findPlayer(String(res.order?.buyerPid ?? ''));
+    if (buyer) persistItems(buyer);
+    accounts.updatePlayer(pid, { items: acc.items });
+    if (buyer) accounts.updatePlayer(buyer.id, { items: buyer.items });
+    return commandResultResponse({ action: 3, item: items.catalogDef(res.order?.defId ?? defId) });
   }
   if (op === 5) {
     // 服务端扩展：把物品挂到拍卖行（原客户端入口待抓包确认）。
@@ -4414,19 +4428,22 @@ export function handleShop(params = {}) {
     const hasShopId = m.shopItems.some(it => Number(it.shopId) === shopId);
     if (hasShopId) m = { ...m, shopItems: m.shopItems.filter(it => Number(it.shopId) === shopId) };
   }
-  const rows = shop.listShop(m, acc).map(r => ({
-    ...(r.raw || {}),
-    id: r.defId,
-    name: r.name || r.raw?.name || '',
-    desc: r.desc || r.raw?.desc || '',
-    // 农场店：三段价只读第三个数（bu.Y = 农场点，ai.java:4745-4753），
-    // 前两项必须为 0，否则客户端会把它当金/银价显示。
-    price: farmShop ? 0 : r.price,
-    v1: farmShop ? 0 : r.price,
-    v2: 0,
-    v3: farmShop ? shop.farmPriceOf(m, r.defId) : 0,
-    owned: r.owned,
-  }));
+  const rows = shop.listShop(m, acc).map(r => {
+    const p = shop.pricesOf(m, r.defId);
+    return {
+      ...(r.raw || {}),
+      id: r.defId,
+      name: r.name || r.raw?.name || '',
+      desc: r.desc || r.raw?.desc || '',
+      // 农场店：三段价只读第三个数（bu.Y = 农场点，ai.java:4745-4753），
+      // 前两项必须为 0，否则客户端会把它当金/银价显示。
+      price: farmShop ? 0 : p.gold,
+      v1: farmShop ? 0 : p.gold,
+      v2: 0,
+      v3: farmShop ? shop.farmPriceOf(m, r.defId) : 0,
+      owned: r.owned,
+    };
+  });
   return shopListResponse(rows, u & 0xff, shopId);
 }
 

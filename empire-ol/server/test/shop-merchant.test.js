@@ -116,3 +116,64 @@ test('显示价与实扣价一致（shop.buy 扣的就是 as）', () => {
   assert.equal(res.ok, true, JSON.stringify(res));
   assert.equal(economy.moneyOf(a.player).gold, before - price, '扣费必须等于展示的 as');
 });
+// ── 三段价 + 材料（cb.as/at/au、aj/al，ce.java:1419-1445）──────────────
+test('r76 尾部三段价来自 as/at/au（金/银/铜），不是只认 v1', () => {
+  const a = newPlayer('merchant-tri');
+  const orig = map.shopItems;
+  map.shopItems = [{ id: 91001, name: '三币商品', as: 10, at: 5, au: 3, n: 1, shopId: 9001 }];
+  try {
+    const resp = handleMerchant({ pid: a.pid, map: String(map.id), r: '76' });
+    assert.equal(resp.readUInt8(6), 1, '一件商品');
+    const tail = resp.subarray(resp.length - 12);
+    assert.equal(tail.readInt32BE(0), 10, 'as（金）');
+    assert.equal(tail.readInt32BE(4), 5, 'at（银）');
+    assert.equal(tail.readInt32BE(8), 3, 'au（铜）');
+    assert.deepEqual(shop.pricesOf(map, 91001), { gold: 10, silver: 5, copper: 3 });
+  } finally {
+    map.shopItems = orig;
+  }
+});
+
+test('shop.buy：金/银/铜一次扣，材料 aj/al 校验并消耗', () => {
+  const a = newPlayer('tri-buy', 0);
+  const p = accounts.findPlayer(a.pid);
+  economy.recordMoney(p, { gold: 10, silver: 5, copper: 3 });
+  items.addItem(p, 20006, 2);
+  const orig = map.shopItems;
+  map.shopItems = [{ id: 91002, name: '三币材料商品', as: 10, at: 5, au: 3, n: 1, aj: 20006, ak: '矿洞水晶', al: 2 }];
+  try {
+    assert.deepEqual(shop.materialsOf(map, 91002), [{ defId: 20006, count: 2 }]);
+    const r = shop.buy(p, map, { defId: 91002, count: 1 });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.deepEqual(r.materials, [{ defId: 20006, count: 2 }]);
+    assert.deepEqual(economy.moneyOf(p), { gold: 0, silver: 0, copper: 0 });
+    assert.equal(items.findInBagByDefId(p, 20006), null, '材料被消耗');
+    assert.equal(items.findInBagByDefId(p, 91002)?.count, 1);
+  } finally {
+    map.shopItems = orig;
+  }
+});
+
+test('shop.buy：银币不足 / 材料不足都整体失败，不部分扣款', () => {
+  const a = newPlayer('tri-fail', 0);
+  const p = accounts.findPlayer(a.pid);
+  economy.recordMoney(p, { gold: 10, silver: 4, copper: 3 });
+  items.addItem(p, 20006, 1);
+  const orig = map.shopItems;
+  map.shopItems = [{ id: 91003, name: '三币材料商品', as: 10, at: 5, au: 3, n: 1, aj: 20006, al: 2 }];
+  try {
+    const poor = shop.buy(p, map, { defId: 91003, count: 1 });
+    assert.equal(poor.ok, false);
+    assert.equal(poor.reason, 'insufficient_material', '先校验材料（只有 1 个，需要 2）');
+    assert.deepEqual(economy.moneyOf(p), { gold: 10, silver: 4, copper: 3 }, '未扣款');
+
+    items.addItem(p, 20006, 1); // 材料够了，银币仍不足
+    const noSilver = shop.buy(p, map, { defId: 91003, count: 1 });
+    assert.equal(noSilver.ok, false);
+    assert.equal(noSilver.reason, 'insufficient_silver');
+    assert.deepEqual(economy.moneyOf(p), { gold: 10, silver: 4, copper: 3 }, '未扣款');
+    assert.equal(items.findInBagByDefId(p, 20006).count, 2, '材料未消耗');
+  } finally {
+    map.shopItems = orig;
+  }
+});
