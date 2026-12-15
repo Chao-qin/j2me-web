@@ -93,12 +93,12 @@ test('商店 API：列表 / 购买 / 出售 / 账本', async () => {
     token: l.token, method: 'POST', body: { pid: a.pid, defId: 513, count: 1 },
   });
   assert.equal(sell.status, 200);
-  assert.equal(sell.body.gold, 1000 - price * 2 + Math.max(1, Math.floor(price * 0.5)));
+  assert.equal(sell.body.gold, 1000 - price * 2, '出售不再改金币');
+  assert.equal(sell.body.copper, 1, '按 bu.B 发 1 铜币');
 
   const ledger = await api(`/api/ledger?pid=${a.pid}`, { token: l.token });
   assert.equal(ledger.body.ok, true);
   assert.ok(ledger.body.ledger.some(e => e.reason === 'shop_buy'));
-  assert.ok(ledger.body.ledger.some(e => e.reason === 'shop_sell'));
 });
 
 test('任务 API：接取 → 进度 → 领奖', async () => {

@@ -12,7 +12,7 @@ import * as arena from '../src/arena.js';
 import * as auction from '../src/auction.js';
 import * as gems from '../src/gems.js';
 import * as items from '../src/items.js';
-import { goldOf, findLedgerByRef } from '../src/economy.js';
+import { goldOf, findLedgerByRef, moneyOf, recordMoney } from '../src/economy.js';
 
 const map = world.getMap(1);
 
@@ -27,7 +27,7 @@ function newPlayer(prefix, gold = 1000) {
   return { un, acc, pid: String(p.id), player: playerFor(p.id, map) };
 }
 
-test('商店：购买扣金币、同 ref 幂等、出售按 50% 回收', () => {
+test('商店：购买扣金币、同 ref 幂等、出售按 bu.B 发铜币', () => {
   const { pid, player } = newPlayer('shop');
   const list = shop.listShop(map, player);
   assert.ok(list.length >= 2);
@@ -47,9 +47,14 @@ test('商店：购买扣金币、同 ref 幂等、出售按 50% 回收', () => {
   assert.equal(goldOf(player), 1000 - item.price * 2, '重放不重复扣钱');
   assert.equal(player.bag.find(x => x.defId === 513).count, owned + 2, '重放不重复给物品');
 
-  const sell = shop.sell(player, map, { defId: 513, count: 1, ref: 'test-sell-1' });
+  // 客户端 bi.java:15642「得到了 铜币」+ ce.java:1281-1284 `bv.a(17, B×数量)`
+  const copperBefore = moneyOf(player).copper;
+  const goldBefore = goldOf(player);
+  const sell = shop.sell(player, map, { defId: 513, count: 1 });
   assert.equal(sell.ok, true);
-  assert.equal(sell.total, Math.max(1, Math.floor(item.price * 0.5)));
+  assert.equal(sell.total, items.copperValueOf(items.catalogDef(513)), 'B = bu.B');
+  assert.equal(moneyOf(player).copper, copperBefore + sell.total, '发铜币');
+  assert.equal(goldOf(player), goldBefore, '出售不再发金币');
   assert.equal(player.bag.find(x => x.defId === 513).count, owned + 1);
 
   const r80 = handleShop({ pid, map: '1' });

@@ -4,11 +4,10 @@
 //   { id, name, price, n, v1: price, ... }
 // 购买/出售都通过 economy 记账，ref 相同幂等。
 import * as items from './items.js';
-import { grantGold, spendGold, findLedgerByRef, goldOf } from './economy.js';
+import { spendGold, findLedgerByRef, goldOf, recordMoney, moneyOf } from './economy.js';
 import { liveops } from './liveopsStore.js';
 
 const MAX_COUNT = 99;
-const SELL_RATE = 0.5;
 
 /** 商店库存：内容里的 stock/restockSec 生效；未配置 = 无限。 */
 export function stockOf(map, row, now = Date.now()) {
@@ -153,22 +152,25 @@ export function sellForFarmPoints(player, map, { defId, count = 1 } = {}) {
 }
 
 /**
- * 出售：扣背包 → 加金币（50% 回收价）。
- * @returns {{ok:boolean, reason?:string, total?:number, entry?:object, gold?:number}}
+ * 出售：扣背包 → **加铜币** `bu.B × 数量`。
+ *
+ * 客户端证据（12-15 复核，之前按金价发是错的）：
+ *   - `bi.java:15640-15644`：出售确认框文案 `av.d(341)`（得到了 铜币）+ `bu.B × 数量`；
+ *   - `ce.java:1281-1284`：非农场店出售本地 `bv.a(17, B×数量)`（17 = 铜币）。
+ * 所以服务端必须发同一个数、同一种货币：B 由 `items.copperValueOf(def)` 给出，
+ * 也就是背包行 `bu.B`（装备=分解费，其它=1；内容可直接配 `B` 调高售价）。
+ * @returns {{ok:boolean, reason?:string, total?:number, copper?:number}}
  */
-export function sell(player, map, { defId, count = 1, ref = null } = {}) {
+export function sell(player, map, { defId, count = 1 } = {}) {
   const id = Number(defId) || 0;
   const n = normCount(count);
   const row = items.findInBagByDefId(player, id);
   if (!row || Number(row.count) < n) return { ok: false, reason: 'not_enough_items' };
-  if (ref != null) {
-    const existing = findLedgerByRef(player, ref);
-    if (existing) return { ok: true, duplicate: true, total: existing.delta, entry: existing, gold: goldOf(player) };
-  }
-  const total = Math.max(1, Math.floor(priceOf(map, id) * n * SELL_RATE));
+  const per = items.copperValueOf(items.catalogDef(id) || {});
+  const total = Math.max(1, per * n);
   const removed = items.removeItem(player, row.uid, n);
   if (!removed) return { ok: false, reason: 'remove_failed' };
-  const entry = grantGold(player, total, { reason: 'shop_sell', ref: ref ?? `shop_sell:${id}:${Date.now()}` });
+  recordMoney(player, { copper: total }, { reason: 'shop_sell' });
   items.syncPlayerRows(player);
-  return { ok: true, total, entry, gold: goldOf(player) };
+  return { ok: true, total, copper: moneyOf(player).copper };
 }

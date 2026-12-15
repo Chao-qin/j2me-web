@@ -133,7 +133,8 @@ test('type15 e=2：商店卖出按 20 起的槽位取背包行', () => {
   const r = dispatchCommands(p, [{ type: 15, fields: { e: 2, f: 1, g: 1, i: 1, j: 20 } }], { map });
   assert.equal(r[0].ok, true, JSON.stringify(r[0]));
   assert.equal(items.findInBagByDefId(p, 20001).count, 1);
-  assert.ok(p.gold > 0, '卖出得到金币');
+  assert.ok(Number(p.copper) > 0, '卖出得到铜币（bu.B）');
+  assert.equal(Number(p.gold) || 0, 0, '出售不再发金币');
 });
 
 test('ce12 活动地图进入：m=地图 id 时调用 enterMap(gx,gy)', () => {

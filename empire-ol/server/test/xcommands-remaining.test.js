@@ -15,7 +15,7 @@ import { dispatchXCommand } from '../src/xcommands.js';
 import * as items from '../src/items.js';
 import * as mercenary from '../src/mercenary.js';
 import * as social from '../src/social.js';
-import { grantGold, goldOf } from '../src/economy.js';
+import { grantGold, goldOf, moneyOf } from '../src/economy.js';
 import { homeOf, warehouseRows, takeFromWarehouse } from '../src/home.js';
 
 function newPlayer(tag = 'xrem') {
@@ -110,11 +110,14 @@ test('xrecycle：回收商店按 50% 价格卖物品', () => {
   const p = newPlayer('recycle-item');
   grantGold(p, 0, { reason: 'test' });
   items.addItem(p, 20001, 1);
-  const before = goldOf(p);
+  const beforeGold = goldOf(p);
+  const beforeCopper = moneyOf(p).copper;
   const r = dispatchXCommand(p, 'xrecycle 20001 1', deps()).result;
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.ok(r.total >= 1, '有回收价');
-  assert.equal(goldOf(p), before + r.total);
+  // 客户端回收同样按 bu.B 加铜币（bi.java:15642）
+  assert.equal(moneyOf(p).copper, beforeCopper + r.total);
+  assert.equal(goldOf(p), beforeGold, '金币不变');
   assert.equal(items.findInBagByDefId(p, 20001), null);
 });
 
