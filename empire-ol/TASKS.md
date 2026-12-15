@@ -83,6 +83,7 @@
 | r=90 `aj.a` 道路连线 | v2 内容 portals 总数为 0，无连线数据 | `world.v2.json` + PROTOCOL §119 |
 | r=92 `by2` 成功动作值 | 无抓包可证原服成功码，保持 0/空 msg | PROTOCOL §113 |
 | r=105 `d` Harvest protection / 状态 2 | farm 只有 idle/growing，无保护计时/建造中状态 | `farm.js` + PROTOCOL §125 |
+| 婚礼祝福限时增益 | 客户端只发 `xhome_bless`、只显示祝福人数；无效果字段/读取点 | PROTOCOL §130 |
 
 ## 主任务状态
 
