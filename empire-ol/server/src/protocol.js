@@ -1995,15 +1995,17 @@ export function battleRoundResponse(opts = {}) {
  *  [g=状态 id][h=数值][i16 分钟]。字段布局见 ce.b @ ce.java:2214-2221，
  *  执行体 @ ce.java:1860-1890；图标显示 v.java:335-340。 */
 export function ceStatusCommand({ pid = 1, kind = 'buff', state = 0, value = 0, minutes = 0, clear = false } = {}) {
-  const b = Buffer.alloc(12);
-  b[0] = 18;
-  b.writeInt32BE(Number(pid) | 0, 1);
-  b[5] = clear ? 1 : 0;
-  b[6] = (String(kind) === 'debuff' || Number(kind) === 2) ? 2 : 1;
-  b[7] = state & 0xff;
-  b[8] = value & 0xff;
-  b.writeInt16BE(minutes | 0, 9);
-  return b;
+  const raw = Buffer.alloc(12);
+  raw[0] = 18;
+  raw.writeInt32BE(Number(pid) | 0, 1);
+  raw[5] = clear ? 1 : 0;
+  raw[6] = (String(kind) === 'debuff' || Number(kind) === 2) ? 2 : 1;
+  raw[7] = state & 0xff;
+  raw[8] = value & 0xff;
+  raw.writeInt16BE(minutes | 0, 9);
+  // 心跳块里的每条命令都必须是 ce.d 压缩流：[l 4B][type][字段 7B]。
+  // ce.b 的 case 18 从压缩流还原成 [18][l][e][f][g][h][i16]（ce.java:2214）。
+  return compressCeRecord(raw);
 }
 
 // ce 战斗行动记录（12 字节，ce.b(byte[]) @ ce.java:2184 的 case 70/71）：
