@@ -682,6 +682,37 @@ function targetName(id) {
  * 任务 → 客户端行（az 语义，见 protocol.missionRow 注释）：
  *   p=目标 id、q=目标文本、r=需求数量、s=当前进度。
  */
+/** 任务目标坐标：优先内容显式 targetMap/X/Y，否则按 targetDefIds 找怪物出现的地图。 */
+function questTargetOf(def = {}) {
+  if (Number(def.targetMap) > 0) {
+    return {
+      targetMap: Number(def.targetMap) || 0,
+      targetX: Number(def.targetX) || 0,
+      targetY: Number(def.targetY) || 0,
+      targetName: String(def.targetName ?? ''),
+      targetNpcName: String(def.targetNpcName ?? ''),
+    };
+  }
+  const ids = (def.targetDefIds || []).map(Number).filter(Boolean);
+  if (!ids.length) return null;
+  for (const m of world.allMaps()) {
+    const groups = new Set((m.monsterGroups || [])
+      .filter(g => (g.members || []).some(x => ids.includes(Number(x.id))))
+      .map(g => Number(g.id)));
+    if (!groups.size) continue;
+    const mob = (m.mobs || []).find(x => groups.has(Number(x.groupId)));
+    if (!mob) continue;
+    return {
+      targetMap: Number(m.id) || 0,
+      targetX: Math.max(0, Math.trunc(Number(mob.x) || 0)),
+      targetY: Math.max(0, Math.trunc(Number(mob.y) || 0)),
+      targetName: String(mob.name || targetName(ids[0])),
+      targetNpcName: '',
+    };
+  }
+  return null;
+}
+
 export function questWireRow(def = {}, st = null) {
   const targetId = Number((def.targetDefIds || [])[0])
     || Number(def.npcId) || Number(def.mapId) || 0;
@@ -694,6 +725,15 @@ export function questWireRow(def = {}, st = null) {
     q: targetName(targetId),
     r: Math.min(99, Number(def.count) || 0),
     s: Math.min(99, Number(st?.progress) || 0),
+    // ch 任务详情窗的目标坐标：V/Y/Z（第一组）来自 questTargetOf。
+    ...(() => {
+      const ti = questTargetOf(def);
+      return ti ? {
+        targetMap: ti.targetMap, targetX: ti.targetX, targetY: ti.targetY,
+        targetName: ti.targetName || targetName(targetId),
+        targetNpcName: ti.targetNpcName,
+      } : {};
+    })(),
     ap: Number(def.chainNextId) || 0,
     // 前置条件（客户端任务条目的门禁，见 protocol.missionRow 注释）：
     // 只从内容里**确实存在**的字段生成，避免造出不存在的限制。

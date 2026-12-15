@@ -92,3 +92,14 @@ test('端到端：r=30 带 p（技能槽）→ 服务端按该技能结算', asy
   assert.ok(session.foe.hp < session.foe.maxHp, '对手掉血');
   battleMod.battles.end(a.player.id);
 });
+
+test('primaryOrderFor 跳过 type1/2/33 移动/朝向指令，只取真实回合动作', () => {
+  const orders = [
+    { type: 1, actor: 15, target: 0, slot: 6 },
+    { type: 2, actor: 15, target: 0, slot: 0 },
+    { type: 33, actor: 15, target: 0, slot: 0 },
+    { type: 51, actor: 15, target: 3, slot: 0 },
+  ];
+  assert.deepEqual(primaryOrderFor(orders, 15), { kind: 'attack', targetSlot: 3 });
+  assert.equal(primaryOrderFor(orders.slice(0, 3), 15), null, '只有移动指令 → 无回合动作');
+});
