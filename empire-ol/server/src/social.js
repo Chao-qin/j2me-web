@@ -1273,6 +1273,38 @@ export function setNationTax(player, rate) {
   return { ok: true, taxRate: n.taxRate };
 }
 
+/**
+ * xthrone <pid>：国王把王位转让给同国成员（窗口 97，密码 123 后发出）。
+ * 客户端证据：bi.java:2583 `"xthrone " + bv.bk`，选中的 bv 是玩家实体。
+ */
+export function transferThrone(actor, target) {
+  const n = nationOf(actor);
+  if (!n) return { ok: false, reason: 'not_in_nation' };
+  syncNation(n);
+  if (String(n.leaderPid) !== String(actor.id)) return { ok: false, reason: 'not_leader' };
+  if (!target) return { ok: false, reason: 'target_missing' };
+  const targetId = String(target.id ?? '');
+  if (!targetId) return { ok: false, reason: 'target_missing' };
+  if (targetId === String(actor.id)) return { ok: false, reason: 'already_leader' };
+  if (String(target.nationId ?? '') !== String(n.id)) return { ok: false, reason: 'target_not_member' };
+  n.leaderPid = targetId;
+  if (!n.members.includes(targetId)) n.members.push(targetId);
+  n.memberRanks = n.memberRanks || {};
+  n.memberRanks[targetId] = 'leader';
+  if (String(n.memberRanks[String(actor.id)] ?? '') === 'leader') {
+    n.memberRanks[String(actor.id)] = 'member';
+  }
+  liveops.audit({
+    actor: String(actor.id), action: 'nation_throne_transfer', pid: target.id,
+    detail: { nationId: n.id, from: String(actor.id), to: targetId },
+  });
+  liveops.save();
+  return {
+    ok: true, nationId: n.id, nationName: n.name,
+    leaderPid: targetId, leaderName: String(target.name ?? ''),
+  };
+}
+
 function canManageBuildings(n, pid) {
   const rank = nationRankOf(n, pid);
   return rank === 'leader' || rank === 'chancellor' || rank === 'officer';

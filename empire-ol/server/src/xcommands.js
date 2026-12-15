@@ -21,7 +21,8 @@ import * as farm from './farm.js';
 import * as items from './items.js';
 import * as achievements from './achievements.js';
 import * as mercenary from './mercenary.js';
-import { homeOf, SPA_ITEMS, claimSpaItem } from './home.js';
+import * as shop from './shop.js';
+import { homeOf, SPA_ITEMS, claimSpaItem, putToWarehouse, takeFromWarehouse, registerHome } from './home.js';
 import * as push from './push.js';
 import { liveops } from './liveopsStore.js';
 
@@ -459,6 +460,45 @@ export function dispatchXCommand(player, raw, deps = {}) {
     }
     case 'xhome_get_item': {
       result = claimSpaItem(player, num(args[0]), items.addItem);
+      break;
+    }
+    // ── 家园仓库（窗口 219，bi.java:15467/15485）──
+    //   xhomestore_put <slot> <defId> → 背包整叠入家园仓库
+    //   xhomestore_get <uid>          → 从家园仓库取回背包
+    case 'xhomestore_put': {
+      result = putToWarehouse(player, num(args[0]), num(args[1]));
+      break;
+    }
+    case 'xhomestore_get': {
+      result = takeFromWarehouse(player, num(args[0]));
+      break;
+    }
+    // ── 申请/登记幸福窝（婚礼菜单窗口 44，bi.java:9394）──
+    case 'xhome_register': {
+      result = registerHome(player);
+      break;
+    }
+    // ── 回收商店（ai.M==53，bi.java:15594）──
+    //   xrecycle <defId> <count>：按 50% 回收价卖给回收商店（不需要当前 map）
+    case 'xrecycle': {
+      const defId = num(args[0]);
+      const count = Math.max(1, num(args[1]) || 1);
+      result = shop.sell(player, null, { defId, count });
+      break;
+    }
+    // ── 雇佣兵购买/回收（bg 窗口，bi.java:9521/9527）──
+    case 'xbuysoldier': {
+      result = mercenary.buy(player, num(args[0]), Array.isArray(deps.players) ? deps.players : []);
+      break;
+    }
+    case 'xrecyclesoldier': {
+      result = mercenary.recycle(player, num(args[0]));
+      break;
+    }
+    // ── 王位转让（窗口 97，密码 123 后的 xthrone <bk>）──
+    case 'xthrone': {
+      const target = deps.resolvePlayer ? deps.resolvePlayer(num(args[0])) : null;
+      result = social.transferThrone(player, target);
       break;
     }
 

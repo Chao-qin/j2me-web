@@ -65,6 +65,8 @@ export function listHired(player) {
     // ★ 行 id 用实体 id（eid），客户端窗口 e 用它和 ai.g.bJ 的 bx.bk 对比；
     //   命令（xsoldierjoin/remove）回传的也是这个 id，服务端两种 id 都认。
     id: Number(m.eid) || Number(m.sid) || 0,
+    // ba = 回收列表（type=4）里「取消租用」回传的值（bg 窗口菜单 xrecyclesoldier）。
+    ba: Number(m.sid) || Number(m.eid) || 0,
     sid: String(m.sid || ''),
     name: String(m.name || ''),
     level: Number(m.level) || 1,
@@ -77,7 +79,152 @@ export function listHired(player) {
     maxMp: Number(m.maxMp) || 50,
     // 客户端 e.java 用 aa（剩余时间，分钟）显示 "Time left:"
     aa: Math.max(0, Math.floor((Number(m.expiresAt || 0) - Date.now()) / 60000)),
+    // bg 窗口第 2 列排序值 + 第 3 列价格（回购价 = 租金的 50%）
+    aj: Number(m.level) || 1,
+    ag: recycleRefundOf(m),
+    ah: 0,
+    ai: 0,
   }));
+}
+
+/** 回购价：租金的 50%，最低 1 金。 */
+export function recycleRefundOf(m) {
+  const rent = Number(m?.rent) || rentPriceOf(m || {});
+  return Math.max(1, Math.floor(rent * 0.5));
+}
+
+// ── 系统佣兵（r=45 type=3「System mercenaries」）────────────────────
+// ba 必须 > 0 且不和玩家 pid 冲突；用 900000+ 段。
+export const SYSTEM_MERC_BASE = 900000;
+export const SYSTEM_MERCS = Object.freeze([
+  { ba: 900001, name: '见习剑士', level: 5, klass: 1, race: 1, gender: 1, hp: 320, maxHp: 320, mp: 40, maxMp: 40, gold: 600 },
+  { ba: 900002, name: '游侠弓手', level: 8, klass: 2, race: 2, gender: 2, hp: 420, maxHp: 420, mp: 60, maxMp: 60, gold: 900 },
+  { ba: 900003, name: '秘法师', level: 12, klass: 3, race: 3, gender: 1, hp: 560, maxHp: 560, mp: 120, maxMp: 120, gold: 1500 },
+]);
+
+function mercRowOf(row, ba, price) {
+  return {
+    // bg 窗口只读 bk（丢弃）+ ba + bl + aj/ag/ah/ai（比价与排序）
+    id: Number(ba) || 0,
+    ba: Number(ba) || 0,
+    name: String(row.name || ''),
+    level: Number(row.level) || 1,
+    klass: Number(row.klass) || 0,
+    race: Number(row.race) || 0,
+    gender: Number(row.gender) || 0,
+    hp: Number(row.hp) || 100,
+    maxHp: Number(row.maxHp) || Number(row.hp) || 100,
+    mp: Number(row.mp) || 0,
+    maxMp: Number(row.maxMp) || 50,
+    aj: Number(row.level) || 1,
+    ag: Math.max(0, Math.trunc(Number(price) || 0)),
+    ah: 0,
+    ai: 0,
+  };
+}
+
+/** r=45 type=2「Market Mercenary」：其他玩家挂牌出租。 */
+export function listMarket(player, players = [], limit = 20) {
+  const me = String(player?.id ?? '');
+  return (players || [])
+    .filter(p => p && String(p.id) !== me && Number(p.id) > 0)
+    .sort((a, b) => (Number(b.level) || 1) - (Number(a.level) || 1))
+    .slice(0, limit)
+    .map(p => mercRowOf(p, Number(p.id) || 0, rentPriceOf(p)));
+}
+
+/** r=45 type=3「System mercenaries」：系统 NPC 佣兵。 */
+export function listSystem() {
+  return SYSTEM_MERCS.map(m => mercRowOf(m, m.ba, m.gold));
+}
+
+/** r=45 type=4：可供回收的已租佣兵（bg 菜单「Rent」→ xrecyclesoldier）。 */
+export function listRecycle(player) {
+  return listHired(player);
+}
+
+/** 生成一个新佣兵行（统一处理 eid / 过期时间）。 */
+function newMercenaryRow(player, base, { sid, rent, intro = '' }) {
+  const hired = listOf(player);
+  const ownerId = Number(player.id) || 0;
+  const used = new Set(hired.map(m => Number(m.eid)).filter(n => n > 0));
+  let eid = EID_BASE + ownerId * 10 + hired.length;
+  while (used.has(eid)) eid++;
+  const row = {
+    sid: String(sid),
+    eid,
+    name: String(base.name || ''),
+    level: Number(base.level) || 1,
+    klass: Number(base.klass) || 0,
+    race: Number(base.race) || 0,
+    gender: Number(base.gender) || 0,
+    face: Number(base.face) || 0,
+    bz: Number(base.bz) || 0,
+    bA: Number(base.bA) || 0,
+    by: Number(base.by) || 0,
+    hp: Number(base.hp) || 100,
+    maxHp: Math.max(Number(base.hp) || 100, Number(base.maxHp) || 100),
+    mp: Number(base.mp) || 0,
+    maxMp: Math.max(Number(base.mp) || 0, Number(base.maxMp) || 50),
+    skills: Array.isArray(base.skills) ? [...base.skills] : [],
+    rent: Number(rent) || 0,
+    intro: String(intro || '').slice(0, 40),
+    at: Date.now(),
+    expiresAt: Date.now() + RENT_MINUTES * 60_000,
+  };
+  hired.push(row);
+  return row;
+}
+
+/**
+ * xbuysoldier <ba>（bg 窗口「Hire」，bi.java:11634）：
+ *   ba >= SYSTEM_MERC_BASE → 系统佣兵，直接扣金币雇佣；
+ *   否则 ba = 玩家 pid，等价于 xrentplayer（默认技能/介绍，租金按等级）。
+ */
+export function buy(player, ba, players = []) {
+  if (!player) return { ok: false, reason: 'no_player' };
+  const id = Number(ba) || 0;
+  if (!id) return { ok: false, reason: 'bad_target' };
+  const hired = listOf(player);
+  if (hired.some(m => String(m.sid) === String(id))) return { ok: false, reason: 'already_hired' };
+  if (hired.length >= MAX_MERCENARIES) return { ok: false, reason: 'mercenary_full' };
+
+  if (id >= SYSTEM_MERC_BASE) {
+    const tpl = SYSTEM_MERCS.find(m => Number(m.ba) === id);
+    if (!tpl) return { ok: false, reason: 'unknown_merc', ba: id };
+    const cost = Math.max(1, Math.trunc(Number(tpl.gold) || 0));
+    const paid = economy.spendGold(player, cost, { reason: 'buy_mercenary', ref: `merc:sys:${id}:${Date.now()}` });
+    if (!paid.ok) return { ok: false, reason: paid.reason || 'insufficient_gold', cost };
+    const row = newMercenaryRow(player, tpl, {
+      sid: `sys:${id}`, rent: cost, intro: '系统佣兵',
+      skills: [],
+    });
+    return {
+      ok: true, system: true, ba: id, sid: row.sid, eid: row.eid,
+      cost, gold: economy.goldOf(player), hire: 'hire',
+      mercenaries: listHired(player),
+    };
+  }
+
+  const target = (players || []).find(p => Number(p.id) === id) || null;
+  if (!target) return { ok: false, reason: 'target_missing', ba: id };
+  return rent(player, target, []);
+}
+
+/** xrecyclesoldier <ba>（bg 菜单「Rent」，bi.java:9527）：退还 50% 租金并解雇。 */
+export function recycle(player, ba) {
+  if (!player) return { ok: false, reason: 'no_player' };
+  const key = String(ba ?? '');
+  const hired = listOf(player);
+  const row = hired.find(m => String(m.sid) === key || String(m.eid) === key) || null;
+  if (!row) return { ok: false, reason: 'not_hired', ba: key };
+  const refund = recycleRefundOf(row);
+  player.mercenaries = hired.filter(m => m !== row);
+  economy.grantGold(player, refund, { reason: 'recycle_mercenary', ref: `merc:recycle:${key}:${Date.now()}` });
+  return {
+    ok: true, ba: key, sid: String(row.sid), refund,
+    gold: economy.goldOf(player), mercenaries: listHired(player),
+  };
 }
 
 /** r=46 type=1：候选角色（窗口 g 的角色选择子菜单）。 */

@@ -42,7 +42,7 @@ import {
   handleNationText, handleNationInfo, handleAttributes, handleTextMessage,
   handleSkillDetail, handleItemDetail, handleCommandResult, handleAuction, handleGem,
   handleShopEnter, handleShopLeave, handleMapUpdate, handleStall, handleItemUse, handleSkillOp,
-  handleRank48, handleArenaInfo, handleArenaDetail, handleRank52, handleBattleAction,
+  handleRank48, handleHomeWarehouse, handleArenaDetail, handleRank52, handleBattleAction,
   handleZoneLogin, handleRemovePlayer, handleCaptcha, handlePetCombine, handleSkillInfo, handleSessionCheck,
   handleBattleStart, handleVersionCheck, handleAccountOp, handleMapSwitch, handleMarriage, handleBattleEnd,
   accounts } from './handlers.js';
@@ -149,7 +149,7 @@ register('r77', handleStall);        // 摆摊发布（ai.l(byte[]) @ ai.java:45
 register('r81', handleItemUse);       // 物品使用结果（ai.u @ ai.java:4185）
 register('r92', handleSkillOp);       // 寄售/购买确认（ai.k @ ai.java:6333；技能不走这里）
 register('r48', handleRank48);        // 排行对列表（ai.i @ ai.java:2433）
-register('r49', handleArenaInfo);     // 竞技场信息（ai.n @ ai.java:3006）
+register('r49', handleHomeWarehouse); // 家园仓库（ai.n @ ai.java:3006；bi.java:9018）
 register('r51', handleArenaDetail);   // 竞技场详情（ai.m @ ai.java:2976）
 register('r52', handleRank52);        // 排行列表（ai.l @ ai.java:2951）
 register('r30', handleBattleAction);  // 战斗动作（ai.m(byte[]) @ ai.java:4835）
