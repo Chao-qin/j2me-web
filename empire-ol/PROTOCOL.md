@@ -3413,3 +3413,29 @@ matchOrderWithListing(buyer, seller, listing, order):
   - 13 个构造器 200 行输出 === 127 行输出且 count=127；
   - 怪物组/定义 300 → 255、ba 嵌套动作 300 → 255。
 - 全量 **828 条（827 通过 + 1 PG 跳过，0 失败）**。
+
+## 八十八、r=79 技能详情字段语义修正 + r=93 核对
+
+### r=79（`ai.c(byte[],Vector,StringBuffer) @ ai.java:2824`，窗口 cm）
+- 解析：`bz + u8 w(丢弃) + i32 x/y/z`；`cm.a(bz) @ cm.java:380-450` 显示：
+  - `b` = 当前技能等级（0 → 未学习，`av.d(1169)`）；
+  - `g` > 0 → `av.d(av.A[g])` 职业限制；
+  - `h` = 需求角色等级（"Character level required"）；
+  - `o/x/y/z` = 费用(技能点/金币/银币/铜币)（`bz.a(bx)` + `av.d(244-247)`）；
+  - `q/r/s`、`t/u/v` = 两条效果（`av.d(279)`）。
+- 旧映射把 `attackType→b`、`powerValue1→g`、`power2→h`、`useMP→o`：
+  - 等级/费用/需求等级全错；
+  - `g` 可能超出 `av.A` 长度 → 技能窗 ArrayIndexOutOfBounds。
+- 修复：
+  - `b = owned.level（未学 0）`；
+  - `g = 0`（无职业限制）；
+  - `h = reqLevel`；
+  - `o = upgradeCost ?? cost ?? 1`，`x/y/z = 0`（本实现不收金银铜）；
+  - `q/r = power1/powerValue1`、`t/u = power2/powerValue2`、`s/v = -1`。
+- 测试：`skill-detail.test.js` 2 条（已学 b=level、未学 b=0；费用/需求等级/效果逐字段）。
+
+### r=93（`ai.a(Vector,byte[]) @ ai.java:6377`）
+- 每行：`bu + i32 ae + UTF(丢弃) + u8 aa + i32 ab/ac/ad`；
+- 服务端映射：`ae = 挂单 id（r94 的 mid）`、`aa = 数量`、`ab = 价格(金)`、`ac/ad = 0`；
+- 解析器逐字段一致，未发现错位；`aa` 是 readByte，当前寄售数量在 u8 范围内。
+- 全量 **830 条（829 通过 + 1 PG 跳过，0 失败）**。
