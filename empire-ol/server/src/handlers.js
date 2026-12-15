@@ -4139,12 +4139,13 @@ export function handleNationText(params = {}) {
 
   if (!nation) return nationTextResponse(m?.nationLines || []);
   const leader = accounts.findPlayer(nation.leaderPid);
+  const taxPct = Math.round((Number(nation.taxRate) || 0) * 100);
   return nationTextResponse([
     nation.name,
     leader?.name ? `首领：${leader.name}` : '暂无首领',
     `成员：${nation.members.length}`,
-    '',
-    '',
+    `公告：${nation.message || '无'}`,
+    `税率：${taxPct}%  入境费：${Math.trunc(Number(nation.enterFee) || 0)}`,
   ]);
 }
 

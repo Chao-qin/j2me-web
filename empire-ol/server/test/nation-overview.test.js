@@ -62,3 +62,26 @@ test('r=83 mode=1 无国家：a=0 且只发 8 字节', () => {
   assert.equal(b.length, 8);
   assert.equal(b.readInt32BE(4), 0);
 });
+test('r=83 mode=3 国家文本：5 行都有内容（公告/税率/入境费不再空）', () => {
+  const king = newPlayer('txt');
+  const created = social.createNation(king, `文本国${Date.now()}`);
+  assert.equal(created.ok, true);
+  social.setNationMessage(king, '文本公告');
+  social.setNationEnterFee(king, 321);
+  social.setNationTax(king, 0.05);
+  const b = handleNationText({ pid: String(king.id), type: '3' });
+  assert.equal(b[0], 83);
+  assert.equal(b[1], 3);
+  // 5 个 UTF 依次读
+  let p = 4; const lines = [];
+  for (let i = 0; i < 5; i++) {
+    const n = b.readUInt16BE(p); p += 2;
+    lines.push(b.subarray(p, p + n).toString('utf8')); p += n;
+  }
+  assert.equal(lines[0], created.nation.name);
+  assert.ok(lines[1].includes(king.name));
+  assert.ok(lines[2].includes('1'));
+  assert.equal(lines[3], '公告：文本公告');
+  assert.ok(lines[4].includes('5%') && lines[4].includes('321'));
+  assert.equal(p, b.length);
+});
