@@ -153,3 +153,42 @@ test('bvEntity 尾部固定两个 0 计数，避免客户端 EOF', () => {
   assert.equal(got.consumed, 5 + raw.length);
   assert.deepEqual(got.rows[0].skills, []);
 });
+test('r=45 行带 bz[] 技能：cp(191) 技能页不再恒显示 Unskilled', () => {
+  const b = bvListResponse(45, [{
+    id: 88, name: '带技能佣兵', level: 9,
+    skills: [
+      // 4=治疗术 heal → cp 按 c==2 当被动显示（cp.java:846-851）
+      { a: 4, b: 2, c: 2, d: '治疗术', e: '恢复生命' },
+      // 1=基础剑术 attack → cp 按 c==3 当主动显示（cp.java:852-857）
+      { a: 1, b: 3, c: 3, d: '基础剑术', e: '近战攻击' },
+    ],
+  }]);
+  const got = parseR45(b);
+  assert.equal(got.consumed, b.length, '带技能行也必须恰好消费完');
+  assert.equal(got.rows[0].skills.length, 2);
+  assert.deepEqual(
+    got.rows[0].skills.map(s => [s.a, s.b, s.c, s.d]),
+    [[4, 2, 2, '治疗术'], [1, 3, 3, '基础剑术']],
+  );
+  assert.deepEqual(got.rows[0].aq, [], 'aq 仍为空（窗口 191 不读）');
+});
+
+test('租佣兵时把客户端 sk1/lv1/sk2/lv2 存进 r=45 技能行', () => {
+  const a = newPlayer('merc-sk-a');
+  const b = newPlayer('merc-sk-b');
+  playerFor(b.id, world.getMap(1));
+  grantGold(a, 5000, { reason: 'test' });
+  const deps = { resolvePlayer: id => accounts.findPlayer(id), players: accounts.state.players || [] };
+  // bi.java:11555：xrentplayer <sid> <sk1> <lv1> <sk2> <lv2> <金> <银> <铜> <介绍>
+  const hire = dispatchXCommand(a, `xrentplayer ${b.id} 4 2 1 3 500 0 0 hi`, deps);
+  assert.equal(hire.result.ok, true, JSON.stringify(hire.result));
+
+  const buf = handleMercenary({ r: '45', type: '1', pid: String(a.id), map: '1' });
+  const got = parseR45(buf);
+  assert.equal(got.consumed, buf.length);
+  const row = got.rows[0];
+  assert.deepEqual(row.skills.map(s => [s.a, s.b, s.c, s.d]), [
+    [4, 2, 2, '治疗术'],   // heal → c=2
+    [1, 3, 3, '基础剑术'], // attack → c=3
+  ]);
+});

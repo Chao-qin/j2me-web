@@ -59,6 +59,27 @@ export function rentPriceOf(target) {
   return Math.max(500, lv * 50);
 }
 
+/**
+ * 技能 id/等级 → r=45 行 bz[]（ai.q @ ai.java:3541）。
+ * 客户端窗口 190/bg 的「查看」→ cp(191) 用 c==2 被动 / c==3 主动显示名称+等级
+ * （cp.java:843-855）；字段与 r=46 type=2 的 bz 行一致。
+ */
+function skillRecords(ids = [], levels = []) {
+  return (Array.isArray(ids) ? ids : []).slice(0, 6).map((id, i) => {
+    const def = skills.skillDef(Number(id)) || {};
+    return {
+      a: Number(id) || 0,
+      b: Number((levels || [])[i]) || 1,
+      c: def.kind === 'heal' ? 2 : 3,   // 2=被动/治疗，3=主动（与 detail 同口径）
+      d: String(def.name || `技能${id}`),
+      e: String(def.desc || ''),
+      l: Number(def.attackType) || 1,
+      p: Number(def.useMP) || 0,
+      n: 11,
+    };
+  }).filter(r => r.a > 0);
+}
+
 /** r=45 type=1：我的佣兵（窗口 e，bv 行）。 */
 export function listHired(player) {
   return listOf(player).map(m => ({
@@ -84,6 +105,8 @@ export function listHired(player) {
     ag: recycleRefundOf(m),
     ah: 0,
     ai: 0,
+    // cp(191) 技能页：c==2 被动 / c==3 主动
+    skills: skillRecords(m.skills, m.skillLevels),
   }));
 }
 
@@ -103,6 +126,7 @@ export const SYSTEM_MERCS = Object.freeze([
 ]);
 
 function mercRowOf(row, ba, price) {
+  const learned = skills.learnedOf(row);   // 玩家角色才有技能；系统模板为空
   return {
     // bg 窗口只读 bk（丢弃）+ ba + bl + aj/ag/ah/ai（比价与排序）
     id: Number(ba) || 0,
@@ -120,6 +144,7 @@ function mercRowOf(row, ba, price) {
     ag: Math.max(0, Math.trunc(Number(price) || 0)),
     ah: 0,
     ai: 0,
+    skills: skillRecords(learned.map(s => s.id), learned.map(s => s.level)),
   };
 }
 
@@ -167,6 +192,7 @@ function newMercenaryRow(player, base, { sid, rent, intro = '' }) {
     mp: Number(base.mp) || 0,
     maxMp: Math.max(Number(base.mp) || 0, Number(base.maxMp) || 50),
     skills: Array.isArray(base.skills) ? [...base.skills] : [],
+    skillLevels: Array.isArray(base.skillLevels) ? [...base.skillLevels] : [],
     rent: Number(rent) || 0,
     intro: String(intro || '').slice(0, 40),
     at: Date.now(),
@@ -292,8 +318,12 @@ export function rent(player, target, args = []) {
 
   const sk1 = Number(args[1]) || 0;
   const sk2 = Number(args[3]) || 0;
-  const picked = [sk1, sk2].filter(id => id > 0);
-  const learned = skills.learnedOf(target).map(s => Number(s.id)).filter(Boolean);
+  // ★ 客户端 `xrentplayer <sid> <sk1> <lv1> <sk2> <lv2> <金>...`（bi.java:11555），
+  //   旧实现只存 id、丢掉 lv，cp(191) 技能页只能显示 1 级。
+  const picked = [];
+  if (sk1 > 0) picked.push({ id: sk1, level: Math.max(1, Number(args[2]) || 1) });
+  if (sk2 > 0) picked.push({ id: sk2, level: Math.max(1, Number(args[4]) || 1) });
+  const learned = skills.learnedOf(target);
   const ownerId = Number(player.id) || 0;
   const used = new Set(hired.map(m => Number(m.eid)).filter(n => n > 0));
   let eid = EID_BASE + ownerId * 10 + hired.length;
@@ -315,7 +345,8 @@ export function rent(player, target, args = []) {
     maxHp: Math.max(Number(target.hp) || 100, Number(target.maxHp) || 100),
     mp: Number(target.mp) || 0,
     maxMp: Math.max(Number(target.mp) || 0, Number(target.maxMp) || 50),
-    skills: picked.length ? picked : learned.slice(0, 2),
+    skills: (picked.length ? picked : learned.slice(0, 2)).map(s => Number(s.id) || 0),
+    skillLevels: (picked.length ? picked : learned.slice(0, 2)).map(s => Number(s.level) || 1),
     rent: cost,
     intro: String(args[8] || '').slice(0, 40),
     at: Date.now(),
@@ -377,7 +408,9 @@ export function battleAllies(player) {
       maxHp: Math.max(1, Number(m.maxHp) || level * 30),
       mp: Number(m.mp) || 0,
       maxMp: Math.max(1, Number(m.maxMp) || 50),
-      skills: (m.skills || []).map(id => ({ id: Number(id) || 0, level: 1 })).filter(x => x.id),
+      skills: (m.skills || []).map((id, i) => ({
+        id: Number(id) || 0, level: Math.max(1, Number((m.skillLevels || [])[i]) || 1),
+      })).filter(x => x.id),
       slot: 15,
     };
   });

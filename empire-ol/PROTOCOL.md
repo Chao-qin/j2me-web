@@ -3144,3 +3144,27 @@ matchOrderWithListing(buyer, seller, listing, order):
 - 说明：反编译里没有 `xrelationdel` / 仇人添加的第二处构造，
   这两个入口目前只有手工命令/接口，不存在未接的客户端请求。
 - 测试：`relations.test.js` 增至 3 条；全量 **805 条（804 通过 + 1 PG 跳过，0 失败）**。
+
+## 七十六、r=45 行 bz[] 技能数组（cp(191) 技能页）
+
+- 解析器 `ai.a(DataInputStream,Vector)`（ai.java:2281-2343）在 `ak` + 丢弃 i32 后读：
+  - `u8 nSkills` + n×`bz`（ai.q @ ai.java:3541）
+  - `u8 nAq` + n×`i32`（buff 槽）
+- 客户端窗口 190（我的佣兵）与 bg 窗口（r=45 type=2/3/4）的「查看」
+  → `new cp(191, bv)`（bi.java:11348 / 9515）；
+  `cp.a(boolean) @ cp.java:843-862` 读取 `f.bQ`：
+  - `c==2` → 被动/治疗技能：名称 + 等级 + 「级」
+  - `c==3` → 主动技能：名称 + 等级 + 「级」
+  - 否则显示 `Unskilled`
+- 旧 `bvEntity` 固定 `u8(0)` → 窗口 191 两个技能位**永远显示 Unskilled**。
+- 修复：
+  - `bvEntity` 下发 `e.skills`（bz 行，最多 6 条），`aq` 仍发 0；
+  - `mercenary.listHired / listRecycle` 行带 `skills`；
+  - `mercRowOf`（市场/系统）用 `skills.learnedOf` 生成技能行；
+  - `xrentplayer <sid> <sk1> <lv1> <sk2> <lv2>…` 的 **等级参数不再丢弃**，
+    存进 `skillLevels`，战斗单位与 cp 技能页按该等级显示。
+- `aq[]` 是战斗 HUD 的 buff 槽，窗口 191 不读取；`i..r` 等属性字段依赖
+  装备容器 `bN`/基值 `D`，r=45 行没有该容器，客户端可算出的部分为 0，
+  没有证据要求这行承载特定属性值，故保持 0。
+- 测试：`r45-mercenary.test.js` 增至 6 条（技能行/等级持久化）；
+  全量 **807 条（806 通过 + 1 PG 跳过，0 失败）**。

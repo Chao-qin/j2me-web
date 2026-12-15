@@ -1,5 +1,14 @@
 # 烬野 / Emberwild 逆向复活进度
 
+## 最新进展（2026-12-15 续 42：r=45 技能行）
+
+- r=45 bv 行不再恒发 0 条技能；cp(191) 技能页显示真实名称/等级。
+- xrentplayer 的 lv1/lv2 参数不再丢弃，战斗与技能页按等级显示。
+- 单测 r45-mercenary 6 条；全量 807 条（806 通过 + 1 PG 跳过）。
+
+---
+
+
 ## 最新进展（2026-12-15 续 41：xrelationadd friendID）
 
 - 客户端发的是 `xrelationadd friendID <pid>`，旧实现只认 friend/enemy → 加好友必然失败。
