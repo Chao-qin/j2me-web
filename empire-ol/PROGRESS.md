@@ -9,7 +9,9 @@
 - 农场点受控发放 farm.grantPoints + /api/admin/farm/points，守卫雇佣/升级
   可走真实命令，不再依赖测试直接写 points；
 - r=30/36 战斗记录 70/71 按客户端字段序加解码回归（含暴击位）；
-- 全量 926 条（925 通过 + 1 PG 跳过，0 失败）。
+- 全量 926 条（925 通过 + 1 PG 跳过，0 失败）；
+- HTTP 放行：农场守卫（发放 3000 点 → xfarmguarder 扣 1000，guard.type=1）、
+  世界状态 ce18 设置/清除、r=13 实体 Y/Z/aa/ac/ad/ae、解毒草清 debuff 全部实测通过。
 
 ---
 

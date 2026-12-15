@@ -5064,7 +5064,9 @@ r85 all  = [(24,bI=4), (1,bI=7)]；rank=7 = [(1,bI=7)]
 - 实现：
   - `server/src/worldStatus.js`：持久化 `player.worldStatus`，支持
     apply/clear/expire/queue/drain/entityFields；状态 1..127、时长 ≤1440 分钟。
-  - `ceStatusCommand`（protocol.js）严格按 case 18 字段；心跳块内按 ce.d 压缩。
+  - `ceStatusCommand`（protocol.js）严格按 case 18 字段，并返回 **ce.d 压缩流**
+    （`[l 4B][18][e][f][g][h][i16]`）；之前直接返回裸 12B 记录会被客户端
+    当成 `l=0x12000000`，HTTP 实测心跳里解不出 type18，已修正并加断言。
   - `playerEntity` 下发 Y/Z/aa/ac/ad/ae（不再恒 0）；到期自愈。
   - `pushWorldStatus` 把事件排队给同图所有玩家（含自己）。
   - 后台 `/api/admin/status`（apply/clear，写审计）；这是唯一写入源。
@@ -5080,3 +5082,14 @@ r85 all  = [(24,bI=4), (1,bI=7)]；rank=7 = [(1,bI=7)]
   （正数、100 万封顶、写审计），这样守卫/升级可直接从运营发放的点数走真实命令。
 - 测试：`farm-minigame.test.js`（发放/封顶/无农场/直接雇佣）、
   `liveopsApi.test.js`（权限/发放/负数拒绝/雇佣）。
+
+### 4. 放行验证（本线容器 http://127.0.0.1:18790）
+- 农场：`/api/admin/farm/points` +3000 → `r=12 msg=xfarmguarder 1`（UTF-16BE）
+  → `/api/admin/player?pid=24`：`points 6005→5005`、`guard.type=1/初级守卫`；
+- 世界状态：后台 apply buff `7/12/30`、debuff `8/3/10` →
+  - r=12 心跳：`{type:18,l:24,clear:0,kind:1,state:7,value:12,minutes:30}` 与
+    `{kind:2,state:8,value:3,minutes:10}`；
+  - r=13 玩家实体：`Y/Z/aa = 7/12/30`、`ac/ad/ae = 8/3/10`；
+  - 后台 clear → 心跳两条 `clear:1`（buff/debuff 各一）；
+- 解毒草：后台发 20004 → `r=81&item=20004` → `worldStatus.debuff=null`，
+  心跳收到 `clear:1,kind:2`。
