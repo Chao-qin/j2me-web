@@ -7,6 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ceMissionProgress, missionRow } from '../src/protocol.js';
+import { inflateQueue, decodeCommand } from '../src/commands.js';
 import { accounts, handleMap, handleHeartbeat, questWireRow } from '../src/handlers.js';
 import { world } from '../src/world.js';
 import * as quests from '../src/quests.js';
@@ -85,9 +86,11 @@ function commandsOf(buf) {
   const out = [];
   while (dis.p < 9 + total) {
     const len = dis.readUByte();
-    for (let off = 0; off + 12 <= len; off += 12) {
-      const c = dis.b.subarray(dis.p + off, dis.p + off + 12);
-      out.push({ type: c[0], l: c.readInt32BE(1), m: c.readInt32BE(5), e: c.readUInt8(9), i: c.readInt16BE(10) });
+    for (const cmd of inflateQueue(dis.b.subarray(dis.p, dis.p + len)).map(decodeCommand)) {
+      out.push({
+        type: cmd.type, l: cmd.fields.l,
+        m: cmd.fields.m, e: cmd.fields.e, i: cmd.fields.i,
+      });
     }
     dis.p += len;
   }

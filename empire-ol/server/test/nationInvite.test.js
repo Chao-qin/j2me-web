@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { accounts, playerFor, handleHeartbeat } from '../src/handlers.js';
 import { dispatchXCommand } from '../src/xcommands.js';
 import * as social from '../src/social.js';
-import { decodeCommandQueue } from '../src/commands.js';
+import { decodeCommandQueue, inflateQueue, decodeCommand } from '../src/commands.js';
 import { world } from '../src/world.js';
 import { packText } from '../src/protocol.js';
 import { pushNationInfo } from '../src/handlers.js';
@@ -42,11 +42,21 @@ test('邀请 → 心跳下发 ce41 → xcountryacceptinvite 入国', () => {
   handleHeartbeat({ pid: String(leader.id), map: '1', d: type41Hex(leader.id, target.id), t: '1' });
 
   // 被邀请者下一次心跳的命令块里应有 ce type41
+  // 心跳结构：[12][i32 tick][i16 实体数][i16 blobLen] + (u8 len + cmd)*
   const hb = handleHeartbeat({ pid: String(target.id), map: '1', d: '', t: '2' });
-  const body = hb.subarray(4);
-  const at = body.indexOf(Buffer.from([41]));
-  assert.ok(at >= 0, '心跳命令块包含 ce type41');
-  assert.equal(body.readInt32BE(at - 4), Number(leader.id), '共享 l = 邀请者 pid');
+  const blobLen = hb.readInt16BE(7);
+  let qp = 9;
+  const cmds = [];
+  while (qp < 9 + blobLen) {
+    const len = hb[qp];
+    const chunk = hb.subarray(qp + 1, qp + 1 + len);
+    cmds.push(...inflateQueue(chunk).map(decodeCommand));
+    qp += 1 + len;
+  }
+  const cmd41 = cmds.find(c => c.type === 41);
+  assert.ok(cmd41, '心跳命令块包含 ce type41');
+  assert.equal(cmd41.fields.l, Number(leader.id), '共享 l = 邀请者 pid');
+  assert.equal(cmd41.fields.m, Number(target.id), 'm = 被邀请者 pid');
   // ★ 客户端请求列表窗口是死代码（q() 无调用点），必须同时在心跳尾部
   //   发聊天通知，告诉玩家用客户端命令接受。
   assert.ok(hb.includes(packText(`xi ${leader.id}`)), '心跳尾部带短命令接受提示');

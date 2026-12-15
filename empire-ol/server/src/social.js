@@ -1796,7 +1796,7 @@ export function applyNation(player, nationId) {
   return { ok: true, pending: true, nationId: n.id };
 }
 
-export function approveNation(player, nationId, targetPid) {
+export function approveNation(player, nationId, targetPid, { targetPlayer = null } = {}) {
   const n = liveops.state.nations[String(nationId)];
   if (!n) return { ok: false, reason: 'not_found' };
   const rank = n.memberRanks?.[String(player.id)] || (String(n.leaderPid) === String(player.id) ? 'leader' : null);
@@ -1807,8 +1807,12 @@ export function approveNation(player, nationId, targetPid) {
   if (!n.members.includes(id)) n.members.push(id);
   n.memberRanks ||= {};
   n.memberRanks[id] = 'member';
+  // ★ 通过申请后必须把新国家 id 写回**申请人**的角色对象：
+  //   客户端 r=85「批准申请」只发 `xcountryaccept <pid>`（bi.java:17896-17905），
+  //   服务端若不回写，申请人仍是 nationId=null，r=83/85 会当成「无国家」。
+  if (targetPlayer && typeof targetPlayer === 'object') targetPlayer.nationId = n.id;
   liveops.save();
-  return { ok: true, nation: n };
+  return { ok: true, nation: n, targetPid: id };
 }
 
 export function joinNation(player, nationId, { force = false } = {}) {

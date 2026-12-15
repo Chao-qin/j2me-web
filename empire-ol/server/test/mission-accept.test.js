@@ -9,6 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { missionRow, missionSegment, ceMissionCommand } from '../src/protocol.js';
+import { inflateQueue, decodeCommand } from '../src/commands.js';
 import { accounts, handleMap, handleHeartbeat } from '../src/handlers.js';
 import { world } from '../src/world.js';
 import * as quests from '../src/quests.js';
@@ -89,8 +90,8 @@ function heartbeatCommands(buf) {
   const cmds = [];
   while (dis.p < 9 + total) {
     const blockLen = dis.readUByte();
-    for (let off = 0; off + 12 <= blockLen; off += 12) {
-      cmds.push(parseCe12(dis.b.subarray(dis.p + off, dis.p + off + 12)));
+    for (const cmd of inflateQueue(dis.b.subarray(dis.p, dis.p + blockLen)).map(decodeCommand)) {
+      cmds.push({ type: cmd.type, l: cmd.fields.l, m: cmd.fields.m, e: cmd.fields.e, i: cmd.fields.i });
     }
     dis.p += blockLen;
   }

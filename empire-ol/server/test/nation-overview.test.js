@@ -7,6 +7,7 @@ import * as social from '../src/social.js';
 import * as wedding from '../src/wedding.js';
 import { sessions } from '../src/sessions.js';
 import { addStats } from '../src/playerStats.js';
+import { dispatchXCommand } from '../src/xcommands.js';
 
 class DIS {
   constructor(b) { this.b = b; this.p = 0; }
@@ -209,6 +210,43 @@ test('r=83 mode1 战争状态：l>0、敌对国名、攻/守角色 m/n', () => {
   assert.equal(ob.n, 1, '守方 n=1 → 应战');
   assert.equal(ob.o, na.nation.name);
   social.settleWar(w.war.id, nb.nation.id);   // 清理：避免影响其它 r=27 无战争用例
+});
+
+test('xcountryaccept：批准后申请人 bI 7→1 且 nationId 回写（r=85 立刻可见）', () => {
+  const king = newPlayer('acc-k');
+  const applicant = newPlayer('acc-u');
+  const created = social.createNation(king, `批准国${Date.now()}`, { joinMode: 'approval' });
+  assert.equal(created.ok, true, JSON.stringify(created));
+  assert.equal(social.applyNation(applicant, created.nation.id).ok, true);
+  assert.equal(applicant.nationId ?? null, null, '申请阶段还没有国家');
+
+  const r = dispatchXCommand(king, `xcountryaccept ${applicant.id}`, {
+    resolvePlayer: id => accounts.findPlayer(String(id)),
+    players: accounts.state.players || [],
+  });
+  assert.equal(r.handled, true);
+  assert.equal(r.result.ok, true, JSON.stringify(r.result));
+  assert.equal(applicant.nationId, created.nation.id, 'nationId 回写到申请人');
+  assert.equal(social.nationOf(applicant).id, created.nation.id);
+
+  const parse85 = (pid, rank) => {
+    const b = handleNation({ pid: String(pid), rank: String(rank), level: '0' });
+    const count = b.readInt16BE(1);
+    let p = 3 + 4;
+    const rows = [];
+    for (let i = 0; i < count; i += 1) {
+      const id = b.readInt32BE(p); p += 4;
+      const len = b.readUInt16BE(p); p += 2;
+      const name = b.subarray(p, p + len).toString('utf8'); p += len;
+      rows.push({ id, name, bI: b[p + 2] });
+      p += 4;
+    }
+    return rows;
+  };
+  const all = parse85(king.id, 0);
+  assert.equal(all.find(x => x.id === Number(applicant.id)).bI, 1, '批准后 bI=1');
+  assert.deepEqual(parse85(king.id, 7), [], '申请人队列清空');
+  assert.equal(parse85(applicant.id, 0).length, 2, '申请人自己也能查看国家成员');
 });
 
 test('bit9 实体带真实国家 id/名称/官阶/称号，不再读空字段', async () => {
