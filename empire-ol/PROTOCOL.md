@@ -5336,3 +5336,28 @@ PNG 签名/IHDR 校验通过就原样下发；否则回退生成的 720×480/24�
 
 ### 4. 测试
 - 全量 **936 条（935 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百四十八、原版资产考古结论（用户选择：无原件继续尽力考古）
+
+### 1. 本地包
+- J2ME jar 全部 PNG 最大 130×130（`BG.png`），没有世界地图大图；
+- APK 壳资源只有 `assets/ani` 与 `frames/ani`（196 帧动画），无地图素材；
+- `apk/classes.dex` 原服地址：`acc1.lakoo.net:8081`（DNS sinkhole 198.18.2.197，
+  连接超时）、`fooapp.com/empire/library`（404）。
+
+### 2. 公开渠道
+- GitHub code search 唯一字符串 `xfarmguarder` / `xcountryacceptinvite` /
+  `"r=83&type="` 均 0 命中；
+- Web 搜索只有官方宣传、Gamezebo 新手攻略、APK 下载页，无服务端文件；
+- Internet Archive CDX 请求超时（网络不可达）。
+
+### 3. 结论
+原版服务端/世界地图素材在本地与公开渠道均不可得。当前保留：
+- r=83 level/rep：持久化 + `/api/admin/nation/meta`（可用原服 DB/抓包填入真实值）；
+- r=90：生成 PNG，支持 `EMPIRE_WORLD_MAP_PNG/ICON_PNG` 注入原版素材；
+- 竞拍：客户端无竞价请求，按「出价即付税、超价连税退」实现。
+详见 `ARCHAEOLOGY.md`。
+
+### 4. 机器校验
+- 936 条测试（935 通过 + 1 PG 跳过）；
+- `client-evidence-audit` 3 条、`route-coverage` 2 条、`world-map-image` 2 条全过。
