@@ -1404,9 +1404,19 @@ test('r90 世界地图列表 + 选图挂起（ai.b @ ai.java:1770）', () => {
   const n = b.readUInt8(p++);
   assert.ok(n >= 1, '至少返回一张地图');
   for (let i = 0; i < n; i++) {
-    p += 2;                                  // aj.c 地图 id
-    const len = b.readUInt16BE(p); p += 2 + len;  // aj.g 名称
-    p += 2 + 2 + 1 + 1 + 1 + 1;              // e f + 2 个未用 + h i
+    const id = b.readInt16BE(p); p += 2;     // aj.c 地图 id
+    const len = b.readUInt16BE(p); p += 2;
+    const name = b.subarray(p, p + len).toString('utf8'); p += len;  // aj.g
+    const e = b.readInt16BE(p); const f = b.readInt16BE(p + 2); p += 4;
+    p += 2;                                   // 2 个未用字节
+    const h = b.readUInt8(p++); const iv = b.readUInt8(p++);
+    // aj.e/f = 节点坐标、h/i = 等级区间，必须来自内容 map.world
+    const m = world.getMap(id);
+    assert.equal(name, m.name);
+    assert.equal(e, Number(m.mapX ?? 0), `map ${id} 节点 x`);
+    assert.equal(f, Number(m.mapY ?? 0), `map ${id} 节点 y`);
+    assert.equal(h, Number(m.levelMin ?? 0), `map ${id} levelMin`);
+    assert.equal(iv, Number(m.levelMax ?? 0), `map ${id} levelMax`);
   }
   assert.equal(b.readInt16BE(p), 0); p += 2; // ai.s：short[][] 条数
   assert.equal(b.readUInt8(p), 0); p += 1;   // 无附加图片
