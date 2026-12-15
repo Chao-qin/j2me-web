@@ -7,6 +7,7 @@ import * as arena from '../src/arena.js';
 import { accounts, handleHeartbeat } from '../src/handlers.js';
 import { sessions } from '../src/sessions.js';
 import { dispatchXCommand } from '../src/xcommands.js';
+import { decodeCommandQueue } from '../src/commands.js';
 
 let seq = 0;
 function newPlayer(prefix) {
@@ -212,4 +213,21 @@ test('队伍接受：pid 低字节 >=0x80（f 读成负数）仍应识别', () =
   // e!=0 仍拒绝；l!=m 仍拒绝
   assert.equal(team.isAcceptCommand({ type: 4, l: 385, fields: { m: 385, e: 1, f: -127 } }), false);
   assert.equal(team.isAcceptCommand({ type: 4, l: 386, fields: { m: 385, e: 0, f: -127 } }), false);
+});
+
+test('ce40/41/50 高 pid（低字节>=0x80）：m/i 不截断', () => {
+  // 385 = 0x181，低字节 0x81；m/i 是完整 i32/i16，不能被 readInt8 截断。
+  const q41 = decodeCommandQueue(socialHex(41, 385, 386)).commands[0];
+  assert.equal(q41.l, 385);
+  assert.equal(q41.fields.m, 386, '国家邀请 m = 完整 pid');
+
+  const q40 = decodeCommandQueue(socialHex(40, 385, 386)).commands[0];
+  assert.equal(q40.l, 385);
+  assert.equal(q40.fields.m, 386, '比武邀请 m = 完整 pid');
+
+  // ce50 接受比武：i=-3 是 short，m 是完整 pid
+  const q50 = decodeCommandQueue(socialHex(50, 386, 385, [0, 0xff, 0xfd])).commands[0];
+  assert.equal(q50.l, 386);
+  assert.equal(q50.fields.m, 385);
+  assert.equal(q50.fields.i, -3, '比武接受标记仍是 -3');
 });
