@@ -103,3 +103,13 @@ test('xfarm* 命令：upgrade/guarder/steal 走聊天命令通道', () => {
   thief.farmVisitOwner = 0;
   assert.equal(dispatchXCommand(thief, 'xfarmsteal 1', deps()).result.reason, 'no_farm_visit');
 });
+
+test('r=105 status=3 详情：i/k 是当前产物，不再 No props', () => {
+  const p = newPlayer('detail');
+  assert.equal(farm.produce(p, 0, { workers: 1 }).ok, true);
+  const row = farm.detailRow(p.farm, 0);
+  assert.equal(row.i, 20002, '池塘产物 defId');
+  assert.equal(row.k, '凝神丹', '产物名');
+  assert.equal(row.j, 0);
+  assert.equal(row.l, '');
+});

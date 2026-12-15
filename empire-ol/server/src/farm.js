@@ -165,12 +165,14 @@ export function detailRow(farm, slot) {
   if (!b) return null;
   const kind = KIND[b.kind] || KIND[4];
   const growing = b.state === 'growing';
+  const product = b.product || { ...kind.product, count: 1 };
   return {
     c: b.kind, b: b.level, a: b.slot,
     g: growing ? 1 : 0,
     h: Math.max(1, Number(b.workers) || 1),
-    i: 0, j: 0,
-    k: '', l: '',
+    // bn.java:222-227：a.i>0 时显示 a.k（产物名），a.j>0 时显示 a.l（第二产物）。
+    i: Number(product.defId) || 0, j: 0,
+    k: product.name || '', l: '',
     o: farm.points || 0,
     seconds: remainingSeconds(b),
     f: kind.seconds,
