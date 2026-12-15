@@ -4151,3 +4151,49 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
 - `protocol.test.js`：好友甲 + 好友乙（在线）+ 路人丙，
   `type=1` 只回好友 1 行、`bM bit0=1`、字节完全消费；`type=2` 回黑名单 1 人；
 - 全量 **875 条（874 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百一十五、r=40 type=7 搜索条件位图 `f`
+
+### 证据
+- 请求 `ai.a(byte,byte,byte,byte,int) @ ai.java:1881-1884` 带
+  `&f=<n2>`；type=7（`av.d(149/150)` 快速/按条件搜索）的 `n2` 是
+  `av.a(byte[]) @ av.java:577-584` 把下拉框选择按位 OR 得到的位图；
+- 位表 `av.aL @ av.java:1681`，标签 `av.aK @ av.java:1679`：
+  | 组 | 选项 → 位 | 标签 |
+  |---|---|---|
+  | 0 | 在线 `0x100000` | `av.d(509)` 在线 |
+  | 1 | `0x2` / `0x1` | 无 / 有（语义未定） |
+  | 2 | 女 `0x8` / 男 `0x4` | `av.d(192/191)` |
+  | 3 | `<10` `0x10` / 10-20 `0x20` / 20-30 `0x40` / 30+ `0x80` | `av.d(193-196)` |
+  | 4 | Soldier `0x100` / Knight `0x200` / Wizard `0x400` / Hunter `0x800` / Shaman `0x1000` / Artificer `0x2000` | `av.A[1..6]` |
+  | 5 | `0x8000` / `0x4000` | 无 / 有（语义未定） |
+  | 6 | East `0x10000` / Nordic `0x20000` / Maya `0x40000` / Poseidon `0x80000` | `av.B[1..4]` |
+- 职业位与 `bx.bu` 同源：客户端用 `av.d(av.A[bx.bu])` 显示职业
+  （`bi.java:7632`），所以 `bx.bu = p.klass` = av.A 下标（1..6）。
+
+### 修复
+- `handleEquipment` type=7 解码 `f`：
+  - 在线位 → `sessions.isOnline`；
+  - 等级组 → `<10 / 10-20 / 20-30 / 30+`；
+  - 职业组 → `0x100..0x2000` 映射 `klass 1..6`；
+  - 其余组（性别、种族、无/有两组）**没有可证据化的字段映射**
+    （gender 0/1 与「男/女」、race 与 East/Nordic… 的对应关系未在客户端常量里给出），
+    保持不过滤并在此记录。
+
+### 测试 / HTTP
+- `protocol.test.js`：等级 35/12、职业 6/3、在线/离线组合，
+  `f=0x80` 命中 30+、`f=0x20` 命中 10-20、`f=0x2000` 命中工匠、
+  `f=0x100000|0x2000` 只回在线工匠；字节完全消费。
+- 全量 **876 条（875 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百一十六、r=55 / r=108 行尾核对（无缺口）
+
+- **r=55** 解析 `ai.C(byte[],Vector) @ ai.java:5561`：
+  `[55][i16 status][i16 n] + n×(i32 bk, UTF bl, i32 bz)`；
+  `rankRowsResponse` 正好发 `id / name / value`，与之一致
+  （客户端第二列 `bx2.bz` @ `bi.java:9813`）。
+- **r=108** 与 r=76 共用 `ai.d(byte[]) @ ai.java:4027`：
+  行 = `bu` + `aj(i16) ak(UTF) al(u8) am(i16) an(UTF) ao(u8)
+  ap(i16) aq(UTF) ar(u8) as/at/au(i32)`；
+  `merchantListResponse` 逐字段一致（`u8 u` / `u8 n` 也对齐）。
+  两者均无读取未接字段。
