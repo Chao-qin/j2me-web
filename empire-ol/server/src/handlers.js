@@ -1,6 +1,6 @@
 // 协议 handler 实现。每个 handler 的证据写在注释里，指向 decompiled/*.java 行号。
 // 原则：只返回源码证据支持的字节结构，不猜字段值。
-import { noticeSegment, loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, petFusionResponse, bvListResponse, simplePlayerListResponse, warListResponse, playerDetailListResponse, worldWarNationListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, rankRowsResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationBuildingResponse, nationInfoResponse, nationOverviewResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, homeWarehouseResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, mercenaryDetailResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse, packText, packFaceCoords, questFlagSegment, questListSegment, missionSegment, ceMissionCommand, ceMissionProgress, ceBagAdd, ceHandshakeCommand, cePositionCommand, heartbeatCommands, ceTeamInviteCommand, ceNationInviteCommand, ceDuelInviteCommand } from './protocol.js';
+import { noticeSegment, loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, petFusionResponse, bvListResponse, simplePlayerListResponse, warListResponse, playerDetailListResponse, worldWarNationListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, rankRowsResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationBuildingResponse, nationInfoResponse, nationOverviewResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, homeWarehouseResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, mercenaryDetailResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse, packText, packFaceCoords, questFlagSegment, questListSegment, missionSegment, ceMissionCommand, ceMissionProgress, ceBagAdd, compressCeRecord, ceHandshakeCommand, cePositionCommand, heartbeatCommands, ceTeamInviteCommand, ceNationInviteCommand, ceDuelInviteCommand } from './protocol.js';
 import gameStrings from './game-strings.json' with { type: 'json' };
 import { branding, applyBrandText } from './branding.js';
 import { AccountStore } from './accounts.js';
@@ -701,14 +701,16 @@ function noteBattleHandshake(pid, mapId, commands = []) {
 /** 待下发的任务命令（ce type12 / e=82 状态机 + e=99 进度增量），一次性消费。 */
 function missionChunks(pid) {
   const out = [];
-  for (const x of push.drainMissions(pid)) out.push(ceMissionCommand(pid, x.questId, x.mask));
-  for (const x of push.drainProgress(pid)) out.push(ceMissionProgress(pid, x.targetId, x.delta));
+  // ★ 这些 builder 返回 12 字节「记录」(type 在 [0])；心跳块 ce.a→ce.d 要先解压，
+  //   必须压成 [l 4B][type][fields 7B]，否则客户端把 type 当 l 的前 4 字节。
+  for (const x of push.drainMissions(pid)) out.push(compressCeRecord(ceMissionCommand(pid, x.questId, x.mask)));
+  for (const x of push.drainProgress(pid)) out.push(compressCeRecord(ceMissionProgress(pid, x.targetId, x.delta)));
   // 背包新增（ce type14/e=1）：f 是 i8，按 127 拆条
   for (const x of push.drainBagAdds(pid)) {
     let left = x.count;
     while (left > 0) {
       const step = Math.min(127, left);
-      out.push(ceBagAdd(pid, x.defId, step));
+      out.push(compressCeRecord(ceBagAdd(pid, x.defId, step)));
       left -= step;
     }
   }

@@ -175,7 +175,9 @@ export function dispatchXCommand(player, raw, deps = {}) {
     case 'xcountryaccept': {
       const n = nationOf(player);
       if (!n) { result = { ok: false, reason: 'not_in_nation' }; break; }
-      result = social.approveNation(player, n.id, num(args[0]));
+      const targetId = num(args[0]);
+      const target = deps.resolvePlayer ? deps.resolvePlayer(targetId) : null;
+      result = social.approveNation(player, n.id, targetId, { targetPlayer: target });
       break;
     }
     case 'xcountrykick':

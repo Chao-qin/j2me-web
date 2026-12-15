@@ -4882,3 +4882,71 @@ r85 all  = [(24,bI=4), (1,bI=7)]；rank=7 = [(1,bI=7)]
 - `nation-overview.test.js`：r=84 国家列表/战功、r=85 申请人 bI=7；
 - `e2e-flows.test.js` / `war-settle.test.js` 按 5% 规则更新；
 - 全量 **905 条（904 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百三十七、r=83 mode1 恒 0 字段逐个复核（客户端读取点 vs 数据源）
+
+`ai.a(byte[],bf) @ ai.java:4918` 的 mode1 字段，按 `bi.java:6650-6698`
+（窗口标题 `av.d(381)`）与 `ck.q` 标签顺序逐项核对：
+
+| stringArray | 标签 | bf 字段 | 服务端 | 结论 |
+|---|---|---|---|---|
+| 0 | Emperor | E | leaderName | ✔ |
+| 1 | National power | c(i16) | nationPower | ✔ |
+| 2 | National level | D(u8) | `n.level || 1` | **只读无源**：客户端显示，服务端没有国家升级/等级写入点（见下） |
+| 3 | Population | d(i32) | members.length | ✔ |
+| 4 | 国家公告 | k[0] | message | ✔ |
+| 5 | State of war | `bf.e()` | war 状态 | ✔ |
+| 6 | 国家创建时间 | `bf.f()` | createdAt(N) | ✔ |
+| 7 | Hostile | o | war.opponentName | ✔ |
+| 8 | National War Time | `bf.a()` | war.minutes(p) | ✔ |
+| 9 | National Front | q | battlefield | ✔ |
+| 10 | Tax rate | C | taxRate×100 | ✔ |
+| 11 | Entry fee | `bf.a(false,false)` = e/f/g | e=enterFee，f/g=0 | 客户端读三币；**只有 `xcountrymodify enterFee <金>` 一个输入**，银/铜无设置入口 → 0 |
+| 12-16 | General | F..J | officers[0..4] | ✔ |
+| 17 | 声望值 | t | `n.rep` | **只读无源**：客户端显示，服务端没有声望写入公式/入口 |
+| 18-20 | 国库金/银/铜 | u/v/w | treasury/silver/copper | ✔ |
+| 21-23 | 木材/铁矿/石材 | x/y/z | resources | ✔（贡献接口明确不支持资源，保持 0） |
+| 24 | Beat number | A | wins | ✔ |
+| 25 | Number of defeat | B | losses | ✔ |
+| 26 | Creator | K | leaderName | ✔（建国者=首任国王） |
+
+### 结论
+- **t（声望值）**：客户端有读取点，但全客户端没有声望公式/写入接口；
+  服务端 `n.rep` 也无写入点 → 保持 0，记录为无源。
+- **D（国家等级）**：客户端有读取点；`xcountryupgraderank` 改的是成员官阶，
+  `xcountrybuild/upgrade` 改建筑等级，没有任何「国家等级」升级动作 → 保持 1。
+- **e/f/g（入境费）**：三币一起显示；客户端命令只允许设置一个金额
+  （`xcountrymodify enterFee`），按金币解释，银/铜恒 0。
+- 其余字段均有真实来源；与 §106 的旧结论一致并补齐逐字段证据。
+
+## 一百三十八、心跳命令块压缩流修复 + xcountryaccept 回写国家
+
+### 1. 心跳命令块必须是 ce.d 压缩流（真实 bug）
+- 客户端 `ai.k @ ai.java:4432`：读 `[u8 12][i32 tick][bx[]][i16 len][bytes]`
+  → `ce.a(bytes)`；`ce.a @ ce.java:262-282` 对每个 `[u8 块长度]` 调 `ce.d`
+  解压（`ce.d @ ce.java:226`：4 字节共享 l + `[type][bytes5..11]`）。
+- 任务/背包 builder（`ceMissionCommand`/`ceMissionProgress`/`ceBagAdd`）返回的是
+  **12 字节记录**（type 在 [0]），旧实现直接塞进心跳 → 客户端把 type 当 l 高位，
+  任务接取/进度/加物品命令全部丢失。
+- 修复：新增 `compressCeRecord(record)`（ce.c 的 JS 实现），`missionChunks`
+  统一压缩后再拼块；type1/2 走 0xE0/0xF0|e 单字节。
+- 回归：`heartbeat-cmd-codec.test.js` 3 条（任务/进度/背包；裸记录对照；
+  type1/2 压缩），并把 mission/bag/nationInvite 测试改为按压缩流解码。
+- HTTP（重建后，pid 24）：
+  - 接任务 1005 → 下一次 r=12 解出 `{type:12,l:24,m:2,e:82,i:1005}`；
+  - 公会仓库存 2 取 1 → 下一次 r=12 解出 `{type:14,l:24,m:20001,e:1,f:1}`。
+
+### 2. xcountryaccept 批准后回写申请人 nationId
+- 客户端「批准申请」只发 `xcountryaccept <pid>`（bi.java:17896-17905）。
+- 旧 `social.approveNation` 只改 `nation.members/memberRanks`，**没有把
+  nationId 写回申请人角色** → 申请人 r=83/85 仍被当成「无国家」。
+- 修复：`approveNation(..., { targetPlayer })` 设置 `targetPlayer.nationId`；
+  `xcountryaccept` 用 deps.resolvePlayer 传入目标。
+- HTTP（pid 24 批准 pid 1）：
+  - r=85 `rank=7` → count 0（申请队列清空）；
+  - r=85 `rank=0` → `[(24,bI=4),(1,bI=1)]`；
+  - `/api/nations` 成员包含 `24,1`。
+
+### 3. r=83 mode1 字段复核
+见 §137：`t`（声望）、`D`（国家等级）为「客户端有读取点但无数据源」；
+`e/f/g`（入境费）只有 `enterFee` 一个设置入口，银/铜恒 0；其余字段均有来源。

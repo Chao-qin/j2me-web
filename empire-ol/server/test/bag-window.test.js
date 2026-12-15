@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cfListResponse, i16, buItem } from '../src/protocol.js';
+import { inflateQueue, decodeCommand } from '../src/commands.js';
 import { accounts, handleInventory, handleMap, handleHeartbeat, playerFor, cardBagRows } from '../src/handlers.js';
 import { world } from '../src/world.js';
 import * as items from '../src/items.js';
@@ -170,10 +171,13 @@ function cmdsOf(buf) {
   const out = [];
   while (p < 9 + total) {
     const len = buf.readUInt8(p);           // [u8 块长度]
-    const body = p + 1;                     // 块内容紧跟长度字节
-    for (let off = 0; off + 12 <= len; off += 12) {
-      const c = buf.subarray(body + off, body + off + 12);
-      out.push({ type: c[0], l: c.readInt32BE(1), m: c.readInt32BE(5), e: c.readUInt8(9), f: c.readInt8(10), g: c.readUInt8(11) });
+    const body = p + 1;                     // 块内容是 ce.d 压缩流
+    for (const cmd of inflateQueue(buf.subarray(body, body + len)).map(decodeCommand)) {
+      out.push({
+        type: cmd.type, l: cmd.fields.l,
+        m: cmd.fields.m, e: cmd.fields.e,
+        f: cmd.fields.f, g: cmd.fields.g,
+      });
     }
     p = body + len;
   }

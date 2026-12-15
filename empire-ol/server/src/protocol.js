@@ -241,9 +241,11 @@ export function ceHandshakeCommand(playerId = 1, groupId = 1, e = 2, m = 0) {
 
 /**
  * 心跳 + 任意条 ce 命令（type12 任务状态、type50 进场等）。
- * ★ 命令数据不是裸压缩流：ce.a(byte[]) 的格式是 `[u8 块长度][块内容]...`
- *   （ce.java:262-282），块内每 12 字节一条（ce.b(byte[12])）。
- *   少了这层长度前缀，首字节会被当成块长度 0 → 整批命令丢失。
+ * ★ ce.a(byte[])：`[u8 块长度][块内容]...`（ce.java:262-282），
+ *   块内容必须是 **ce.c 压缩流**（`ce.d` 解压：4 字节共享 l +
+ *   `[type][bytes5..11]`，或 type1/2 的 0xE0/0xF0|e 单字节）。
+ *   任务/背包 builder 返回的是 12 字节记录，必须经 `compressCeRecord` 再塞进来；
+ *   否则客户端把 type 当成 l 的高位 → 命令丢失/错位。
  */
 export function heartbeatCommands(tick, chunks = []) {
   const blob = Buffer.concat(chunks.map(c => Buffer.concat([u8(c.length), c])));
@@ -672,6 +674,27 @@ export function missionSegment(entities = []) {
  *   bit2(4)=az.c 清完成位 ; bit3(8)=标记完成/交付（az.b 置完成位 + ai.E(2)）
  * l 必须是客户端存在的实体（`ai.f(l)` 非空），一般填玩家自己 pid。
  */
+/**
+ * 12 字节 ce 记录 → 客户端 `ce.d(byte[])` 能解压的压缩流（ce.c @ ce.java:196）：
+ *   头 4 字节 = 记录 [1..4]（共享 l）；type 1/2 → 单字节 0xE0/0xF0|e；
+ *   其它 → [type] + 记录 [5..11]（共 8 字节）。
+ * ★ 心跳命令块 ce.a(byte[]) 会对每块调用 ce.d 解压（ce.java:262-282），
+ *   所以任务/背包这类「12 字节记录」必须先压成这个格式，直接塞记录会错位。
+ */
+export function compressCeRecord(record) {
+  const b = Buffer.isBuffer(record) ? record : Buffer.from(record || []);
+  if (b.length !== 12) throw new Error('compressCeRecord: need 12 bytes');
+  const type = b[0];
+  if (type === 1 || type === 2) {
+    return Buffer.from([b[1], b[2], b[3], b[4], (type === 1 ? 0xE0 : 0xF0) | (b[5] & 0x0f)]);
+  }
+  const out = Buffer.alloc(12);
+  b.copy(out, 0, 1, 5);      // l
+  out[4] = type;
+  b.copy(out, 5, 5, 12);     // 字段 7 字节
+  return out;
+}
+
 export function ceMissionCommand(entityId, questId, mask, e = 82) {
   return Buffer.concat([
     u8(12), i32(Number(entityId) | 0), i32(Number(mask) | 0),
