@@ -104,6 +104,21 @@ test('xfarm* 命令：upgrade/guarder/steal 走聊天命令通道', () => {
   assert.equal(dispatchXCommand(thief, 'xfarmsteal 1', deps()).result.reason, 'no_farm_visit');
 });
 
+test('r=105 status3：d（Harvest protection）=0，状态只编码 0/1', () => {
+  const p = newPlayer('prot');
+  assert.equal(farm.produce(p, 0, { workers: 1 }).ok, true);
+  const growing = farm.detailRow(p.farm, 0);
+  assert.equal(growing.g, 1, '生产中');
+  assert.equal(growing.d, 0, 'Harvest protection 无客户端数据源，保持 0');
+  assert.equal(growing.biE, 0);
+  assert.equal(growing.biHSeconds, 0);
+  p.farm.buildings[0].endAt = Date.now() - 1000;
+  assert.equal(farm.harvest(p, 0).ok, true);
+  const idle = farm.detailRow(p.farm, 0);
+  assert.equal(idle.g, 0, '空闲');
+  assert.equal(idle.d, 0);
+});
+
 test('r=105 status=3 详情：i/k 是当前产物，不再 No props', () => {
   const p = newPlayer('detail');
   assert.equal(farm.produce(p, 0, { workers: 1 }).ok, true);

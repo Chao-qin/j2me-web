@@ -48,7 +48,7 @@
 | r=93 搜索/分页 | `ai.a(Vector,byte[]) @ ai.java:6377` | type=1 我的寄售 / type=2 名称搜索 / type=3 四字节过滤；page×SIZE=30 分页；status 1/2 选窗口 |
 | r=94 拍卖动作 | `ai.q(byte[]) @ ai.java:6408` | op=1 买挂单 / op=2 撤挂单 / op=3 向求购单供货（cnt+背包槽，部分成交）/ op=4 撤销求购（回 n3）；`action` 1/2/3/4 与客户端文案一致（§134） |
 | r=95 拍卖/分页 | `ai.G @ ai.java:6458` | kind 0/1/2 三种 UTF 分支；page×15 分页；a/h/d/e/f/g 行字段一致 |
-| r=87 充值档位 | `ai.D @ ai.java:5587` | 语义=充值档位（Gold/Silver recharge → 窗口 87/119）；`-100` 说明行、配置档位按 type 下发；支付到账依赖外部 wappay 网关（无回调协议，§133） |
+| r=87 充值档位 | `ai.D @ ai.java:5587` | 语义=充值档位；`-100` 说明行/配置档位按 type 下发；外部 wappay 到账无回调协议（§133）；**兑换码到账已实现并 HTTP 验证**（`xcoupon`，§139） |
 | r=88/89 国战 | `ai.a @ ai.java:1648`、`ai.m @ ai.java:1642` | r=88 `df=<国家数字 id>&m1=<金>&m2=<银>` = 宣战+储备；r=89 `war=<warId>` = 守方应战并支付同额储备；结算 2R/5%+拆建筑/守方胜拿攻方储备（§136） |
 | r=90/107 | 见 PROTOCOL §119 | 结构逐字段一致；r=90 节点坐标/等级区间已加回归 |
 
@@ -59,6 +59,8 @@
 | r=83 `t` 国家声望 | 全客户端无计算公式/写入点，保持 0 | PROTOCOL §98/§106/§137 |
 | r=83 `D` 国家等级 | 客户端有读取点，但没有国家升级动作/公式；保持 1 | PROTOCOL §137 |
 | r=83 `e/f/g` 入境费 | 客户端三币显示；命令只有 `enterFee` 一个金额，银/铜恒 0 | PROTOCOL §137 |
+| 客户端 x 命令全量 | 94 条中推送类 27 条；其余请求全部有 case；新增逐条 handled 回归 | PROTOCOL §139 + xcommands-coverage.test.js |
+| 兑换码到账 | `xcoupon` 金币+物品+次数/过期/每人一次；HTTP +500 金、二次兑换被拒 | PROTOCOL §139 |
 | 心跳任务/背包命令 | 12B 记录必须 `compressCeRecord` 成 ce.d 压缩流，否则客户端整批丢命令 | PROTOCOL §138 + heartbeat-cmd-codec.test.js |
 | r=85 批准入国 | `xcountryaccept` 后回写 nationId；HTTP r85 rank7 清空、bI 7→1 | PROTOCOL §138 |
 | r=84 `z/A` 宣战最低储备 | 语义=最低储备（低于 z 且低于 A → 客户端报错）；数值无客户端常量，服务端配 0 | PROTOCOL §106/§136 |
@@ -92,7 +94,7 @@
 | r=40 type=7 照片组 `0x2/0x1` | 创角选项只有 种族/性别/造型/职业，无「照片」字段 | PROTOCOL §117 |
 | r=90 `aj.a` 道路连线 | v2 内容 portals 总数为 0，无连线数据 | `world.v2.json` + PROTOCOL §119 |
 | r=92 `by2` 成功动作值 | 无抓包可证原服成功码，保持 0/空 msg | PROTOCOL §113 |
-| r=105 `d` Harvest protection / 状态 2 | farm 只有 idle/growing，无保护计时/建造中状态 | `farm.js` + PROTOCOL §125 |
+| r=105 `d` Harvest protection / 状态 2 | 客户端只展示 `cs.d`/`g=2`，没有任何命令/时长参数可设置；保持 0 与 0/1 状态 | `cs.java:36-68/204`、`bn.java:12`、PROTOCOL §139 |
 | 婚礼祝福限时增益 | 客户端只发 `xhome_bless`、只显示祝福人数；无效果字段/读取点 | PROTOCOL §130 |
 
 ## 主任务状态
