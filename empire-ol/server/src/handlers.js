@@ -39,6 +39,7 @@ import * as mailbox from './mail.js';
 import * as social from './social.js';
 import * as pets from './pets.js';
 import * as arena from './arena.js';
+import * as contests from './contests.js';
 import * as wedding from './wedding.js';
 import * as auction from './auction.js';
 import * as gems from './gems.js';
@@ -53,6 +54,8 @@ import { grantGold, goldOf, moneyOf } from './economy.js';
 import { consumeResetCode } from './recovery.js';
 
 export const accounts = new AccountStore();
+// contests.js 需要查/写玩家（报名扣费、结算发奖），但直接 import handlers 会成环。
+contests.setPlayerStore(accounts);
 
 // 国家结算需要按 pid 找玩家并持久化统计（social 不直接依赖 AccountStore）。
 social.setPlayerResolver?.(id => accounts.findPlayer(String(id)));
@@ -2582,23 +2585,24 @@ export function handlePetCombine(params = {}) {
   return petFusionResponse(r.result);
 }
 
-// r=47 邮件/对手列表（r=44 已改为宠物融合，见 handlePetCombine）。
+// r=47 比武大会列表（aq 行，ai.j @ ai.java:2468）。
+//
+// 客户端证据：
+//   bi.java:8052 case 47 → 空列表弹 "There are currently no contest"；
+//   b.java:190-260 详情页：c=开赛时间、d=报名截止、e=等级上限、f=人数上限、
+//     g/h/i=报名费（金/银/铜）、j..o=冠/亚/参与奖、p=在线人数、q=报名人数；
+//   bi.java:11681 报名确认 → `xapplymatch <aq.a>`。
+// ★ 旧实现把 r=47 当「同等级段玩家列表」发（fees 恒 0），丢掉了报名/奖项模型；
+//   这里改为真实赛事（contests.js），玩家的对手列表仍保留给 r=35 的旧 tid 快照。
 export function handleMail(params = {}) {
   const p = accounts.findPlayer(String(params.pid ?? '0'));
-  // r=47 是「比武/竞技场对手列表」（bi.java:8052 "There are currently no contest"），
-  // 不是邮件列表；邮件走 r20 type=100。字段格式恰好同为 aq 行，复用 mailListResponse。
-  const players = accounts.state.players || [];
-  const foes = p ? arena.opponentsOf(players, p.id, 20) : [];
-  if (p) arenaRows.set(String(p.id), foes.map(f => Number(f.id)));
-  if (foes.length) {
-    return mailListResponse(foes.map(f => ({
-      // aq 行的 g/h/i 在客户端是**报名费**（金/银/铜），不是 hp/atk/def
-      // （b.java:190-200 的确认框按 g/h/i 显示「费用(金币/银币/铜币)」）。
-      // 当前服务端 xapplymatch 不收费，所以这里发 0，避免把属性值当费用展示。
-      a: f.id, b: 0, c: f.name, e: f.level, f: 0, g: 0, h: 0, i: 0,
-      j: '', k: 0, l: '', m: 0, n: '', o: 0, p: 1, d: '', q: 0,
-    })));
+  if (p) {
+    const players = accounts.state.players || [];
+    const foes = arena.opponentsOf(players, p.id, 20);
+    arenaRows.set(String(p.id), foes.map(f => Number(f.id)));
   }
+  const rows = contests.listRows();
+  if (rows.length) return mailListResponse(rows);
   return mailListResponse(mapOf(params)?.contests || []);
 }
 
@@ -3176,8 +3180,16 @@ function skillOpError(msg) {
 // 旧名保留（测试/脚本引用）。
 export const handleSkillOp = handleAuctionConfirm;
 
-// r=48 排行对列表（ai.i(byte[],Vector) @2433）
+// r=48 赛况直播（ai.i(byte[],Vector) @2433）+ 排行对列表回退。
+// ★ 客户端真实入口是「观战」（bi.java:9003）：
+//   ai.s(aq.a) = `r=48&pid=&match=<赛事 id>`，ai.i 解析
+//   [48][i16 status][u8 轮次][u8 n] + n×(i32 比赛id, UTF 左方, i32 右方id, UTF 右方)。
 export function handleRank48(params = {}) {
+  const matchId = Number.parseInt(params.match ?? '0', 10) || 0;
+  if (matchId) {
+    const cov = contests.coverage(matchId);
+    if (cov) return rankPairListResponse(cov.pairs, cov.round);
+  }
   const m = mapOf(params);
   const configured = m?.rank48 || [];
   const pid = String(params.pid ?? '0');
