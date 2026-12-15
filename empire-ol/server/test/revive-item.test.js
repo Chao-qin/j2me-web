@@ -58,12 +58,14 @@ test('e=5 活着时使用无效，且不消耗道具', () => {
   assert.equal(items.findInBagByDefId(p, REVIVE_ID).count, 1);
 });
 
-test('e=5 对没有 attr 92 的普通药水不做任何事（不猜效果）', () => {
-  const p = newPlayer('revive-plain', { hp: 0, maxHp: 100 });
+test('e=5 普通药水：服务端回血并扣 1 个', () => {
+  const p = newPlayer('revive-plain', { hp: 50, maxHp: 100 });
   items.addItem(p, PLAIN_ID, 1);
   const slot = p.bag.findIndex(r => Number(r.defId) === PLAIN_ID);
   const res = activities.dispatchCommands(p, [{ type: 14, fields: { e: 5, g: slot, m: PLAIN_ID } }]);
-  assert.deepEqual(res, [], '非复活道具返回 null，不产生动作');
-  assert.equal(p.hp, 0);
-  assert.equal(items.findInBagByDefId(p, PLAIN_ID).count, 1);
+  assert.equal(res.length, 1);
+  assert.equal(res[0].ok, true, JSON.stringify(res[0]));
+  assert.equal(res[0].kind, 'item_use');
+  assert.equal(p.hp, 60, '50 + 普通药水 heal=10');
+  assert.equal(items.findInBagByDefId(p, PLAIN_ID), null, '扣 1 个');
 });

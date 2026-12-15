@@ -2908,3 +2908,24 @@ matchOrderWithListing(buyer, seller, listing, order):
 - **xthrone `<pid>`**（窗口 97，密码 123 后，bi.java:2583）：
   国王把王位转让给同国成员（leaderPid/memberRanks 更新，审计 nation_throne_transfer）。
 - 测试：`xcommands-remaining.test.js` 7 条；全量 **768 条（767 通过 + 1 PG 跳过，0 失败）**。
+
+## 五十九、心跳命令队列补齐（背包同步/属性点/六维顺序）
+
+继续挖 `r=15` 的 `d=` ce 命令队列，发现并修复三类“客户端有按钮、服务端没接”：
+
+- **ce type14（o=14）背包同步**：
+  - e=4 移动背包格（av.d(980)「移动」，bi.java:17048/17564）：按 `f=源槽、g=目标槽` 移动 `player.bag`；
+  - e=5 使用物品（bi.java:6331/6454）：药品走 `items.useItem` 扣 1 并回 HP/MP；
+    复活道具（attr 92）仍走 `attr.revive`；
+  - e=6 丢弃（av.d(52)/152/153，bi.java:17234）：按数量从背包移除；
+  - e=7 修理装备（av.d(1011)/1012，bi.java:17131/14470）：
+    `g=-1/m=-1` 表示全部已穿装备；按 `(maxDur-dur)×(level/10+1)` 扣铜币并拉满耐久；
+  - e=8 绑定物品（av.d(114)，bi.java:14490）：`row.bound=true`。
+- **ce type12 属性点分配**（cp 窗口「Distribution of attribute points」，bi.java:16956-16999）：
+  - `e=4/5/9/8/7/6` 分别是 力量/体质/灵巧/敏捷/意志/智力（`av.c(n)=av.d(n+576)`，
+    game-strings 580-585）；`m` 是本次增量；
+  - 服务端按 `player.attrPoints` 校验并扣点，负增量退回点数；`e=79` 是剩余点数不单独处理。
+- **playerEntity 六维顺序修正**：客户端 `bv.c(4/5/8/9/7/6)` 读 N/O/R/S/Q/P，
+  之前按 `str,vit,intel,wis,agi,x` 写，导致智力/敏捷/意志/灵巧错位；
+  现按 `str,vit,agi,dex,wis,intel` 下发。
+- 测试：`item-sync-commands` 5 条、`attr-allocate` 3 条；全量 **776 条（775 通过 + 1 PG 跳过，0 失败）**。

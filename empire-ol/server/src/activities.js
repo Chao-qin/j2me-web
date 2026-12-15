@@ -11,7 +11,7 @@
 // 不再把 e 当动作码；活动/任务的接取/领奖走心跳命令队列，而不是只依赖 /api。
 import * as items from './items.js';
 import { applyExp } from './level.js';
-import { grantGold, goldOf } from './economy.js';
+import { grantGold, goldOf, recordMoney } from './economy.js';
 import * as quests from './quests.js';
 import * as mailbox from './mail.js';
 import * as auction from './auction.js';
@@ -363,6 +363,11 @@ export function dispatchCommands(player, commands = [], deps = {}) {
       if (code === 82 && id > 0 && (!entity || entity === Number(player.id))) {
         if (mask & 2) result = quests.accept(player, id);
         else if (mask & 8) result = quests.claim(player, id);
+      } else {
+        // ★ 属性点分配（cp 窗口「Distribution of attribute points」，bi.java:16956-16999）：
+        //   ce type12，e = 属性 id（4/5/9/8/7/6），m = 本次增量；
+        //   客户端确认时把所有增量一次发上来，e=79 是剩余点数（不必单独处理）。
+        result = allocateAttribute(player, code, f.m);
       }
     } else if (type === 20) {
       // ★ 附魔（type20）：客户端只发命令，不改本地；服务端改 bag 行并推增量。
@@ -421,6 +426,23 @@ function legacyAction(player, code, arg, deps) {
   }
 }
 
+/** type12 e=4..9：属性点分配（4=力量 5=体质 9=灵巧 8=敏捷 7=意志 6=智力）。 */
+const ATTR_FIELDS = Object.freeze({ 4: 'str', 5: 'vit', 6: 'intel', 7: 'wis', 8: 'agi', 9: 'dex' });
+
+function allocateAttribute(player, code, delta) {
+  const field = ATTR_FIELDS[Number(code)];
+  if (!field) return null;
+  const d = Math.trunc(Number(delta) || 0);
+  const points = Math.max(0, Math.trunc(Number(player.attrPoints) || 0));
+  if (!d) return { ok: true, field, delta: 0, value: Number(player[field]) || 10, attrPoints: points };
+  if (d > 0 && d > points) {
+    return { ok: false, reason: 'insufficient_attr_points', needed: d, attrPoints: points };
+  }
+  player[field] = Math.max(1, (Number(player[field]) || 10) + d);
+  player.attrPoints = Math.max(0, points - d);
+  return { ok: true, field, delta: d, value: player[field], attrPoints: player.attrPoints };
+}
+
 /** type15 e=3：客户端本地扣费后回传的学习/升级动作，服务端补齐技能表。 */
 function learnSkill(player, skillId, level = 1) {
   if (!skillId) return { ok: false, reason: 'bad_skill' };
@@ -442,6 +464,112 @@ function syncItemCommand(player, f = {}) {
   const amount = Number(f.f) || 0;
   const slot = Number(f.g) || 0;
   const defId = Number(f.m) || 0;
+  const bagIndex = s => (s >= 20 ? s - 20 : s);
+  const rowAt = (s, d) => (player.bag || [])[bagIndex(s)]
+    || (d > 0 ? items.findInBagByDefId(player, d) : null);
+
+  // ★ e=4：背包格子「移动」（av.d(980)，bi.java:17048/17564）。
+  //   ce.b(byte,byte,byte,int,int) → o=14，字段 f=源槽 g=目标槽 m=defId。
+  //   客户端已把本地背包换位；服务端 bag 数组下标 = 槽位-20，同样移动一次。
+  if (code === 4) {
+    const from = bagIndex(Number(f.f) || 0);
+    const to = bagIndex(slot);
+    const bag = player.bag || [];
+    if (from < 0 || from >= bag.length) return { ok: false, reason: 'not_in_bag', slot: f.f };
+    const [row] = bag.splice(from, 1);
+    const at = Math.max(0, Math.min(to, bag.length));
+    bag.splice(at, 0, row);
+    items.syncPlayerRows(player);
+    return { ok: true, kind: 'item_move', defId: Number(row.defId), from: f.f, to: slot };
+  }
+
+  // ★ e=5：使用背包物品（av.d(51)，bi.java:6331/6454）。
+  //   - 药品：服务端权威扣 1 个并回 HP/MP（items.useItem）；
+  //   - 复活道具（attr 92）：由服务端 revive；
+  //   - g=0/m=0 的回城复活由 r=18 处理，这里返回 null 不干扰。
+  if (code === 5) {
+    if (!slot && !defId) return null;
+    const row = rowAt(slot, defId);
+    if (!row) return null;
+    const def = items.catalogDef(row.defId) || {};
+    const hit = [[def.attr1Id, def.attr1Val], [def.attr2Id, def.attr2Val]]
+      .find(([id]) => Number(id) === ATTR_ID.REVIVE_AFTER_BATTLE);
+    if (hit) {
+      const pct = Math.max(1, Number(hit[1]) || 1);
+      if (!attr.revive(player, pct)) return { ok: false, reason: 'not_dead' };
+      if (!items.removeItem(player, row.uid, 1)) return { ok: false, reason: 'remove_failed' };
+      items.syncPlayerRows(player);
+      return { ok: true, kind: 'item_revive', defId: Number(row.defId), hp: Number(player.hp) || 0 };
+    }
+    const used = items.useItem(player, row.uid, {
+      maxHp: Number(player.maxHp) || 100,
+      maxMp: Number(player.maxMp) || 50,
+    });
+    if (!used.ok) return null;
+    items.syncPlayerRows(player);
+    return { ok: true, kind: 'item_use', defId: Number(used.defId), hp: used.hp, mp: used.mp };
+  }
+
+  // ★ e=6：丢弃（av.d(52)/152/153，bi.java:17234）。
+  //   字段 f=数量（1 或全部）、g=槽位、m=defId；客户端已本地移除。
+  if (code === 6) {
+    const row = rowAt(slot, defId);
+    if (!row) return { ok: false, reason: 'not_found' };
+    const n = Math.max(1, amount || Number(row.count) || 1);
+    const removed = items.removeItem(player, row.uid, Math.min(n, Number(row.count) || n));
+    items.syncPlayerRows(player);
+    return removed
+      ? { ok: true, kind: 'item_drop', defId: Number(row.defId), count: n }
+      : { ok: false, reason: 'remove_failed' };
+  }
+
+  // ★ e=7：修理装备（av.d(1011)/1012，bi.java:17131/14470）。
+  //   g=槽位、m=defId；g/m 都为 -1 表示「修理全部已穿装备」。
+  //   客户端按 bu.t() 扣铜币，服务端镜像耐久并扣同样的铜币（不足时只修不扣，避免回滚）。
+  if (code === 7) {
+    const targets = [];
+    if (slot < 0 || defId < 0) {
+      for (const uid of Object.values(player.worn || {})) {
+        const row = items.findInBag(player, uid);
+        if (row) targets.push(row);
+      }
+    } else {
+      const row = rowAt(slot, defId);
+      if (row) targets.push(row);
+    }
+    if (!targets.length) return { ok: false, reason: 'not_in_bag' };
+    let fee = 0;
+    const repaired = [];
+    for (const row of targets) {
+      const def = items.catalogDef(row.defId) || {};
+      items.initItemRuntime(row, def);
+      const maxDur = Number(row.maxDurability) || 0;
+      const cur = Math.max(0, Number(row.durability) || 0);
+      if (maxDur <= 0 || cur >= maxDur) continue;
+      const lv = Math.max(1, Number(def.level) || 1);
+      fee += (maxDur - cur) * (Math.floor(lv / 10) + 1);
+      row.durability = maxDur;
+      repaired.push(Number(row.defId));
+    }
+    if (!repaired.length) return { ok: true, kind: 'item_repair', repaired: [], cost: 0 };
+    let paid = 0;
+    if (fee > 0) {
+      const cur = Number(player.copper) || 0;
+      paid = Math.min(fee, Math.max(0, cur));
+      if (paid > 0) recordMoney(player, { copper: -paid }, { reason: 'equip_repair', ref: `repair:${player.id}:${Date.now()}` });
+    }
+    items.syncPlayerRows(player);
+    return { ok: true, kind: 'item_repair', repaired, cost: paid, fee };
+  }
+
+  // ★ e=8：绑定物品（av.d(114)，bi.java:14490）。
+  if (code === 8) {
+    const row = rowAt(slot, defId);
+    if (!row) return { ok: false, reason: 'not_in_bag' };
+    row.bound = true;
+    items.syncPlayerRows(player);
+    return { ok: true, kind: 'item_bind', defId: Number(row.defId) };
+  }
 
   if (code === 1 || code === 12) {
     if (defId > 0 && amount > 0) {
@@ -492,24 +620,8 @@ function syncItemCommand(player, f = {}) {
     }
     return { ok: false, reason: 'not_found' };
   }
-  // e=5：使用复活道具（客户端 av.d(113)「使用复活道具」，bi.java:6520/13302）。
-  // 客户端执行 case 5 什么都不做（ce.java:1484-1503 的 `case 5: GOTO lbl652`），
-  // 必须由服务端生效：物品带 attr 92 = 复活百分比（am.java:71-79 只找 D/F==92）。
-  if (code === 5) {
-    const row = (player.bag || [])[slot] || (defId ? items.findInBagByDefId(player, defId) : null);
-    if (!row) return { ok: false, reason: 'not_found' };
-    const def = items.catalogDef(row.defId) || {};
-    const hit = [[def.attr1Id, def.attr1Val], [def.attr2Id, def.attr2Val]]
-      .find(([id]) => Number(id) === ATTR_ID.REVIVE_AFTER_BATTLE);
-    if (!hit) return null;
-    const pct = Math.max(1, Number(hit[1]) || 1);
-    if (!attr.revive(player, pct)) return { ok: false, reason: 'not_dead' };
-    if (!items.removeItem(player, row.uid, 1)) return { ok: false, reason: 'remove_failed' };
-    items.syncPlayerRows(player);
-    return { ok: true, kind: 'item_revive', defId: Number(row.defId), hp: Number(player.hp) || 0 };
-  }
   if (code === 9) {
-    const row = (player.bag || [])[slot];
+    const row = rowAt(slot, defId);
     if (!row) return { ok: false, reason: 'not_found' };
     if (amount > 0) items.addItem(player, row.defId, amount);
     else if (amount < 0 && !items.removeItem(player, row.uid, -amount)) return { ok: false, reason: 'not_enough_items' };
