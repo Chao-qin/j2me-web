@@ -208,3 +208,33 @@ test('r=26 可宣战数 q/p、当前占领 i、结算后据点易主', () => {
   assert.equal(statsOf(accounts.findPlayer(b.id)).nationContrib, 1, '防守方成员结算参与');
 });
 
+
+
+test('r=27 type=2 观战：第三列是军力（不是战利品 +金额）', () => {
+  const a = newPlayer('spect-a');
+  const b = newPlayer('spect-b');
+  const na = social.createNation(a, `观${Date.now() % 100000}`);
+  const nb = social.createNation(b, `战${Date.now() % 100000}`);
+  assert.equal(na.ok, true, JSON.stringify(na));
+  assert.equal(nb.ok, true, JSON.stringify(nb));
+  const decl = social.declareWar(a, nb.nation.id, 0);
+  assert.equal(decl.ok, true, JSON.stringify(decl));
+  assert.equal(social.settleWar(decl.war.id, na.nation.id).ok, true);
+
+  const buf = handleBattleReport({ type: '2' });
+  assert.equal(buf[0], 27);
+  assert.equal(buf[3], 2, 'mode=2');
+  const n = buf.readInt16BE(4);
+  assert.ok(n >= 1);
+  let p = 6;
+  const utf = () => { const L = buf.readUInt16BE(p); p += 2; const s = buf.subarray(p, p + L).toString('utf8'); p += L; return s; };
+  let found = null;
+  for (let i = 0; i < n; i++) {
+    const row = [utf(), utf(), utf()];
+    if (row[1].includes('胜')) found = row;
+  }
+  assert.ok(found, '应包含已结算战况行');
+  assert.ok(!found[2].startsWith('+'), `第三列不能是战利品金额：${found[2]}`);
+  const winner = social.nationOf(accounts.findPlayer(a.id));
+  assert.equal(found[2], String(social.nationPower(winner)), '第三列 = 胜方军力（国力）');
+});

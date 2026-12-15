@@ -58,7 +58,10 @@ test('battleEndsAt 后自动结算：国力高者胜，胜方得储备+20%战利
   const mine = rows.find(r => r[1].includes(na.nation.name) && r[1].includes(nb.nation.name));
   assert.ok(mine, '战报行应包含双方国家名');
   assert.ok(mine[0].includes(na.nation.name), '第一列 = 胜方');
-  assert.ok(mine[2].startsWith('+'), '第三列 = 奖励');
+  // 表头第 3 列是 av.d(920)「军力」；不能把战利品金额塞进来
+  assert.ok(!mine[2].startsWith('+'), '第三列 = 军力，不是 +奖励');
+  const wn = liveops.state.nations[na.nation.id];
+  assert.equal(mine[2], String(social.nationPower(wn)), '第三列 = 胜方国力');
 });
 
 test('心跳会推进战争结算（没人看战报也会到点结算）', async () => {
