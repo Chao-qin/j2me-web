@@ -4217,6 +4217,7 @@ export function handleEquipment(params = {}) {
   const page = Math.max(0, Number.parseInt(params.page ?? '0', 10) || 0);
   const SIZE = 20;
   let ids = [];
+  let invitedSet = null;
   if (acc) {
     if (type === 1) ids = social.listFriends(acc);
     else if (type === 2) ids = social.listEnemies(acc);
@@ -4267,7 +4268,26 @@ export function handleEquipment(params = {}) {
       }
       ids = pool.map(p => String(p.id));
     }
-    // type 10/16：没有「相同任务」「婚礼邀请」数据模型，回空列表。
+    else if (type === 10) {
+      // 「Find players with the task」（bi.java:17800-17808）：请求追加 &arg=<任务 id>，
+      // 返回其他玩家中已接/已完成该任务的角色。
+      const qid = Number.parseInt(params.arg ?? '0', 10) || 0;
+      let pool = (accounts.state.players || []).filter(p => String(p.id) !== String(acc.id));
+      if (qid) {
+        pool = pool.filter(p => {
+          const st = p.quests && typeof p.quests === 'object' ? p.quests[String(qid)] : null;
+          return st && st.state && st.state !== 'available';
+        });
+      }
+      ids = pool.map(p => String(p.id));
+    } else if (type === 16) {
+      // 婚礼邀请名单（窗口 214）：好友列表 + bM bit0 = 是否已邀请
+      // （bi.java:9754-9762 "Has invited" / "Invite"；14681 邀请扣 10 金）。
+      ids = social.listFriends(acc);
+      const w = wedding.activeWeddingOf(acc.id);
+      invitedSet = new Set((w?.guests || []).map(String));
+    }
+    // 其他 type：没有对应数据模型，回空列表。
   }
   const rows = ids
     .map(id => accounts.findPlayer(String(id)))
@@ -4282,7 +4302,9 @@ export function handleEquipment(params = {}) {
         gx: 8, gy: 6,
         bz: items.applyPartCode(p.bz ?? 0, items.partCodeOf(p)),
         bG: wire.bG, bH: wire.bH, bI: wire.bI,
-        bM: sessions.isOnline(p.id) ? 1 : 0,
+        bM: type === 16
+          ? (invitedSet?.has(String(p.id)) ? 1 : 0)
+          : (sessions.isOnline(p.id) ? 1 : 0),
       };
     });
   return equipmentListResponse(rows);
