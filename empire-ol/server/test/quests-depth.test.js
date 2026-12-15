@@ -116,3 +116,21 @@ test('talk / visit 进度钩子：按 targetDefIds 匹配 npc/map id', () => {
   assert.deepEqual(quests.onTalk(q, 8002), []);
   assert.deepEqual(quests.onVisit(q, 2), []);
 });
+
+
+test('claim：reward.rep / reward.contrib 累计到 player.stats（r=41 c(96)/c(95)）', () => {
+  quests.setQuestDefs([
+    { id: 2301, name: '声望任务', type: 'kill', count: 1, targetDefIds: [5001],
+      reward: { exp: 10, gold: 0, rep: 7, contrib: 3 } },
+  ]);
+  const p = newPlayer();
+  assert.equal(quests.accept(p, 2301).ok, true);
+  p.quests['2301'].state = 'done';
+  const r = quests.claim(p, 2301);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(p.stats.rep, 7, '声望值奖励已累计');
+  assert.equal(p.stats.nationContrib, 3, '国家贡献度奖励已累计');
+  // 重发不会重复累计
+  assert.equal(quests.claim(p, 2301).ok, false);
+  assert.equal(p.stats.rep, 7);
+});

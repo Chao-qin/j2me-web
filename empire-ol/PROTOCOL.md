@@ -3578,3 +3578,35 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
 - 测试：`team.test.js` 新增 `l=385 / m=386` 的 40/41/50 解码用例，
   断言 m 不截断、i=-3 保留；既有 ce41 邀请/ce40→ce50 接受流程用例继续通过。
 - 全量 **842 条（841 通过 + 1 PG 跳过，0 失败）**。
+
+## 九十六、任务奖励的声望/国家贡献累计 + r=13 aA 接线
+
+### 证据（客户端会读、服务端没给）
+- 任务详情奖励段：`az.ah`/`az.ai`（`bp.java:1131-1143`）显示为
+  「声望值+N」「国家贡献度+N」；`questWireRow` 早已把 `reward.rep/contrib`
+  放进 `missionRow` 的 `ah/ai`，客户端会显示这两个奖励。
+- 任务前置条件：`p/t/x = 4001/4002` 时客户端直接用
+  `bv.c(96)`（声望 aA）/`bv.c(95)`（国家贡献 ar）判定（`az.java:93-103`）。
+- 但 `quests.claim` 只发 exp/gold/items/skills，**从不累计 rep/contrib**；
+  玩家对象也没有任何地方写 `aA`，`playerEntity` 的 `ar/aA/aE/aF` 恒 0
+  （`ai.n(dis) @ ai.java:3388-3394`）。
+
+### 修复
+- `playerStats.STAT_KEYS` 增加 `rep`（现为 kills/wins/nationContrib/rep），
+  `statsOf` 新角色返回 `rep: 0`。
+- `quests.claim` 领奖时 `addStats(player,{rep: reward.rep, nationContrib: reward.contrib})`；
+  重复领取走幂等分支不重复累计。
+- `handleProfile` 的 `aA`（c(96) 声望值）改为读 `player.stats.rep`。
+- `playerEntity` 的 `ar/aA/aE/aF` 四个 i32 改为下发 `opts.stats`；
+  `mapSegmentPayload('player')` 传入 `playerStats.statsOf(acc)`，
+  客户端任务前置 4001/4002 的本地判定因此能看到真实值。
+- `persistItems` 的 `accounts.updatePlayer` 带上 `stats`，
+  保证任务领奖（ce type12 / xachievereward）改动会落库。
+
+### 测试
+- `player-stats.test.js`：statsOf 含 `rep`。
+- `quests-depth.test.js`：`reward.rep=7/contrib=3` 领奖后 stats 为 7/3，重发不重复。
+- `nation-overview.test.js`：r=41 `aA=2`（预置 rep）。
+- `map-segments-extra.test.js`：`playerEntity({stats})` 偏移 64/68/72/76
+  依次为 ar/aA/aE/aF；新角色 r=41 四字段仍为 0。
+- 全量 **844 条（843 通过 + 1 PG 跳过，0 失败）**。

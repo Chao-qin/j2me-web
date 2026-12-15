@@ -323,6 +323,10 @@ export function petBattleEntity(p = {}) {
 
 export function playerEntity(opts = {}) {
   const parts = [];
+  // ar/aA/aE/aF：国家贡献度/声望值/胜利次数/杀敌次数（ai.n(dis) @ ai.java:3388-3394）。
+  // 客户端任务前置条件 4001/4002（az.a(int,bv) @ az.java:93-103）直接用
+  // bv.c(96)=aA 和 c(95)=ar 判定，所以这里必须下发玩家的真实统计。
+  const st = opts.stats || {};
   parts.push(i32(opts.id ?? 1));            // bk = player id
   // N/O/R/S/Q = 基础属性，客户端按 **属性 id** 读（bv.c(byte) @ bv.java:210）：
   //   c(4)=N 力量、c(5)=O 体质、c(8)=R 敏捷、c(9)=S 灵巧、c(7)=Q 意志、c(6)=P 智力
@@ -355,7 +359,8 @@ export function playerEntity(opts = {}) {
   // bI：国家官阶（4=国王/3=官员/1=国民）。客户端每收到 bit1 就用它覆盖
 // bv.bI，且 bv.l()（bx.java:89）要求 bI>1 才认为「有国家」。
     parts.push(u8(opts.nationRank ?? 0));        // bI
-  for (let i = 0; i < 4; i++) parts.push(i32(0)); // ar,aA,aE,aF
+  parts.push(i32(st.nationContrib ?? 0), i32(st.rep ?? 0),
+             i32(st.wins ?? 0), i32(st.kills ?? 0)); // ar,aA,aE,aF
   parts.push(u8(0));                        // Y
   parts.push(i32(0), i32(0));               // Z, aa
   parts.push(u8(0));                        // ac
