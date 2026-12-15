@@ -2947,3 +2947,15 @@ matchOrderWithListing(buyer, seller, listing, order):
 - `commands.js` 补 34/35/38/40 的字段布局（l,m）。
 - 测试：`team.test.js` 新增 2 条（加入/踢人/接受邀请、比武邀请→接受→入队）；
   全量 **778 条（777 通过 + 1 PG 跳过，0 失败）**。
+
+## 六十一、开通仓库 1/2（ce type39）
+
+- 客户端证据：仓库窗口 121/122「仓库N未开放 / 是否开启新仓库? 开启需要: <价格>」
+  （bi.java:17360-17375），确认后发 `ce type39 e=3/4`
+  （`ce.a(byte,byte,short,short,int)` @ ce.java:323）。
+- 价格：`av.l={15,350}`、`av.m={15,280}`（av.java:1593-1595），
+  `av.c(int[])` 格式化为「350黄金 / 280黄金」。
+- 服务端：`openWarehouse` 扣 350/280 金，创建 `player.warehouse` / `player.warehouse2`；
+  已开通不重复扣费，金币不足返回 `insufficient_gold`。
+- `commands.js` 补 type39 字段布局（l,e,f,i,j）。
+- 测试：`item-sync-commands` 新增 1 条；全量 **779 条（778 通过 + 1 PG 跳过，0 失败）**。
