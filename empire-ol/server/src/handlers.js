@@ -4030,6 +4030,10 @@ export function handleMapSwitch(params = {}) {
   }
   const maps = (world.allMaps?.() || [])
     .filter(m => Number(m.id) >= 1 && Number(m.id) <= 10);
+  // 世界地图节点坐标/等级区间：world.js denormalizeV2 已把内容 `map.world`
+  // 平铺成 mapX/mapY/levelMin/levelMax（见 world.js `mapX: m.world?.x`），
+  // 客户端 aj.e/f 是节点坐标（cj.java:320-322）、aj.h/i 是等级区间
+  // （`aj.a(int level)` @ aj.java:33-40 决定是否可进入）。
   const list = maps.map((m, i) => ({
     c: Number(m.id) || i + 1,
     g: m.name || `Map ${m.id}`,

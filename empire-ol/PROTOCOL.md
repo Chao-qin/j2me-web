@@ -4269,3 +4269,41 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
   - `level=5` → `[C,B,A,K]`（入国时间由新到旧）；
   - 模式 3 行尾 `bz=9` 与排序口径一致。
 - 全量 **878 条（877 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百一十九、r=87/88/89/107/90 逐字段核对（结论 + r=90 回归）
+
+### r=87 属性列表（`ai.D @ ai.java:5587`）
+- `[87][i16 n] + n×(i32 value, UTF name)`；`attributeListResponse` 完全一致；
+- 客户端 `case 87 @ bi.java:7666-7687`：names=elementAt(0)、values=elementAt(1)，
+  长度/顺序都对；无未接字段。
+
+### r=88/89 文本消息（`ai.b/ai.c @ ai.java:4155/4170`）
+- 两者逐字节相同：`[r][i16 status][UTF msg]`；`textMessageResponse` 一致；
+- r=88 且 `m1=5` 时回邮件正文 + 附件摘要（`handleTextMessage`），其余回内容
+  `text88/text89`；无未接字段。
+
+### r=107 任务/成就（`ai.o @ ai.java:3750`）
+- 富行（by2=1）：`a(i16) b(u8) c/d/e(UTF) f(u8) g(i32) h(UTF) i(u8)
+  m/j/k/l(i32) n(UTF)`；短行（by2=0）：`a(i16) b(u8) n(UTF)`；
+- `taskListResponse` 与之一致；
+- 客户端使用点：
+  - 列表 `bl.java:25-31`：`c`+`b`（等级）+ `f%`（`bm.a()`）；
+  - 详情 `bl.java:76-150`：`d/e`（目标）、`m`（经验）、`j/k/l`（金/银/铜）、
+    `g/h/i`（奖励物品与数量）、`n`（备注）；
+- 服务端 `achievements.listRows` 已逐项赋值（`g=item.defId`、`h=item.name`、
+  `i=count`、`m/j/k/l` 四币）；`titleRows` 只填 `a/b/n`，标题窗 `c(Vector)`
+  只读 `n`（`bi.java:8912-8934`）→ 无缺口。
+
+### r=90 世界地图（`ai.b @ ai.java:1770`）
+- 行 `aj.a(dis) @ aj.java:20-31`：`c(i16) g(UTF) e(i16) f(i16) 2×丢弃 h(u8) i(u8)`；
+- `aj.e/f` = 地图节点坐标（`cj.java:320-322`），`h/i` = 等级区间
+  （`aj.a(int level) @ aj.java:33-40`，决定是否可进入）；
+- 运行时 `world.js denormalizeV2` 已把内容 `map.world.x/y/levelMin/levelMax`
+  平铺为 `mapX/mapY/levelMin/levelMax`，`handleMapSwitch` 读取正确；
+- `aj.a`（short[][] 连线）客户端只用于画道路（`cj.java:309-317`）；
+  内容里没有 portals/links（v2 地图 `portals` 均为空）→ **无数据源**，保持 0 条。
+- 新增回归：`protocol.test.js` 的 r90 用例逐行断言
+  `name/e/f/h/i` 与 `world.getMap(id)` 的 `name/mapX/mapY/levelMin/levelMax` 一致。
+
+### 全量
+- **878 条（877 通过 + 1 PG 跳过，0 失败）**。
