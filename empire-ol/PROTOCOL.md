@@ -3397,3 +3397,19 @@ matchOrderWithListing(buyer, seller, listing, order):
 - r=107 成就分页此前已核对：`listRows` 先按 `page*PAGE` 切片再返回，
   `taskListResponse` 的 i16 条数与实际行数同源，无边界错位。
 - 全量 **826 条（825 通过 + 1 PG 跳过，0 失败）**。
+
+## 八十七、其余动态列表的 count/payload 一致性
+
+- 同一类问题（`count = min(len,127/255/32767)` 但循环全量）在剩余构造器里统一修复：
+  - `inventorySegment`、`warehouseResponse`、`shopListResponse`、`skillDetailResponse`、
+    `itemDetailResponse`、`auctionListResponse`、`gemListResponse`、`mapUpdateResponse`、
+    `rankPairListResponse`、`zoneLoginResponse`、`skillInfoResponse`、`mapSwitchResponse`、
+    `cfListResponse`、`beListResponse`、`battleStartResponse`、`shopFarmResponse`、
+    `mercenaryDetailResponse`、`homeWarehouseResponse`；
+  - `baSegment` 的 objects（i16）与每个物件的 actions/options/extra（u8）也按上限截断；
+  - `monsterGroupsSegment` 的 groups/members、`monsterDefsSegment` 的 defs 按 255 截断。
+- 统一规则：**先截断参数列表，再写 count，再循环**。
+- 测试：`list-count-bounds.test.js` 扩展为 6 条：
+  - 13 个构造器 200 行输出 === 127 行输出且 count=127；
+  - 怪物组/定义 300 → 255、ba 嵌套动作 300 → 255。
+- 全量 **828 条（827 通过 + 1 PG 跳过，0 失败）**。
