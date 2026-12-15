@@ -8,6 +8,7 @@ import { world } from '../src/world.js';
 import { BattlePermitStore, battlePermits } from '../src/battlePermit.js';
 import { sessions } from '../src/sessions.js';
 import * as quests from '../src/quests.js';
+import { statsOf } from '../src/playerStats.js';
 
 function type50Hex(l, i, e = 0, m = 0) {
   const b = Buffer.alloc(12);
@@ -71,6 +72,10 @@ test('ce type50 进场握手签发 permit；r33 凭 permit 正常结算', () => 
   assert.ok((Number(after.exp) || 0) > beforeExp, '发经验');
   assert.ok((Number(after.gold) || 0) > beforeGold, '发金币');
   assert.equal(battlePermits.get(pid).consumed, true, 'permit 已消费');
+  // 玩家统计：胜利 +1 胜场，击杀数 = 怪物组成员数
+  const group = world.getMap(1).monsterGroups.find(g => Number(g.id) === 1);
+  assert.equal(statsOf(after).wins, 1);
+  assert.equal(statsOf(after).kills, group.members.length);
 });
 
 test('没有进场握手 → r33 被拒，不发任何奖励', () => {

@@ -6,6 +6,7 @@
 import { liveops } from './liveopsStore.js';
 import { spendGold, grantGold, goldOf } from './economy.js';
 import * as push from './push.js';
+import { addStats } from './playerStats.js';
 
 /**
  * 长线事件 → 客户端定向通知（r13 bit1024，见 push.js）。
@@ -1089,6 +1090,8 @@ export function declareWar(actor, targetNationId, reserveGold, { now = Date.now(
   };
   warStore().push(war);
   syncNationWar(war);
+  // 国家贡献：宣战行为记 1 点（r=41 c(95) 展示）
+  addStats(actor, { nationContrib: 1 });
   liveops.audit({
     actor: String(actor.id), action: 'nation_declare_war', pid: actor.id,
     detail: { warId: id, attacker: a.id, defender: d.id, reserve },

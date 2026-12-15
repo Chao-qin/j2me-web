@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { accounts, handleWorldWarList, handleBattleReport, handlePList } from '../src/handlers.js';
 import { dispatchXCommand } from '../src/xcommands.js';
 import * as social from '../src/social.js';
+import { statsOf } from '../src/playerStats.js';
 import { liveops } from '../src/liveopsStore.js';
 
 function newPlayer(tag) {
@@ -91,6 +92,7 @@ test('xjoinworldwar <国家数字id> <日期>：国王宣战成功，列表变�
 
   const r = dispatchXCommand(a, `xjoinworldwar ${numId} ${date}`, deps());
   assert.equal(r.result.ok, true, JSON.stringify(r.result));
+  assert.equal(statsOf(accounts.findPlayer(a.id)).nationContrib, 1, '宣战累计国家贡献');
   assert.equal(r.result.war.attackerNationId, na.nation.id);
   assert.equal(r.result.war.defenderNationId, nb.nation.id);
   assert.equal(r.result.war.reserveGold, 0, '客户端不带金额 → 不冻结国库');
