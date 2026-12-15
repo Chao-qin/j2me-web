@@ -3046,3 +3046,14 @@ matchOrderWithListing(buyer, seller, listing, order):
 - `handleNationText` mode=1 用真实国家数据；无国家仍回 a=0（8 字节）。
 - 测试：`nation-overview.test.js` 2 条；旧 `nation-building` 总览断言改为 a>0；
   全量 **799 条（798 通过 + 1 PG 跳过，0 失败）**。
+
+## 六十九、r=83 mode=3 国家文本补公告/税率/入境费
+
+- 客户端 `ai.a(byte[],bf) @ ai.java:4985` mode=3 固定读 5 个 UTF；
+  旧实现只填 3 行（国名/首领/成员），后两行恒为空串。
+- 现在第 4/5 行下发：
+  - `公告：<nation.message 或 无>`
+  - `税率：<taxRate*100>%  入境费：<enterFee>`
+- 另核对 `r=83 mode=2`（L/M 11 字段）、`r=84`（bf 行 + B/C/z/A）、
+  `r=105`（t/cs 三模式）、`r=107`（bm 长短行）与服务端编码逐字段一致，未发现错位。
+- 测试：`nation-overview.test.js` 增至 3 条；全量 **800 条（799 通过 + 1 PG 跳过，0 失败）**。
