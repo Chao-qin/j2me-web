@@ -86,3 +86,29 @@ test('type14 e=8：绑定物品（bound=true）', () => {
   assert.equal(items.findInBagByDefId(p, 20001).bound, true);
   assert.equal(items.isTradeable(items.findInBagByDefId(p, 20001)), false);
 });
+test('type39 e=3/4：开通仓库1（350金）/仓库2（280金）', () => {
+  const p = newPlayer({ gold: 1000 });
+  const r1 = dispatchCommands(p, [{ type: 39, fields: { e: 3 } }]);
+  assert.equal(r1[0].ok, true, JSON.stringify(r1[0]));
+  assert.equal(r1[0].container, 'warehouse');
+  assert.equal(r1[0].cost, 350);
+  assert.ok(Array.isArray(p.warehouse));
+  assert.equal(p.gold, 650);
+
+  const r2 = dispatchCommands(p, [{ type: 39, fields: { e: 4 } }]);
+  assert.equal(r2[0].ok, true, JSON.stringify(r2[0]));
+  assert.equal(r2[0].container, 'warehouse2');
+  assert.equal(r2[0].cost, 280);
+  assert.ok(Array.isArray(p.warehouse2));
+  assert.equal(p.gold, 370);
+
+  const again = dispatchCommands(p, [{ type: 39, fields: { e: 3 } }]);
+  assert.equal(again[0].already, true, '已开通不重复扣费');
+  assert.equal(p.gold, 370);
+
+  const poor = newPlayer({ id: 'sync-poor', gold: 100 });
+  const fail = dispatchCommands(poor, [{ type: 39, fields: { e: 3 } }]);
+  assert.equal(fail[0].ok, false);
+  assert.equal(fail[0].reason, 'insufficient_gold');
+  assert.equal(poor.warehouse, undefined);
+});

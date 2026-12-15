@@ -11,7 +11,7 @@
 // 不再把 e 当动作码；活动/任务的接取/领奖走心跳命令队列，而不是只依赖 /api。
 import * as items from './items.js';
 import { applyExp } from './level.js';
-import { grantGold, goldOf, recordMoney } from './economy.js';
+import { grantGold, goldOf, recordMoney, spendGold } from './economy.js';
 import * as quests from './quests.js';
 import * as mailbox from './mail.js';
 import * as auction from './auction.js';
@@ -385,6 +385,13 @@ export function dispatchCommands(player, commands = [], deps = {}) {
       }
       results.push({ type, ...(result || { ok: false, reason: 'bad_action' }) });
       continue;
+    } else if (type === 39) {
+      // ★ 开通仓库 1/2（ce.a(byte,byte,short,short,int) @ ce.java:323 → o=39）：
+      //   e=3 → 仓库1（350 金），e=4 → 仓库2（280 金）。
+      //   价格来自 av.l/av.m（av.java:1593-1595）+ av.c(int[]) = "350黄金/280黄金"。
+      //   客户端窗口 121/122 标题：`仓库N未开放 / 是否开启新仓库? 开启需要: <价格>`
+      //   （bi.java:17360-17375）。
+      result = openWarehouse(player, Number(f.e) || 0);
     } else if (type === 14) {
       // 同理：type14 是客户端本地背包变更的事后上报
       result = push.inSilence(player.id, () => syncItemCommand(player, f));
@@ -424,6 +431,18 @@ function legacyAction(player, code, arg, deps) {
     case ACTION.ACTIVITY_CLAIM: return claim(player, arg);
     default: return { ok: false, reason: 'unknown_action', code };
   }
+}
+
+/** ce type39 e=3/4：开通仓库1/2。价格与客户端 av.l/av.m 一致（350/280 金）。 */
+function openWarehouse(player, which) {
+  const key = which === 3 ? 'warehouse' : which === 4 ? 'warehouse2' : '';
+  if (!key) return null;
+  const cost = which === 3 ? 350 : 280;
+  if (Array.isArray(player[key])) return { ok: true, already: true, container: key, cost: 0 };
+  const paid = spendGold(player, cost, { reason: 'open_warehouse', ref: `warehouse:${which}` });
+  if (!paid.ok) return { ok: false, reason: paid.reason || 'insufficient_gold', cost, container: key };
+  player[key] = [];
+  return { ok: true, container: key, cost, gold: goldOf(player) };
 }
 
 /** type12 e=4..9：属性点分配（4=力量 5=体质 9=灵巧 8=敏捷 7=意志 6=智力）。 */
