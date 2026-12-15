@@ -1200,14 +1200,18 @@ export function warNationRows(player, { now = Date.now(), battlefieldOf = null }
     .filter(n => !mine || String(n.id) !== String(mine.id))
     .map(n => {
       syncNation(n);
-      const activeWar = activeWars.find(w =>
-        String(w.attackerNationId) === String(n.id) || String(w.defenderNationId) === String(n.id));
+      const nationById = id => liveops.state.nations[String(id)] || null;
+      // 双方国家都必须还在，否则 m=0 会与 o=0 撞成「进攻方胜利」。
+      const involvesAndAlive = w =>
+        nationById(w.attackerNationId) && nationById(w.defenderNationId) &&
+        (String(w.attackerNationId) === String(n.id) || String(w.defenderNationId) === String(n.id));
+      const activeWar = activeWars.find(involvesAndAlive);
       // ★ 已结算战争也要参与「战争状态」显示：bi.java:1032-1034
       //   `o==m` → 进攻方胜利、`o==n` → 防守方胜利，否则「不接受战争」。
       //   旧实现 m=n=o=0 → 0==0，任何行都显示「进攻方胜利」。
-      const settledWar = !activeWar ? [...warStore()].reverse().find(w =>
-        w.state === 'settled' &&
-        (String(w.attackerNationId) === String(n.id) || String(w.defenderNationId) === String(n.id))) : null;
+      const settledWar = !activeWar
+        ? [...warStore()].reverse().find(w => w.state === 'settled' && involvesAndAlive(w))
+        : null;
       const war = activeWar || settledWar;
       const attacker = war ? liveops.state.nations[String(war.attackerNationId)] : mine;
       const defender = war ? liveops.state.nations[String(war.defenderNationId)] : n;
@@ -1234,8 +1238,9 @@ export function warNationRows(player, { now = Date.now(), battlefieldOf = null }
         // 备战费用：已交的战争储备放在「金」
         j: activeWar ? Math.max(0, Math.trunc(Number(activeWar.reserveGold) || 0)) : 0,
         k: 0, l: 0,
-        // m/n = 进攻方/防守方国家数字 id，o = 已结算胜方（客户端据此显示胜利方）
-        m: numOf(attacker), n: numOf(defender), o: numOf(winner),
+        // m/n = 进攻方/防守方国家数字 id，o = 已结算胜方（客户端据此显示胜利方）；
+        // 没有胜方用 -1，避免和「国家 id 缺失时 m/n=0」撞上。
+        m: numOf(attacker), n: numOf(defender), o: winner ? numOf(winner) : -1,
         p: Math.max(0, all.length - 1),
         q: activeWar ? 1 : 0,
       };
