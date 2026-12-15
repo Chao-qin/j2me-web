@@ -277,6 +277,7 @@ const FUSION_ATTR_CODES = [
 ];
 
 export function fusionSlotPack(slot) {
+  // 证据：ai.java:3632（宠物详情 bv 的融合位 c/e/g 字段）
   if (!slot) return 0;
   let best = 0;
   for (const [key, code] of FUSION_ATTR_CODES) {
@@ -287,6 +288,7 @@ export function fusionSlotPack(slot) {
 }
 
 export function petBattleEntity(p = {}) {
+  // 证据：ai.java:3632（服务端战斗里的宠物 bv 实体）
   const level = Math.max(1, Number(p.level) || 1);
   const maxHp = Math.max(1, Number(p.maxHp) || 100);
   const atk = Math.max(1, Number(p.atk) || 1);
@@ -2223,14 +2225,15 @@ export function mapSwitchResponse(mapId = 1, entries = [], extra = null) {
 }
 
 // ── r=50 婚姻/结婚信息（分发器 case 50 按 bi.C 选解析器）──
-// bi.C==1 → ai.f(byte[],Vector) @2354：[50][i16 status][u8 ?][i16 s2][i16 s3]
-// bi.C==0 → ai.h(byte[],Vector) @2407：[50][i16 n][u8 ?] + n×(i32 a, UTF b, UTF c, i16 d)
-// bi.C==2/3 → ai.g(byte[],Vector) @2376：
+// bi.C==1 → ai.f(byte[],Vector) @ ai.java:2354：[50][i16 status][u8 ?][i16 s2][i16 s3]
+// bi.C==0 → ai.h(byte[],Vector) @ ai.java:2407：[50][i16 n][u8 ?] + n×(i32 a, UTF b, UTF c, i16 d)
+// bi.C==2/3 → ai.g(byte[],Vector) @ ai.java:2376：
 //   [50][i16 n][u8 ?][i32 ?] + n×(i32 b, i32 丢弃, UTF e, i32 丢弃, UTF f, u8 d, u8 c, UTF a)
 export function marriageBriefResponse(s2 = 0, s3 = 0) {
   return Buffer.concat([u8(50), i16(0), u8(0), i16(s2), i16(s3)]);
 }
 export function marriageInfoResponse(rows = []) {
+  // 证据：ai.h(byte[],Vector) @ ai.java:2407
   const parts = [u8(50), i16(rows.length), u8(0)];
   for (const r of rows) {
     parts.push(i32(r.a ?? 0), utf(r.b ?? ''), utf(r.c ?? ''), i16(r.d ?? 0));
@@ -2238,6 +2241,7 @@ export function marriageInfoResponse(rows = []) {
   return Buffer.concat(parts);
 }
 export function marriageListResponse(rows = []) {
+  // 证据：ai.g(byte[],Vector) @ ai.java:2376
   const parts = [u8(50), i16(rows.length), u8(0), i32(0)];
   for (const r of rows) {
     parts.push(

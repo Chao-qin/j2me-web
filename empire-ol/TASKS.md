@@ -69,6 +69,7 @@
 | r=93 三币种 | 挂单存单价金/银/铜，r=93 回 ab/ac/ad + 税率 5；购买按三币种+税结算 | PROTOCOL §144 + auction-in-game.test.js |
 | 路由总审计 | 客户端 65 条 r= 字面量全部注册；服务端 67 条（r33/r79 动态）；x 命令 63 条全覆盖 | PROTOCOL §145 |
 | 机器证据审计 | client-evidence-audit + route-coverage：bf.D/t 只读、无竞价请求、x 命令全覆盖 | PROTOCOL §147 |
+| 字段台账 | field-ledger：67 路由 handler、129 builder、PROTOCOL §2 32 解析器逐字段行号校验 | PROTOCOL §149 |
 | 原版素材注入 | EMPIRE_WORLD_MAP_PNG/ICON_PNG 可替换生成图，无需改码 | PROTOCOL §147 |
 | 原版资产考古 | jar/APK/域名/GitHub/Web 均无原服源码或世界地图素材，记录于 ARCHAEOLOGY.md | PROTOCOL §148 |
 | 最终无源项 | wappay 回调 / 照片 WAP 外部依赖；r83 计算源/原版地图素材需原服资产 | PROTOCOL §145-§148 |

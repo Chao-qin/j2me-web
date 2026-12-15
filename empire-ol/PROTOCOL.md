@@ -5361,3 +5361,33 @@ PNG 签名/IHDR 校验通过就原样下发；否则回退生成的 720×480/24�
 ### 4. 机器校验
 - 936 条测试（935 通过 + 1 PG 跳过）；
 - `client-evidence-audit` 3 条、`route-coverage` 2 条、`world-map-image` 2 条全过。
+
+## 一百四十九、机器校验的字段台账（field-ledger）
+
+### 1. 台账内容（`server/test/field-ledger.test.js`）
+1. **路由 → handler → 证据**：67 条注册路由逐个解析 `handlers.js` 函数体，
+   要求出现 `*.java:行号` 或 `NO-SOURCE/无源`；
+2. **builder → 字段证据**：`protocol.js` 全部 129 个函数（去掉 u8/i32/ok/utf 等
+   基础编码器）逐个检查函数体 + 紧邻注释块，必须有 decompiled 行号；
+3. **PROTOCOL §2 逐字段表**：32 个解析器的 `读取顺序 + 裸读取数 + ai.java 行号`
+   全部解析出来，行号必须在 `ai.java` 行数范围内；
+4. **无源台账**：r83 D/t、r90 素材、竞拍税、wappay、照片逐项机器定位
+   （客户端读点 + 缺失原因 + 服务端回退实现）。
+
+### 2. 台账结果
+- 所有路由 handler 均有证据引用（本轮补齐 13 个 handler 的注释）；
+- 所有响应 builder 均有证据（补齐 marriage*/pet*/fusion 等 5 处，其余已有）；
+- §2 表 32 行全部通过行号校验；
+- 无源项不再只写在文档：测试同时检查
+  `n.level/rep`、`/api/admin/nation/meta`、`EMPIRE_WORLD_MAP_PNG`、
+  `worldMapBackgroundPng`、`taxOf(...)`、`claimPendingRefunds`、
+  `myalbum.do` 等实现/读点是否存在。
+
+### 3. 边界
+- 没有原服资产时，r83 的「计算来源」、r90 的「原图」、竞拍的「原服税模型」
+  仍只能标记为 `NO-SOURCE`，而不是伪造公式；
+- 台账机器检查的是「字段有客户端读点证据 / 缺失有明确回退」，
+  不是「原服数值一致」；后者需要原服 DB/抓包/素材（见 ARCHAEOLOGY.md）。
+
+### 4. 测试
+- 全量 **940 条（939 通过 + 1 PG 跳过，0 失败）**。
