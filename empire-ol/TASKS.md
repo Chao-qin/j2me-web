@@ -13,10 +13,8 @@
 
 | # | 窗口 | 客户端解析器 | 备注 |
 |---|---|---|---|
-| 1 | r=21 客服/战斗指令 | `ai.e(byte[],StringBuffer)` | 工单链路已实现，战斗指令分支待与 `ce` 命令块逐字节核对 |
-| 2 | r=63–68 账号/登录 | `ai.f/h/j...` | 登录/建号/换名链路已跑通，错误码分支待复核 |
-| 3 | r=105 status1/2/3 | `ai.p` | 三种模式已核对，建筑状态 2（建造中）无数据模型 |
-| 4 | r=107 任务/成就 | `ai.o` | 富行/短行已核对，分页与领取后刷新待复核 |
+| 1 | r=63–68 账号/登录 | `ai.f/h/j...` | 登录/建号/换名链路已跑通，错误码分支待复核 |
+| 2 | r=107 任务/成就 | `ai.o` | 富行/短行已核对，分页与领取后刷新待复核 |
 
 ## 已审计无缺口（逐字段对照完成）
 
@@ -32,6 +30,8 @@
 | r=56 排行分类 | `ai.e(byte[]) @ ai.java:4129` | `[56][i16 count][(u8 code, UTF name)]` 与 `stringTableResponse` 一致；code 由内容定义并被 r=55 直接使用 |
 | r=76/108 商店 | `ai.d(byte[]) @ ai.java:4027` | `ai.k(code)` 分类：4000..4499→r=76、4500..4899→r=108；r=76 走 `merchantListResponse`（含 4000..4499 合成）、r=108 走 `handleForgeList`；`cb` 行 aj..au 与解析器一致 |
 | r=83 mode2/mode3 | `ai.a(dis,bf) @ ai.java:4918/3715` | mode2：L(slot/type/level/remaining) + M(type/level/金/银/铜/铁/木/石/time/reqType/reqLevel)，`nationBuildingResponse` 一致；mode3：5×UTF 与 `nationTextResponse` 一致 |
+| r=21 工单/指令 | `ai.e(byte[],StringBuffer) @ ai.java:4638` | status<0 → UTF 提示；否则 i16 命令数 + n×12B；`combatCommandResponse([])` 返回 10 → 客户端关窗提示。att 30B = cf 的 l..q/g/h/k（金/银/铜/附件），服务端解码成摘要 |
+| r=105 status1/2/3 | `ai.p(byte[],Vector) @ ai.java:3798` | status2：csRecord 全字段（升级需求 u=等级×100、v/ w 道具）；status3：详情 a/b/c/g/h/i/k/j/l/o/e/f/d/biE/biH；`d`=Harvest protection 无模型保持 0，建筑状态 2（建造中）无模型 |
 | r=93 搜索/分页 | `ai.a(Vector,byte[]) @ ai.java:6377` | type=1 我的寄售 / type=2 名称搜索 / type=3 四字节过滤；page×SIZE=30 分页；status 1/2 选窗口 |
 | r=95 拍卖/分页 | `ai.G @ ai.java:6458` | kind 0/1/2 三种 UTF 分支；page×15 分页；a/h/d/e/f/g 行字段一致 |
 | r=87/88/89/90/107 | 见 PROTOCOL §119 | 结构逐字段一致；r=90 节点坐标/等级区间已加回归 |
