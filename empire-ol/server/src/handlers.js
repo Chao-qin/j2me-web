@@ -2266,27 +2266,32 @@ export function handleItemOp(params) {
   const bagRow = items.findInBagByDefId(acc, defId);
   if (!bagRow) return itemOpResponse({ action: 0 });
 
+  // ★ 响应里的 i32 `q` 不是占位：`ai.f(byte[],StringBuffer) @ ai.java:4685-4693`
+  //   解析后 `ai.f(q, action)`（@ ai.java:1224-1240）会遍历 cf 列表，
+  //   找 `cf2.a == q` 的行更新状态（装备/卸下时还会清空强化计数）。
+  //   客户端请求 `r=22&op=&id=<物品 id>`，所以 q 必须回显这个 id；
+  //   旧实现 q 恒 0 → 客户端找不到对应行，装备/卸下后图标状态不刷新。
   if (op === 1) {
     const r = items.equip(acc, bagRow.uid);
     persistItems(acc);
     // 动作 2 = 客户端提示「已装备」（av.d(501)），附带该物品行
-    return itemOpResponse({ action: r.ok ? 2 : 0, item: r.ok ? items.bagRowsOf(acc).find(x => x.uid === bagRow.uid) : null });
+    return itemOpResponse({ q: defId, action: r.ok ? 2 : 0, item: r.ok ? items.bagRowsOf(acc).find(x => x.uid === bagRow.uid) : null });
   }
   if (op === 2) {
     const r = items.unequip(acc, { uid: bagRow.uid });
     persistItems(acc);
-    return itemOpResponse({ action: r.ok ? 3 : 0 });
+    return itemOpResponse({ q: defId, action: r.ok ? 3 : 0 });
   }
   if (op === 3) {
     const res = items.useItem(acc, bagRow.uid, { maxHp: maxHpOf(acc), maxMp: maxMpOf(acc) });
     persistItems(acc);
     const row = items.bagRowsOf(acc).find(x => x.uid === bagRow.uid) || null;
-    return itemOpResponse({ action: res.ok ? 4 : 0, item: row });
+    return itemOpResponse({ q: defId, action: res.ok ? 4 : 0, item: row });
   }
   if (op === 4) {
     items.removeItem(acc, bagRow.uid, Number.parseInt(params.cnt ?? '1', 10) || 1);
     persistItems(acc);
-    return itemOpResponse({ action: 3 });
+    return itemOpResponse({ q: defId, action: 3 });
   }
   return itemOpResponse({ action: 0 });
 }
