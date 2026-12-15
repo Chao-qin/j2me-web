@@ -1316,6 +1316,9 @@ export function mapSegmentPayload(type, mapId = 1, pid = 1) {
         //   与我们记录的值对不上，结算校验必然失败（12-10 修正）。
         seed: seedOfPlayer(acc, pid),
         stats: playerStats.statsOf(acc),
+        // M = 农场点：客户端农场窗显示 `bv.c(109) + 农场点`（bn.java:229），
+        // 农场商店购买时还用它做余额判定/本地扣减（ce.java:1277）。
+        farmPoints: Number(farm.farmOf(acc)?.points) || 0,
         // 国家官阶：bit1 会覆盖 bv.bI，必须每次同步都带正确值。
         nationRank: social.nationRankCode(acc),
         exp: pc.exp ?? acc.exp ?? 0, expMax: pc.expMax ?? acc.expMax ?? 100,
@@ -4152,9 +4155,24 @@ export function handleShop(params = {}) {
   const shopId = Number.parseInt(params.shop ?? '0', 10) || 0;
   // ★ 玩家摊位：shop = 摊主 pid（bi.java:16148 交易 → ai.p(pid)），
   //   行 = 摊位物品（bu + 三币价 V/W/X），客户端 cg 10/13 直接渲染。
+  const selfPid = Number.parseInt(params.pid ?? '0', 10) || 0;
+  // ★ 查看自己的商店：`ai.p(ai.g.bk)`（bi.java:13260，菜单「View store」）。
+  //   客户端对这种响应会清空向量、用**本地背包**重建列表（am.java:843-852），
+  //   服务端行只用来按 `bu.i`（背包槽 20..）写 V/W/X 价格并置 Z=true；
+  //   所以必须回背包行 + 自己的 pid，否则窗口为空。
+  if (shopId > 0 && selfPid && shopId === selfPid) {
+    const own = playerFor(String(selfPid), mapOf(params));
+    if (!own) return shopListResponse([], 0, shopId);
+    const prices = new Map(stall.shopRows(own).map(r => [Number(r.slot), r]));
+    const rows = items.bagRowsOf(own).map(r => {
+      const p = prices.get(Number(r.slot));
+      return { ...r, v1: p?.v1 ?? 0, v2: p?.v2 ?? 0, v3: p?.v3 ?? 0 };
+    });
+    return shopListResponse(rows, 0, shopId);
+  }
   const seller = shopId > 0 ? accounts.findPlayer(shopId) : null;
   if (seller && seller.stall?.items?.length) {
-    return shopListResponse(stall.shopRows(seller), 0);
+    return shopListResponse(stall.shopRows(seller), 0, shopId);
   }
   let m = mapOf(params);
   if (shopId > 0) {
@@ -4164,7 +4182,7 @@ export function handleShop(params = {}) {
   }
   const u = Number.parseInt(params.u ?? params.type ?? '0', 10) || 0;
   const acc = playerFor(String(params.pid ?? '0'), m);
-  if (!acc) return shopListResponse(m?.shopItems || [], u & 0xff);
+  if (!acc) return shopListResponse(m?.shopItems || [], u & 0xff, shopId);
   // 一张图有多个商店时，只回请求的那个 shop（否则商城 6 个分类会混在一起）。
   // 老内容（内置默认/无 shopId 的商店）没有 shopId 字段 → 保持原样，不过滤。
   if (shopId > 0 && Array.isArray(m.shopItems)) {
@@ -4180,7 +4198,7 @@ export function handleShop(params = {}) {
     v1: r.price, v2: 0, v3: 0,
     owned: r.owned,
   }));
-  return shopListResponse(rows, u & 0xff);
+  return shopListResponse(rows, u & 0xff, shopId);
 }
 
 // r=105 商店/农场/建筑（ai.p(byte[],Vector) @ ai.java:3798）

@@ -1,5 +1,15 @@
 # 烬野 / Emberwild 逆向复活进度
 
+## 最新进展（2026-12-15 续 67：r=80 商店 id / 农场点）
+
+- r=80 回显商店 id：农场店（3000..3999）与「查看自己商店」走对分支；
+- 查看自己商店回背包行；玩家实体 M 下发真实农场点（bv.c(109)）。
+- xsoldierjoin/kick 核对：服务端 bit8 已随 active 同步（join 出现/kick 消失），无需额外推送。
+- 全量 850 条（849 通过 + 1 PG 跳过）。
+
+---
+
+
 ## 最新进展（2026-12-15 续 66：佣兵恢复/解雇推送）
 
 - xrecoversoldier → xalter_recover_soldier <eid> 100；xremovesoldier → xalter_remove_soldier <eid>；

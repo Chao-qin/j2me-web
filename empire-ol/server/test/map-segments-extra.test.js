@@ -69,8 +69,9 @@ test('r=41 战绩/贡献字段：新角色为 0（有统计后见 nation-overvie
 });
 test('r13 player 实体：ar/aA/aE/aF 下发 player.stats', async () => {
   const { playerEntity } = await import('../src/protocol.js');
-  const b = playerEntity({ id: 7, stats: { nationContrib: 3, rep: 9, wins: 4, kills: 5 } });
+  const b = playerEntity({ id: 7, stats: { nationContrib: 3, rep: 9, wins: 4, kills: 5 }, farmPoints: 123 });
   // 偏移：id4 + 六维12 + hp4 + mp/skill/attr6 + lv1 + 5×i32(20) + M4 + aq8 + seed4 + bI1 = 64
+  assert.equal(b.readInt32BE(47), 123, 'M = 农场点（bv.c(109)）');
   assert.equal(b.readInt32BE(64), 3, 'ar = 国家贡献度');
   assert.equal(b.readInt32BE(68), 9, 'aA = 声望值');
   assert.equal(b.readInt32BE(72), 4, 'aE = 胜利次数');
