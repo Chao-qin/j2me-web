@@ -4733,3 +4733,39 @@ r24 quest  : by3=1 d=初次狩猎 e=击败3只… h=数量3 目标… i=经验10
   支付回调、订单号或查询接口；服务端只能提供档位表。
 - 兑换码/补发通过后台运营接口（liveops 审批）处理，不在客户端协议内。
 - 测试：`recharge.test.js` 4 条（-100 说明行、内容档位、按 type 过滤、报文消费）。
+
+
+## 一百三十四、商店三段价 + 材料，拍卖 op=3 求购供货（部分成交）
+
+### 商店（r=76/108 cb 行、r=80 商品行）
+- 客户端证据：`ai.java:4027-4062` 的 cb 行尾部是
+  `(i16 aj, UTF ak, i8 al) ×3` + `i32 as/at/au`；
+  `ce.java:1419-1445`（ce type15 e=6）逐项校验并本地扣减：
+  金 `as`、银 `at`、铜 `au`，材料 `aj/al`、`am/ao`、`ap/ar`。
+- 服务端：
+  - `shop.pricesOf` 读取 `as/at/au`（金币回退 `v1/price`；`v2/v3` 是
+    r=80 商品行字段，**不是**银/铜价，不能混用）；
+  - `shop.materialsOf` 读取三组材料；
+  - `shop.buy` 先校验材料，再 `recordMoney` 一次扣金/银/铜（任一不足整体失败），
+    最后扣材料，返回 `silverPaid/copperPaid/materials`；
+  - r=76 列表把三段价与材料 id/名/数量下发给客户端；
+    r=80 保持 `v1=金价、v2=0、v3=农场点`（ai.java:4745-4753）。
+
+### 拍卖 r=94 op=3（求购供货，不是买挂单）
+- 客户端证据：窗口 88 是**求购单列表**（`bi.java:8280-8312`，
+  空列表提示「No purchase orders for the item.」）；
+  菜单 `av.d(829)`=Sell items → 数量框（上限 = min(背包数量, 求购剩余)）
+  → `ai.d(3, au.a, cnt)` + `&pos=<背包槽>`（`bi.java:2803-2810`）。
+- `au.a` 是求购单 id；买挂单是 op=1（`av.d(1)`，bi.java:15891）。
+- 新增 `auction.fulfillOrder`：按 `cnt` 部分成交，成交价
+  `floor(order.price × qty / order.count)`，扣 5% 税后给卖家；
+  买家收到物品；订单剩余数量/托管继续挂着，最后一件成交后 `filled`。
+- 自动撮合（上架 × 求购）仍是整单匹配，避免托管拆分口径不一致；
+  手动供货（客户端明确发数量）支持部分成交。
+
+### 测试
+- `shop-merchant.test.js`：r76 尾部 as/at/au、三币一次扣 + 材料消耗、
+  银币不足/材料不足整体失败；
+- `auction-in-game.test.js`：op=3 供 1 件 → 订单剩 1 件（价 100）→ 再供 1 件成交；
+  op=1 买挂单仍正常；
+- 全量 **896 条（895 通过 + 1 PG 跳过，0 失败）**。

@@ -253,7 +253,8 @@ export function sell(player, {
   if (m === 'fixed') {
     const order = oldestOpenOrder(listing.defId, listing.count);
     if (order && Number(order.escrow) >= Number(listing.price)) {
-      const buyer = resolvePlayer(order.buyerPid);
+      const buyer = (typeof resolve === 'function' ? resolve(order.buyerPid) : null)
+    || resolvePlayer(order.buyerPid);
       if (buyer) matched = matchOrderWithListing(buyer, player, listing, order, at);
     }
   }
@@ -549,6 +550,66 @@ export function placeOrder(player, { defId, count = 1, price = 0, now = Date.now
   liveops.audit({ actor: String(player.id), action: 'auction_order', pid: player.id, detail: { orderId: order.id, defId: id, price: unit, matchedListingId: matched?.listing?.id ?? null } });
   liveops.save();
   return { ok: true, order, matched };
+}
+
+/**
+ * 向求购单供货（r=94 op=3，`cnt`=数量、`pos`=背包槽）。
+ *
+ * 客户端证据：窗口 88 是「求购单列表」（bi.java:8280-8312），
+ * 菜单 `av.d(829)`=Sell items → 数量框（`av.a(super.n(),0)`，上限为背包数量）
+ * → `ai.d(3, au.a, cnt)`，再追加 `&pos=<背包槽>`（bi.java:2803-2810）；
+ * `au.a` 是求购单 id，不是挂单 id。op=1 才是买挂单。
+ *
+ * 支持部分成交：客户端数量框最多填 min(背包数量, 求购剩余数量)，
+ * 成交价按 `order.price * qty / order.count` 比例结算，订单剩余继续挂着。
+ */
+export function fulfillOrder(seller, orderId, {
+  count = 0, bagSlot = null, now = Date.now(), resolve = null,
+} = {}) {
+  const at = Number(now) || Date.now();
+  const list = Array.isArray(liveops.state.auctionOrders) ? liveops.state.auctionOrders : [];
+  const order = list.find(o => String(o.id) === String(orderId) && o.status === 'open');
+  if (!order) return { ok: false, reason: 'not_found' };
+  if (String(order.buyerPid) === String(seller?.id)) return { ok: false, reason: 'own_order' };
+  const buyer = (typeof resolve === 'function' ? resolve(order.buyerPid) : null)
+    || resolvePlayer(order.buyerPid);
+  if (!buyer) return { ok: false, reason: 'buyer_missing' };
+  let row = null;
+  if (bagSlot != null) {
+    row = items.bagRowsOf(seller).find(r => Number(r.slot) === Number(bagSlot)) || null;
+  }
+  if (!row || Number(row.id) !== Number(order.defId)) row = items.findInBagByDefId(seller, order.defId);
+  if (!row) return { ok: false, reason: 'not_enough_items' };
+  const orderCount = Math.max(1, Number(order.count) || 1);
+  const avail = Math.max(0, Number(row.count) || 0);
+  const want = Math.max(1, Math.trunc(Number(count) || orderCount));
+  const qty = Math.min(want, orderCount, avail);
+  if (qty < 1) return { ok: false, reason: 'not_enough_items' };
+  const totalPrice = Math.max(0, Math.trunc(Number(order.price) || 0));
+  const gross = qty >= orderCount ? totalPrice : Math.floor(totalPrice * qty / orderCount);
+  if (!items.removeItem(seller, row.uid, qty)) return { ok: false, reason: 'remove_failed' };
+  items.syncPlayerRows(seller);
+  const { tax, net } = settleProceeds(seller, gross, `auction_order_supply:${order.id}:${at}`);
+  items.addItem(buyer, order.defId, qty);
+  items.syncPlayerRows(buyer);
+  order.count = orderCount - qty;
+  order.price = Math.max(0, totalPrice - gross);
+  order.escrow = Math.max(0, (Number(order.escrow) || 0) - gross);
+  if (order.count <= 0) {
+    order.status = 'filled';
+    order.filledAt = at;
+  }
+  persistPlayer(seller);
+  persistPlayer(buyer);
+  const name = order.name || items.catalogDef(order.defId)?.name || order.defId;
+  announce(seller.id, `向求购单出售 ${name} ×${qty}，到账 ${net} 金币（税 ${tax}）`);
+  announce(buyer.id, `求购成交：${name} ×${qty}，花费 ${gross} 金币`);
+  liveops.audit({
+    actor: String(seller.id), action: 'auction_order_supply', pid: seller.id,
+    detail: { orderId: order.id, qty, gross, tax, net, remaining: order.count },
+  });
+  liveops.save();
+  return { ok: true, qty, gross, tax, net, order: { ...order } };
 }
 
 /** 求购单列表；取消时把托管金币退回。 */

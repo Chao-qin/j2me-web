@@ -27,7 +27,7 @@
 | r=23 任务/怪物图鉴 | `ai.s(byte[],Vector) @ ai.java:4080` | by3 + head[3] + `l.a(dis,by3,false)` 行与 `list23Response` 一致 |
 | r=24 图鉴详情 | `ai.t(byte[]) @ ai.java:4109` + `l.a(dis,by3,true) @ l.java:31` | by3=0：b/d/k/c/e/f/g/l + i16 图片长度（0=无图）；by3=1：b/d/k/c/e/h/i/j；`list24Response` 一致 |
 | r=56 排行分类 | `ai.e(byte[]) @ ai.java:4129` | `[56][i16 count][(u8 code, UTF name)]` 与 `stringTableResponse` 一致；code 由内容定义并被 r=55 直接使用 |
-| r=76/108 商店 | `ai.d(byte[]) @ ai.java:4027` | `ai.k(code)` 分类：4000..4499→r=76、4500..4899→r=108；r=76 走 `merchantListResponse`（含 4000..4499 合成）、r=108 走 `handleForgeList`；`cb` 行 aj..au 与解析器一致 |
+| r=76/108 商店 | `ai.d(byte[]) @ ai.java:4027` | `ai.k(code)` 分类：4000..4499→r=76、4500..4899→r=108；`cb` 行 aj..au 与解析器一致；三段价 as/at/au + 材料 aj/al×3 全部接线，购买一次扣三币并消耗材料（§134） |
 | r=83 mode2/mode3 | `ai.a(dis,bf) @ ai.java:4918/3715` | mode2：L(slot/type/level/remaining) + M(type/level/金/银/铜/铁/木/石/time/reqType/reqLevel)，`nationBuildingResponse` 一致；mode3：5×UTF 与 `nationTextResponse` 一致 |
 | r=21 工单/指令 | `ai.e(byte[],StringBuffer) @ ai.java:4638` | status<0 → UTF 提示；否则 i16 命令数 + n×12B；`combatCommandResponse([])` 返回 10 → 客户端关窗提示。att 30B = cf 的 l..q/g/h/k（金/银/铜/附件），服务端解码成摘要 |
 | r=63 创建角色 | `ai.E @ ai.java:5688` | `[63][i16 status][i32 pid][UTF name][i32 bz][i32 bA][u8 look][u8 level]`；错误码 -105/-111/-107 均带 UTF |
