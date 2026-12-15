@@ -2991,3 +2991,12 @@ matchOrderWithListing(buyer, seller, listing, order):
   - `ce.b(ah.f, ah.g, pid, ah.e)` = o=12，e=gx、i=gy、m=地图 id；
   - 服务端在属性点/设置分支之后，若 `m` 是真实地图则 `deps.enterMap(pid,m,e,i)`。
 - 测试：`item-gaps.test.js` 增至 9 条；全量 **788 条（787 通过 + 1 PG 跳过，0 失败）**。
+
+## 六十四、融合天赋金币结算（ce type12 e=15）
+
+- 客户端融合天赋确认时（bi.java:16970-17000）：
+  `n14 = 剩余融合点`，`ce.b((byte)15, (byte)0, pid, -(n14 * av.r[1]))`；
+  `av.r={15,2}` → `av.c({15,2})` = 「2黄金」，即每剩余点扣 2 金。
+- 服务端 `applyGoldDelta`：只接受负增量（扣款），`spendGold` 校验余额；
+  余额不足返回 `insufficient_gold`，不部分扣款。
+- 测试：`item-gaps.test.js` 增至 10 条；全量 **789 条（788 通过 + 1 PG 跳过，0 失败）**。
