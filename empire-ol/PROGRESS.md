@@ -1,5 +1,14 @@
 # 烬野 / Emberwild 逆向复活进度
 
+## 最新进展（2026-12-15 续 64：国家贡献 xcontribute）
+
+- xcontribute <money1|money2|money3> 真正给国家贡献：1 金/20 银/2000 铜 = 1 点；
+- 国库新增银/铜字段并在 r=83 mode1 的 v/w 下发；贡献度进 r=41 c(95)。
+- 全量 847 条（846 通过 + 1 PG 跳过）。
+
+---
+
+
 ## 最新进展（2026-12-15 续 63：任务声望/贡献奖励接线）
 
 - 任务奖励 reward.rep/contrib 领奖时累计到 player.stats；r=41 aA 读 rep。

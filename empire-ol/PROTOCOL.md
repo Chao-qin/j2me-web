@@ -3610,3 +3610,39 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
 - `map-segments-extra.test.js`：`playerEntity({stats})` 偏移 64/68/72/76
   依次为 ar/aA/aE/aF；新角色 r=41 四字段仍为 0。
 - 全量 **844 条（843 通过 + 1 PG 跳过，0 失败）**。
+
+## 九十七、国家贡献 xcontribute 接线（国库三币种 + 贡献度）
+
+### 证据
+- 国家菜单「贡献」（`bi.java:13138`，`av.V[0]=av.d(173)`）→ 选 金/银/铜/木/石/铁
+  （`av.d(397..402)`）后预填 `xcontribute <资源名> `，资源名来自
+  `av.Z = {money1,money2,money3,wood,rock,iron}`（`bi.java:13357` / `av.java:1635`）。
+- 兑换率：字符串 1265 / zh 表 265「每贡献 1 金币增加 1 点贡献 - 每贡献 20 银两增加…」
+  → 1 金 = 1 点、20 银 = 1 点；铜按 1 银=100 铜换算 → 2000 铜 = 1 点。
+- r=83 mode1 字段：u=国家金币（`n.treasury`）、v=国库银两、w=国家货币（铜）
+  （`protocol.js nationOverviewResponse`，此前 v/w 写死 0）。
+
+### 错位
+- `xcommands` 把 `xcontribute` 直接转给 `social.donate`（**公会**捐献），
+  且用 `num(args[0])` 把资源名 `money1` 解析成 0 → 永远 `bad_amount`；
+  玩家在国家贡献窗口点确定后什么都拿不到，贡献度也永不增加。
+
+### 修复
+- 新增 `social.contribute(player, kind, amount)`：
+  - `money1` → `spendGold`，国库 `treasury += 实扣`，写国库流水；
+  - `money2` → 扣玩家银两、`nation.silver += 实扣`；
+  - `money3` → 扣玩家铜、`nation.copper += 实扣`；
+  - 贡献点 = `floor(数量 / 兑换率)`，`addStats(player,{nationContrib:points})`
+    （r=41 c(95) 直接可见）；
+  - `wood/rock/iron`：玩家侧还没有库存模型 → 明确 `unsupported_resource`，不猜；
+  - 非本国成员 → `not_in_nation`；币不够 → `insufficient_*` 且不扣款。
+- `syncNation`/`createNation` 初始化 `silver/copper/resources`；
+  `nationOverviewResponse` 的 v/w 改为下发 `n.silver/n.copper`。
+- `xcommands`：`money1..3/wood/rock/iron` 走国家贡献；纯数字参数保留旧的公会捐献。
+
+### 测试（`nation-contribute.test.js`）
+- `xcontribute money1 100`：扣 100 金、国库 +100、`nationContrib=100`、r=83 u=100；
+- `money2 40` → 2 点、银 100→60、国库银 40；`money3 3000` → 1 点、铜 5000→3000、
+  国库铜 2000；r=83 v=40 / w=2000；
+- 银不足不扣款；木材 `unsupported_resource`；未入国 `not_in_nation`。
+- 全量 **847 条（846 通过 + 1 PG 跳过，0 失败）**。
