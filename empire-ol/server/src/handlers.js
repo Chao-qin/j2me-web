@@ -4162,9 +4162,13 @@ export function handleNationInfo(params = {}) {
       a: Number(p.id) || 0, b: p.name ?? '',
       i: Number(p.level ?? 1), e: Number(p.arenaPoints ?? 0), f: 0, g: 0,
     }));
+  // ★ B/C = 国库金币/银币；z/A = 最低储备（bi.java:18088-18091 宣战输入框）。
+  //   旧实现 B=成员数 → 「Treasury has gold: 成员数」。
   return nationInfoResponse(rows, {
     n2: rows.length, by2: String(nation.leaderPid) === String(acc.id) ? 1 : 0,
-    B: rows.length, C: 0, z: 0, A: 0,
+    B: Math.max(0, Math.trunc(Number(nation.treasury) || 0)),
+    C: Math.max(0, Math.trunc(Number(nation.silver) || 0)),
+    z: 0, A: 0,
   });
 }
 

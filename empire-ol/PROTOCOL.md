@@ -3057,3 +3057,14 @@ matchOrderWithListing(buyer, seller, listing, order):
 - 另核对 `r=83 mode=2`（L/M 11 字段）、`r=84`（bf 行 + B/C/z/A）、
   `r=105`（t/cs 三模式）、`r=107`（bm 长短行）与服务端编码逐字段一致，未发现错位。
 - 测试：`nation-overview.test.js` 增至 3 条；全量 **800 条（799 通过 + 1 PG 跳过，0 失败）**。
+
+## 七十、r=84 国库字段 B/C（此前误发成员数）
+
+- 客户端 `ai.a(byte[],Vector,int[]) @ ai.java:5002` 把尾字段写进 `ai.B/C/z/A`；
+  `bi.java:18088-18091` 宣战输入框显示：
+  `Treasury has gold: B (最低储备 z)` / `With silver: C (最低储备 A)`。
+- 旧 `handleNationInfo` 发 `B: rows.length` → 窗口显示「国库金币 = 成员数」。
+- 修复：`B = nation.treasury`、`C = nation.silver`，`z/A = 0`（最低储备）。
+- `r=107` 成就/称号行已按 `bm` 解析器逐字段核对：
+  a/b/c/d/e/f/g/h/i/m/j/k/l/n 与 `achievements.listRows/titleRows` 一致，未发现错位。
+- 测试：`nation-overview.test.js` 增至 4 条；全量 **801 条（800 通过 + 1 PG 跳过，0 失败）**。
