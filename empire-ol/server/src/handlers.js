@@ -4189,13 +4189,18 @@ export function handleShop(params = {}) {
     const hasShopId = m.shopItems.some(it => Number(it.shopId) === shopId);
     if (hasShopId) m = { ...m, shopItems: m.shopItems.filter(it => Number(it.shopId) === shopId) };
   }
+  const farmShop = shop.isFarmShopId(shopId);
   const rows = shop.listShop(m, acc).map(r => ({
     ...(r.raw || {}),
     id: r.defId,
     name: r.name || r.raw?.name || '',
     desc: r.desc || r.raw?.desc || '',
-    price: r.price,
-    v1: r.price, v2: 0, v3: 0,
+    // 农场店：三段价只读第三个数（bu.Y = 农场点，ai.java:4745-4753），
+    // 前两项必须为 0，否则客户端会把它当金/银价显示。
+    price: farmShop ? 0 : r.price,
+    v1: farmShop ? 0 : r.price,
+    v2: 0,
+    v3: farmShop ? shop.farmPriceOf(m, r.defId) : 0,
     owned: r.owned,
   }));
   return shopListResponse(rows, u & 0xff, shopId);
