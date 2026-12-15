@@ -70,7 +70,8 @@
 | 路由总审计 | 客户端 65 条 r= 字面量全部注册；服务端 67 条（r33/r79 动态）；x 命令 63 条全覆盖 | PROTOCOL §145 |
 | 机器证据审计 | client-evidence-audit + route-coverage：bf.D/t 只读、无竞价请求、x 命令全覆盖 | PROTOCOL §147 |
 | 原版素材注入 | EMPIRE_WORLD_MAP_PNG/ICON_PNG 可替换生成图，无需改码 | PROTOCOL §147 |
-| 最终无源项 | wappay 回调 / 照片 WAP 外部依赖；r83 计算源/原版地图素材需原服资产 | PROTOCOL §145-§147 |
+| 原版资产考古 | jar/APK/域名/GitHub/Web 均无原服源码或世界地图素材，记录于 ARCHAEOLOGY.md | PROTOCOL §148 |
+| 最终无源项 | wappay 回调 / 照片 WAP 外部依赖；r83 计算源/原版地图素材需原服资产 | PROTOCOL §145-§148 |
 | 世界状态 ce18 | 实体 Y/Z/aa/ac/ad/ae + 心跳 type18 全链路；客户端无申请入口，后台 `/api/admin/status` 为唯一写入源；解毒草清 debuff | PROTOCOL §141 + world-status.test.js |
 | 农场点发放 | `farm.grantPoints` + `/api/admin/farm/points`（正数/100 万封顶/审计），守卫走真实 xfarmguarder | PROTOCOL §141 |
 | r=30/36 记录 70/71 | e/f/g/h/i/j/k 与暴击位按 ce.b/ab.a 解码回归 | PROTOCOL §141 + battle-round-wire.test.js |
