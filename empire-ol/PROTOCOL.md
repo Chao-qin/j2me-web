@@ -3935,3 +3935,27 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
   等于 `nationPower(胜方)` 且不以 `+` 开头；
 - `war-settle.test.js` 同步更新旧断言。
 - 全量 **865 条（864 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百零八、r=96 宝石合成：客户端真实请求是 hid+type（不是 op=combine）
+
+### 证据
+- 宝石窗选中一行 → `bi.a(row.a, row.d)` @ `bi.java:869-875` →
+  `ai.e(int,byte) @ ai.java:2573` 拼出
+  `r=96&pid=&hid=<row.a>&type=<row.d>`；
+- 行编码 `row.a = type*100 + level`（`ai.H` 列表分支与 `gemListResponse` 同源），
+  所以 `hid=101` = 红 1 级；`type` 参数是**拥有数量**（`d`），不是合成类型。
+- 旧服务端只认 `op=combine` / `combine=1`：真实请求既不合成、也不报错，
+  只是把列表原样再发一次。
+
+### 修复
+- `handleGem`：只要带 `hid` 就走合成；解码 `type=floor(hid/100)`、
+  `level=hid%100`（老 `op=combine` + `gemType/level` 仍兼容）；
+- 成功返回 by2=1：`a=新宝石编码`、`c=合成成功`；
+  失败也返回 by2=1 弹框：`c=合成失败：需要 3 颗同名同等级宝石`（库存不动）。
+
+### 测试（`gem-combine.test.js`）
+- `hid=101&type=3`（3 颗红1）→ `a=102`、红1 清空、红2×1；
+- 不足 3 颗 → by2=1、文本提示、库存不变；
+- 无 `hid` 列表请求仍 by2=0 且 `d=数量`；
+- 旧 `op=combine` 路径仍可用。
+- 全量 **869 条（868 通过 + 1 PG 跳过，0 失败）**。
