@@ -3459,3 +3459,26 @@ matchOrderWithListing(buyer, seller, listing, order):
   即 `ae=5（挂单 id）aa=2（数量）ab=500（价格）ac/ad=0`，与解析器逐字段一致，
   且正好消费到包尾。
 - 全量 **831 条（830 通过 + 1 PG 跳过，0 失败）**。
+
+## 九十、r=105 status=1 生产总览 + r=52/55 排行行
+
+### r=105 status=1（`ai.p case 1 @ ai.java:3798`）
+- 头：`u8 105 + i16 1 + u8 n`；每条 `a(slot) c(kind) g(state) i32 seconds`；
+- 尾部：`UTF farmName + u8 b + i32 totalSeconds`；
+- 客户端 `t.c()`：`b==0 → av.d(396)`，否则 `b + 级`；每栋 `cs.a()`：
+  `g=0` 空闲、`g=1 & now<e` 倒计时、`g=1 & 已到` 可收获。
+- 服务端 `timerRows` 逐字段一致；**生产中的槽 g=1/seconds>0，其它 g=0**，尾部 b=0。
+- HTTP 实测（生产 slot0）：
+```
+[(0,kind1,g=1,sec=30),(1,2,0,0),(2,3,0,0),(3,4,0,0)]
+tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
+```
+- 测试：`farm-minigame.test.js` 新增 status=1 字节级用例。
+
+### r=52 / r=55 排行行
+- r=52 `ai.l @ ai.java:2951`：`[52][i16 status][i32 n] + n×(i32 a + UTF b)`；
+- r=55 `ai.C @ ai.java:5561`：`[55][i16 status][i16 n] + n×(i32 bk + UTF bl + i32 bz)`；
+- 服务端 `rankListResponse` / `rankRowsResponse` 与之一致；
+  名称用 UTF（u16 长度），数值 i32/i16 由数据范围约束，未发现错位。
+- 测试：`list-count-bounds.test.js` 新增 200 行 r=52/r=55 逐行解析并消费完。
+- 全量 **833 条（832 通过 + 1 PG 跳过，0 失败）**。

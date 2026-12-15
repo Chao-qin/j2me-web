@@ -83,3 +83,20 @@ test('怪物组/定义与 ba 嵌套动作：u8/u16 上限截断', () => {
   const acts = many(300, i => ({ id: i + 1, name: `动作${i}` }));
   assert.deepEqual(baSegment([obj(acts)]), baSegment([obj(acts.slice(0, 255))]));
 });
+test('r=52/r=55 排行行：200 行 count 与 payload 一致、名称/数值可读', async () => {
+  const { rankListResponse, rankRowsResponse } = await import('../src/protocol.js');
+  const rows52 = many => Array.from({ length: many }, (_, i) => ({ a: i + 1, b: `名${i}` }));
+  const a = rankListResponse(rows52(200));
+  assert.equal(a.readInt32BE(3), 200, 'r=52 条数是 i32');
+  const rows55 = many => Array.from({ length: many }, (_, i) => ({ id: i + 1, name: `名${i}`, value: 1000 + i }));
+  const c = rankRowsResponse(rows55(200));
+  assert.equal(c.readInt16BE(3), 200, 'r=55 条数是 i16');
+  // 行尾可读：bz 数值在 UTF 之后
+  let q = 5;
+  for (let i = 0; i < 200; i++) {
+    assert.equal(c.readInt32BE(q), i + 1); q += 4;
+    const len = c.readUInt16BE(q); q += 2 + len;
+    assert.equal(c.readInt32BE(q), 1000 + i); q += 4;
+  }
+  assert.equal(q, c.length, 'r=55 字节完全消费');
+});

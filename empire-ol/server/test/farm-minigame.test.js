@@ -147,3 +147,29 @@ test('r=105 status=2 升级需求 u/v/w/B：与 xfarmupgrade 的实际消耗一�
   assert.equal(r2.reason, 'insufficient_item');
   assert.equal(r2.need, 1, 'v = 实际扣的道具数');
 });
+
+test('r=105 status=1 生产总览：生产中的槽 g=1/seconds，其它 g=0，尾部农场名', () => {
+  const p = newPlayer('timer');
+  assert.equal(farm.produce(p, 0, { workers: 1 }).ok, true);
+  const b = handleShopFarm({ pid: String(p.id), type: '1' });
+  assert.equal(b[0], 105);
+  assert.equal(b.readInt16BE(1), 1);
+  let q = 3;
+  const n = b.readUInt8(q++);
+  assert.equal(n, 4, '4 个建筑槽');
+  const rows = [];
+  for (let i = 0; i < n; i++) {
+    rows.push({ a: b.readUInt8(q), c: b.readUInt8(q + 1), g: b.readUInt8(q + 2), sec: b.readInt32BE(q + 3) });
+    q += 7;
+  }
+  assert.deepEqual(rows.map(r => r.a), [0, 1, 2, 3]);
+  assert.equal(rows[0].g, 1, 'slot0 生产中');
+  assert.ok(rows[0].sec > 0, '剩余秒数 > 0');
+  for (let i = 1; i < 4; i++) assert.equal(rows[i].g, 0, `slot${i} 空闲`);
+  const len = b.readUInt16BE(q); q += 2;
+  assert.equal(b.subarray(q, q + len).toString('utf8'), p.farm.name, '尾部 = 农场名');
+  q += len;
+  assert.equal(b.readUInt8(q), 0, 't.b = 0（无农场等级）'); q += 1;
+  assert.equal(b.readInt32BE(q), 0, 't.c = 0'); q += 4;
+  assert.equal(q, b.length, 'r=105 status=1 字节完全消费');
+});
