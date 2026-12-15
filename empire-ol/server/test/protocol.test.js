@@ -1355,7 +1355,7 @@ test('r66/r67 复用完整登录响应且响应头正确', () => {
 // ═══════════════════════════════════════════════════════════════════════
 // 第八批：r35 / r57 / r68 / r90
 // ═══════════════════════════════════════════════════════════════════════
-import { handleBattleStart, handleVersionCheck, handleAccountOp, handleMapSwitch, handleTaskList } from '../src/handlers.js';
+import { handleBattleStart, handleVersionCheck, handleAccountOp, handleMapSwitch, handleTaskList, handleBroadcast } from '../src/handlers.js';
 
 test('r35 战斗开始：头部 + ai.p(dis) 内联 bv[] 完全消费', () => {
   const b = handleBattleStart({});
@@ -1470,6 +1470,13 @@ test('r90 世界地图列表 + 选图挂起（ai.b @ ai.java:1770）', () => {
   assert.equal(switched.readInt32BE(5), 2, '响应头 n3 = 目标地图');
   const back = handleMap({ r: '13', pid, map: '1', b: '2304' });
   assert.equal(back.readInt32BE(5), 1, '切换只生效一次');
+});
+
+test('r18 状态广播：[18][i16 status=0] 空载荷（ai.R 只读头/状态）', () => {
+  const b = handleBroadcast({ pid: '1' });
+  assert.equal(b[0], 18);
+  assert.equal(b.readInt16BE(1), 0);
+  assert.equal(b.length, 3, 'r18 无额外载荷');
 });
 
 // ── r=50 婚姻/结婚信息（三种解析器）──

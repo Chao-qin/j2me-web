@@ -5303,3 +5303,36 @@ server routes = server/src/index.js 的 register('rNN', ...)
 - r=105 status3：pid24 slot0 `g=0`、`d=84677`（守卫剩余 ≈23.5h）。
 - 竞拍：pid1000 挂 auction 100 金起拍 → pid24 出价 100：
   金 999→899、银 107→57（税 = 100×10×5%=50 银）、铜不变。
+
+## 一百四十七、机器校验的字段/证据审计 + 原版素材注入 + 剩余范围确认
+
+### 1. 机器校验（新增测试，不依赖人工阅读）
+- `server/test/client-evidence-audit.test.js`：
+  - `bf.D` 唯一赋值 `ai.java:4952`（readByte）、`bf.t` 唯一赋值 `ai.java:4939`（readInt）；
+  - 其他反编译文件不得写 bf.D/t；`bi.java` 各只有 1 处读取（国家总览）；
+  - 客户端 `xcountry*` 命令集合精确等于 strings 353-373（无等级/声望写入）；
+  - 客户端 `ai.d((byte)N)` 只出现 1/2/3/4 —— **没有竞价请求**；
+  - 农场命令精确 7 条，`xfarmproduce` 参数无时长。
+- `server/test/route-coverage.test.js`：客户端 65 条 r= 字面量全部注册；
+  x 命令 63 条全部有 case（下行 xalter* 17 条除外）。
+- `server/test/world-map-image.test.js`：默认生成 PNG 尺寸；素材注入/非法回退。
+- `protocol.test.js` 增 r=18 空载荷断言（67 条路由全部有测试引用）。
+
+### 2. 原版素材注入（不再只能靠生成图）
+`worldMapImage.js` 支持：
+- `EMPIRE_WORLD_MAP_PNG=/path/world.png`
+- `EMPIRE_WORLD_MAP_ICON_PNG=/path/icon.png`
+PNG 签名/IHDR 校验通过就原样下发；否则回退生成的 720×480/24×24。
+拿到原服世界地图图片后无需改代码即可替换。
+
+### 3. 仍需原版服务端/素材才能证明的语义（客户端无写入路径）
+| 项 | 机器证据 | 仍缺什么 |
+|---|---|---|
+| r=83 `D`/`t` | 客户端仅解析器写入 + 总览读取；无等级/声望命令 | 原服计算/事件来源（任务？战争？运营？）；当前持久化 level/rep + 后台写入口 |
+| r=90 背景/图标 | 客户端只读 PNG 字节；无素材 | 原服世界地图 PNG/图标原件；可用环境变量注入 |
+| 竞拍 bid 税 | 客户端无 `ai.d(5/6)` 竞价请求（只 1..4） | 原服竞价税模型不可由客户端证明；当前按「出价即付税、被超价连税退」实现 |
+| wappay 到账 | r=87 只有档位；无回调报文 | 外部支付网关回调协议/密钥 |
+| 照片 | 外部 WAP `lkt/bbs/myalbum.do` | 不属于 J2ME 服务端协议 |
+
+### 4. 测试
+- 全量 **936 条（935 通过 + 1 PG 跳过，0 失败）**。
