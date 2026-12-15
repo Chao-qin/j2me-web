@@ -122,20 +122,35 @@ export function harvest(player, slot) {
 
 // ── r105 三种模式 ────────────────────────────────────────────────────
 
+// 升级需求（cs.b()/c() @ cs.java:80-114 的显示字段）：
+//   Mode 1 = 农场点（u 配 av.d(929)），Mode 2 = 矿洞水晶 ×v（w 是物品名）。
+//   detailRow 与 listRows 必须一致，否则详情窗会显示 (0黄金,0农场点) / ()。
+function upgradeNeeds(building) {
+  const level = Math.max(1, Number(building?.level) || 1);
+  return {
+    gold: 0,                 // t：本实现不收金币
+    points: level * 100,     // u：与 farm.upgrade(mode=1) 的 level*100 一致
+    itemCount: level,        // v：与 farm.upgrade(mode=2) 的 level 一致
+    itemName: '矿洞水晶',     // w：FARM_UPGRADE_ITEM 名称
+    secondCount: 0,          // x
+    secondName: '',          // y
+    reqLevel: 1,             // B：需求等级（本实现无等级门槛）
+    seconds: 0,              // z/A：升级即时完成
+  };
+}
+
 // status=2 建设管理列表（cs.a(dis) 布局，见 protocol.csRecord）。
 export function listRows(farm) {
   if (!farm) return [];
   return farm.buildings.map(b => {
     const kind = KIND[b.kind] || KIND[4];
     const sec = remainingSeconds(b);
-    // 升级方案（cs.b()/c() @ cs.java:80-114）：
-    //   Mode 1 = 农场点（u 配 av.d(929)）；Mode 2 = 矿洞水晶 ×v（w 是物品名）。
-    const pointsNeed = Math.max(1, Number(b.level) || 1) * 100;
-    const itemNeed = Math.max(1, Number(b.level) || 1);
+    const need = upgradeNeeds(b);
     return {
       a: b.slot, c: b.kind, b: b.level, p: sec, s: 0,
-      t: 0, u: pointsNeed, v: itemNeed, w: '矿洞水晶', x: 0, y: '',
-      B: 1, z: 0, A: 0,
+      t: need.gold, u: need.points, v: need.itemCount, w: need.itemName,
+      x: need.secondCount, y: need.secondName,
+      B: need.reqLevel, z: need.seconds, A: need.seconds,
       // 额外字段供 status=3 使用（csRecord 会忽略多余键）
       kind, kindName: kind.name, state: b.state,
     };

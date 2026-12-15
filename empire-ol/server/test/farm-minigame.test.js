@@ -1,7 +1,7 @@
 // 农场玩法：升级（积分/道具）、雇守卫、偷菜（xfarmupgrade/xfarmguarder/xfarmsteal）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accounts } from '../src/handlers.js';
+import { accounts, handleShopFarm } from '../src/handlers.js';
 import * as farm from '../src/farm.js';
 import * as items from '../src/items.js';
 import { dispatchXCommand } from '../src/xcommands.js';
@@ -112,4 +112,38 @@ test('r=105 status=3 详情：i/k 是当前产物，不再 No props', () => {
   assert.equal(row.k, '凝神丹', '产物名');
   assert.equal(row.j, 0);
   assert.equal(row.l, '');
+});
+
+test('r=105 status=2 升级需求 u/v/w/B：与 xfarmupgrade 的实际消耗一致', () => {
+  const p = newPlayer('reqrow');
+  const b = handleShopFarm({ pid: String(p.id), type: '2' });
+  assert.equal(b[0], 105);
+  assert.equal(b.readInt16BE(1), 2);
+  assert.equal(b.readUInt8(3), 4, '4 个建筑');
+  // csRecord：a,c,b(u8) p(i32) s(u8) t,u,0,v,w,0,x,y,B,z,A
+  let q = 4;
+  q += 3 + 4 + 1;                       // a,c,b,p,s
+  assert.equal(b.readInt32BE(q), 0, 't = 黄金 0'); q += 4;
+  assert.equal(b.readInt32BE(q), 100, 'u = 农场点 = 等级×100'); q += 4;
+  q += 4;                                // 丢弃 i32
+  assert.equal(b.readInt32BE(q), 1, 'v = 矿洞水晶数量 = 等级'); q += 4;
+  let len = b.readUInt16BE(q); q += 2;
+  assert.equal(b.subarray(q, q + len).toString('utf8'), '矿洞水晶'); q += len;
+  q += 4;                                // 丢弃 i32
+  assert.equal(b.readInt32BE(q), 0, 'x = 第二个物品数量 0'); q += 4;
+  len = b.readUInt16BE(q); q += 2;
+  assert.equal(b.subarray(q, q + len).toString('utf8'), '', 'y = 第二物品名为空'); q += len;
+  assert.equal(b.readInt32BE(q), 1, 'B = 需求等级 1'); q += 4;
+  assert.equal(b.readInt32BE(q), 0, 'z = 升级时间 0'); q += 4;
+  assert.equal(b.readInt32BE(q), 0, 'A = 升级时间 0');
+
+  // 与真实升级消耗对齐：mode1 需要 level×100 农场点，mode2 需要 level 个道具
+  const r1 = farm.upgrade(p, 0, 1);
+  assert.equal(r1.ok, false);
+  assert.equal(r1.reason, 'insufficient_points');
+  assert.equal(r1.need, 100, 'u = 实际扣的农场点');
+  const r2 = farm.upgrade(p, 0, 2);
+  assert.equal(r2.ok, false);
+  assert.equal(r2.reason, 'insufficient_item');
+  assert.equal(r2.need, 1, 'v = 实际扣的道具数');
 });
