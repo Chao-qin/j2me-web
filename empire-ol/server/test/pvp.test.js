@@ -4,6 +4,7 @@ import * as skills from '../src/skills.js';
 import { battles, BattleStore } from '../src/battle.js';
 import { derivedStatsOf, maxHpOf } from '../src/stats.js';
 import * as items from '../src/items.js';
+import { statsOf } from '../src/playerStats.js';
 import {
   accounts, handleBattleStart, handleBattleAction, handleBattleEnd,
   handleItemOp, handleItemUse, playerFor, issueBattlePermit,
@@ -167,4 +168,31 @@ test('r=33 残血持久化：上报 30 血不会被写成上限', () => {
   assert.equal(after.hp, 30);
   assert.equal(after.mp, 10);
   assert.equal(maxHpOf(after), 100, '上限仍按等级算');
+});
+
+
+test('PvP 结算统计：只有胜方 wins/kills +1，重发不重复计', () => {
+  const tag = String(Date.now());
+  const a = accounts.createPlayer(`pvpstat-a-${tag}`, `统甲${tag}`);
+  const b = accounts.createPlayer(`pvpstat-b-${tag}`, `统乙${tag}`);
+  handleBattleStart({ r: '35', pid: a.player.id, tid: b.player.id });
+  const sess = battles.get(a.player.id);
+  for (let i = 0; i < 60 && battles.get(a.player.id) && !battles.get(a.player.id).finished; i++) {
+    handleBattleAction({ r: '30', pid: a.player.id });
+  }
+  const aWon = !!battles.get(a.player.id)?.victory;
+  handleBattleEnd({ r: '33', pid: a.player.id, bs: aWon ? '2' : '1' });
+  const sa = statsOf(accounts.findPlayer(a.player.id));
+  const sb = statsOf(accounts.findPlayer(b.player.id));
+  if (aWon) {
+    assert.equal(sa.wins, 1); assert.equal(sa.kills, 1);
+    assert.equal(sb.wins, 0); assert.equal(sb.kills, 0);
+  } else {
+    assert.equal(sb.wins, 1); assert.equal(sb.kills, 1);
+    assert.equal(sa.wins, 0); assert.equal(sa.kills, 0);
+  }
+  // 重发 r=33：不应重复累计
+  handleBattleEnd({ r: '33', pid: a.player.id, bs: aWon ? '2' : '1' });
+  assert.equal(statsOf(accounts.findPlayer(a.player.id)).wins, aWon ? 1 : 0);
+  assert.equal(statsOf(accounts.findPlayer(b.player.id)).wins, aWon ? 0 : 1);
 });

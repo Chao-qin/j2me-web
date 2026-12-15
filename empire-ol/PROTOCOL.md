@@ -3541,3 +3541,29 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
   - `world-war.test.js` 宣战后 nationContrib=1；
   - `nation-overview.test.js` r=41 资料页 ar/aE/aF 下发统计值。
 - 全量 **839 条（838 通过 + 1 PG 跳过，0 失败）**。
+
+## 九十四、PvP/国战统计口径 + 队伍接受低字节修复
+
+### PvP（settlePvp）
+- r=33 通用统计钩子只处理 PvE（`!isPvp`）；
+- PvP 由 `settlePvp` 统一给**胜方** `wins+1 / kills+1`，败方不累计；
+- 双方各自写入 `player.stats`，重发 r=33 走幂等分支不会重复累计。
+- 测试：`pvp.test.js` 胜负两种分支 + 重发不重复。
+
+### 国战结算
+- `settleWarNow` 在结算时对**双方成员**各 `nationContrib +1`（参与贡献）；
+- 通过 `social.setPlayerResolver` / `setStatSink` 注入 `accounts` 查找与持久化，
+  `handlers.js` 启动时接线。
+- 测试：`world-war.test.js` 宣战者 +1（宣战）+1（结算）= 2，防守方成员 = 1。
+
+### 队伍接受 ce type4（关键修复）
+- 客户端接受邀请的指令是 `ce type4 e=0, l=m=邀请者, f=m 的低 8 位`
+  （`bi.java:5384-5388` / `team.isAcceptCommand`）；
+- `f` 在解码器里按 **readInt8** 读取：pid 低字节 128..255 会变成负数
+  （例如 pid 385 → 0x81 → -127）；
+- 旧实现用 `f < 0` 当作「比武接受」直接拒绝 → 当 pid 跨过 128/256 边界后，
+  队伍接受静默失败（全量测试在 id=385 时复现）。
+- 修复：只比较 **无符号低字节** `(m & 0xff) === (f & 0xff)`；
+  比武接受走 `ce type50 i=-3`，不依赖这条负值判断。
+- 测试：`team.test.js` 新增 pid=385 / f=-127 的识别用例。
+- 全量 **841 条（840 通过 + 1 PG 跳过，0 失败）**。

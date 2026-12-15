@@ -205,3 +205,11 @@ test('比武：ce40 邀请 → 心跳下发 ce40 → ce50 i=-3 接受进入匹�
   assert.ok(arena.queued(b.id), '被邀请者进入比武队列');
   assert.ok(arena.queued(a.id), '发起者也进入比武队列');
 });
+
+test('队伍接受：pid 低字节 >=0x80（f 读成负数）仍应识别', () => {
+  // pid 385 → 低字节 0x81，客户端字节流 readInt8 = -127；旧实现 `f<0` 直接拒绝。
+  assert.equal(team.isAcceptCommand({ type: 4, l: 385, fields: { m: 385, e: 0, f: -127 } }), true);
+  // e!=0 仍拒绝；l!=m 仍拒绝
+  assert.equal(team.isAcceptCommand({ type: 4, l: 385, fields: { m: 385, e: 1, f: -127 } }), false);
+  assert.equal(team.isAcceptCommand({ type: 4, l: 386, fields: { m: 385, e: 0, f: -127 } }), false);
+});
