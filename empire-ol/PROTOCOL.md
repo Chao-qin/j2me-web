@@ -4228,3 +4228,44 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
   `f=0x8000` 反向、`f=0x10000` 命中 East、`f=0x40000` 命中 Maya；
   并按 20/页逐页收集，避免全量测试角色数超过一页。
 - 全量 **877 条（876 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百一十八、r=85 排序方向 level=1/3/4/5 接线
+
+### 证据
+- 排序菜单 `p(int) @ bi.java:8845-8858`（窗口 141）：
+  - 第 0 项是「官阶 `av.t[av.aP]`」→ 打开窗口 142 选官阶（`bi.java:11973-11981`）；
+  - 第 1–4 项是排序方向：
+    1. "By the contribution from high to low"
+    2. "The role of low level"
+    3. "Posts from near to far"
+    4. "Immigration from the new to the old time"
+- 选择回调 `case 141 @ bi.java:11982-11997` 把方向写进 `av.aQ` 并请求 r=85：
+  `1→aQ=3`、`2→aQ=1`、`3→aQ=4`、`4→aQ=5`；
+- 显示端 `case 85 @ bi.java:7597-7648` 与 aQ 一致：
+  - `aQ=3` 第二列表头 `av.d(412)`「国家贡献度」；
+  - `aQ=4` 第二列表头 "Last Login"（`av.i(bz)+"Ago"`）；
+  - `aQ=1/5` 保持「职业等级」列。
+- 客户端**不本地排序**，返回顺序即显示顺序 → 必须服务端排序。
+
+### 数据源与实现
+| `level` | 方向 | 服务端排序键 |
+|---|---|---|
+| 1 | 等级从低到高 | `p.level` 升序 |
+| 3 | 贡献从高到低 | `playerStats.nationContrib` 降序 |
+| 4 | 最后登录由近到远 | `sessions.isOnline ? now : p.lastLoginAt` 降序（在线视为最新） |
+| 5 | 入国时间由新到旧 | `p.createdAt` 降序 |
+| 0/其他 | 默认 | 保持成员加入顺序 |
+
+- 同分时用 `id` 升序保证稳定；
+- 排序发生在 rank 过滤之后（先筛后排）。
+
+### 测试
+- `nation-overview.test.js`：国王 + 三名成员分别设置
+  `level 1/5/20/10`、`nationContrib 0/1/9/5`、
+  `lastLoginAt 1000/2000/4000/3000`、`createdAt 1000/2000/3000/4000`：
+  - `level=1` → `[K,A,C,B]`（等级升序）；
+  - `level=3` → `[B,C,A,K]`（贡献降序）；
+  - `level=4` → `[B,C,A,K]`（最后登录由近到远）；
+  - `level=5` → `[C,B,A,K]`（入国时间由新到旧）；
+  - 模式 3 行尾 `bz=9` 与排序口径一致。
+- 全量 **878 条（877 通过 + 1 PG 跳过，0 失败）**。

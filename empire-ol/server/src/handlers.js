@@ -4092,11 +4092,27 @@ export function handleNation(params) {
   const RANK_TO_BI = { 2: 1, 3: 3, 4: 4 };
   const EMPTY_RANK = new Set([5, 6, 7]);
   const nowMs = Date.now();
-  const members = (EMPTY_RANK.has(rankFilter) ? [] : nation.members)
+  const lastActiveOf = p => (sessions.isOnline(p.id) ? nowMs : (Number(p.lastLoginAt) || 0));
+  const contribOf = p => Number(playerStats.statsOf(p).nationContrib) || 0;
+  // ★ 排序方向 `level`（av.aQ）来自窗口 141 `p(int) @ bi.java:8845-8858`：
+  //   选项 1「By the contribution from high to low」→ aQ=3；
+  //   选项 2「The role of low level」→ aQ=1；
+  //   选项 3「Posts from near to far」→ aQ=4（该模式第二列就是 Last Login）；
+  //   选项 4「Immigration from the new to the old time」→ aQ=5。
+  //   客户端不本地排序，顺序只能由服务端给。
+  const byMode = {
+    1: (a, b) => (Number(a.level ?? 1) - Number(b.level ?? 1)) || (Number(a.id) - Number(b.id)),
+    3: (a, b) => (contribOf(b) - contribOf(a)) || (Number(a.id) - Number(b.id)),
+    4: (a, b) => (lastActiveOf(b) - lastActiveOf(a)) || (Number(a.id) - Number(b.id)),
+    5: (a, b) => ((Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)) || (Number(a.id) - Number(b.id)),
+  }[mode];
+  const memberPlayers = (EMPTY_RANK.has(rankFilter) ? [] : nation.members)
     .map(id => accounts.findPlayer(id))
     .filter(Boolean)
     .filter(p => !RANK_TO_BI[rankFilter]
-      || (social.nationRankCode(p) || 1) === RANK_TO_BI[rankFilter])
+      || (social.nationRankCode(p) || 1) === RANK_TO_BI[rankFilter]);
+  if (byMode) memberPlayers.sort(byMode);
+  const members = memberPlayers
     .map(p => {
       let bz = 0;
       if (mode === 3) {
