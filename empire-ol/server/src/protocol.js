@@ -828,8 +828,11 @@ export function coScene(opts = {}) {
 // co.java:652 用 y.get(Integer(tileId)) 取主图，id 必须与 coScene 的 tiles 对应。
 export function resourceSegment(resources = []) {
   if (!resources.length) return Buffer.from([0]);
-  const parts = [u8(resources.length * 3)];
-  for (const r of resources) {
+  // ai.j 的第一字节是 **short 个数**（每组 3 个 short），u8 最多 255：
+  // 超过 85 组会溢出成错误的帧数 → 后续组整体错位，这里截断。
+  const list = resources.slice(0, 85);
+  const parts = [u8(list.length * 3)];
+  for (const r of list) {
     const main = Buffer.isBuffer(r.png) ? r.png : Buffer.alloc(0);
     const overlays = (r.overlays || [])
       .filter(o => o.j >= 1 && o.j <= 23 && Buffer.isBuffer(o.png) && o.png.length)
@@ -844,6 +847,17 @@ export function resourceSegment(resources = []) {
     if (main.length) parts.push(i16(main.length), main);
     for (const o of overlays) parts.push(u8(o.png.length), o.png);
   }
+  return Buffer.concat(parts);
+}
+
+// ── r=13 bit21(0x200000)：公告文本（ai.v(dis) @ ai.java:5387-5409）──
+// [u8 条数] + n×UTF + u8 hasRecord(0) —— 第二个 u8 **无条件读取**，
+// 只发第一个字节会让 ai.n 抛 EOF 返回 6（客户端退回登录）。
+export function noticeSegment(lines = []) {
+  const list = (Array.isArray(lines) ? lines : []).slice(0, 255);
+  const parts = [u8(list.length)];
+  for (const line of list) parts.push(utf(String(line ?? '')));
+  parts.push(u8(0));   // bl 记录：0 = 没有
   return Buffer.concat(parts);
 }
 

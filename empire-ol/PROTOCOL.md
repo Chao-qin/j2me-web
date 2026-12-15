@@ -3314,3 +3314,22 @@ matchOrderWithListing(buyer, seller, listing, order):
 - 回归：`map-segments-extra.test.js` 断言三个字段为 0，锁住当前决策。
 
 - 全量 **815 条（814 通过 + 1 PG 跳过，0 失败）**。
+
+## 八十三、r=13 bit20 资源表 + bit21 公告段
+
+### bit20 res（`ai.j @ ai.java:3227`）
+- 首字节是 **short 个数**（每组 3 个 short：id/mask1/mask2），u8 最多 255；
+- 每组按 j=0..23 读 payload：j=0 用 `i16 长度`，其余用 `u8 长度`；
+- `resourceSegment` 逐字段一致；新增截断：最多 85 组（85×3=255），
+  防止资源过多时首字节溢出导致后续组错位。
+- 测试：`map-segments-extra.test.js` 断言 100 组时首字节 = 255。
+
+### bit21 notice（`ai.v @ ai.java:5387-5409`）
+- 格式：`u8 条数 + n×UTF + u8 hasRecord`；
+- ★ 第二个 u8 是**无条件读取**的：旧实现 `u8(0)` 只有 1 字节 →
+  `ai.n` 抛 EOF → 返回 6 → 客户端退回登录。
+- 修复：新增 `noticeSegment(lines)`，至少下发 `[0,0]`；
+  地图有 `noticeText` 时作为一条公告下发（客户端用 `"\n\n"` 拼接成 `bi.k`）。
+- 测试：复刻 ai.v 解析，空公告与 `noticeText='全服公告'` 两种情况都恰好消费完。
+- 说明：bit22(0x400000) 在响应解析器里没有 case，`u8(0)` 只会成为尾部冗余字节，不影响解析。
+- 全量 **817 条（816 通过 + 1 PG 跳过，0 失败）**。
