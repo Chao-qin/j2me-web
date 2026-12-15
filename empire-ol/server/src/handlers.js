@@ -4195,9 +4195,36 @@ export function handleEquipment(params = {}) {
     if (type === 1) ids = social.listFriends(acc);
     else if (type === 2) ids = social.listEnemies(acc);
     else if (type === 7) {
-      // 搜索玩家：条件在请求 f（位图）里，当前没有筛选模型 → 列其他玩家。
-      ids = (accounts.state.players || [])
-        .map(p => String(p.id)).filter(id => id !== String(acc.id));
+      // ★ 搜索玩家：条件位图 `f` 由 `av.a(byte[]) @ av.java:577-584` 生成，
+      //   `av.aL` @ av.java:1681 把每个下拉框的选项按位 OR：
+      //     [0] 在线      0x100000
+      //     [2] 性别      0x8 女 / 0x4 男（性别码没有可证据化映射，未接线）
+      //     [3] 等级      0x10 <10 / 0x20 10-20 / 0x40 20-30 / 0x80 30+
+      //     [4] 职业      0x100 Soldier / 0x200 Knight / 0x400 Wizard /
+      //                   0x800 Hunter / 0x1000 Shaman / 0x2000 Artificer
+      //   选项标签 `av.aK` @ av.java:1679；每组只选一项（av.aM）。
+      const f = Number.parseInt(params.f ?? '0', 10) || 0;
+      let pool = (accounts.state.players || [])
+        .filter(p => String(p.id) !== String(acc.id));
+      if (f & 0x100000) pool = pool.filter(p => sessions.isOnline(p.id));
+      const levelBit = f & 0xf0;
+      if (levelBit) {
+        pool = pool.filter(p => {
+          const lv = Number(p.level ?? 1);
+          if (levelBit & 0x10) return lv < 10;
+          if (levelBit & 0x20) return lv >= 10 && lv < 20;
+          if (levelBit & 0x40) return lv >= 20 && lv < 30;
+          return lv >= 30;
+        });
+      }
+      const classBit = f & 0x3f00;
+      if (classBit) {
+        // 位 → 职业下标（av.A：1 Soldier / 2 Knight / 3 Wizard / 4 Hunter / 5 Shaman / 6 Artificer）
+        const bitToKlass = { 0x100: 1, 0x200: 2, 0x400: 3, 0x800: 4, 0x1000: 5, 0x2000: 6 };
+        const want = Object.keys(bitToKlass).map(Number).find(b => classBit & b);
+        if (want) pool = pool.filter(p => Number(p.klass ?? 0) === bitToKlass[want]);
+      }
+      ids = pool.map(p => String(p.id));
     }
     // type 10/16：没有「相同任务」「婚礼邀请」数据模型，回空列表。
   }

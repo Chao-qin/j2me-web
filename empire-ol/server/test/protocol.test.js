@@ -2030,3 +2030,46 @@ test('背包/仓库/技能属于角色：不同角色互不影响', () => {
   assert.equal(playerDataFor(a.player.id, map).inventory.some(x => x.id === 424242), true);
   assert.equal(playerDataFor(b.player.id, map).inventory.some(x => x.id === 424242), false);
 });
+
+test('r40 type=7 搜索位图 f：在线/等级/职业筛选', () => {
+  const t = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const me = accounts.createPlayer(`uid-r40q-${t}`, `搜索者${t.slice(-4)}`, {}).player;
+  const a = accounts.createPlayer(`uid-r40qa-${t}`, `高级${t.slice(-4)}`, { klass: 6 }).player;
+  const b = accounts.createPlayer(`uid-r40qb-${t}`, `离线高级${t.slice(-4)}`, { klass: 6 }).player;
+  const c = accounts.createPlayer(`uid-r40qc-${t}`, `中級${t.slice(-4)}`, { klass: 3 }).player;
+  accounts.updatePlayer(a.id, { level: 35 });
+  accounts.updatePlayer(b.id, { level: 35 });
+  accounts.updatePlayer(c.id, { level: 12 });
+  sessions.touch(a.id, { mapId: 1, x: 8, y: 6 });
+  sessions.touch(c.id, { mapId: 1, x: 8, y: 6 });
+
+  const idsOf = (f) => {
+    const buf = handleEquipment({ pid: String(me.id), type: '7', page: '0', f: String(f) });
+    const n = buf.readInt16BE(3);
+    const p = reader(buf, 5);
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      out.push(buf.readInt32BE(p.pos));
+      readBxDetail(buf, p, true);
+    }
+    assert.equal(p.pos, buf.length, '搜索列表字节完全消费');
+    return out.map(Number);
+  };
+
+  const lv30 = idsOf(0x80);          // 30 级以上
+  assert.ok(lv30.includes(Number(a.id)), '等级 35 命中 30+');
+  assert.ok(!lv30.includes(Number(c.id)), '等级 12 不命中 30+');
+
+  const lv1020 = idsOf(0x20);        // 10-20 级
+  assert.ok(lv1020.includes(Number(c.id)), '等级 12 命中 10-20');
+  assert.ok(!lv1020.includes(Number(a.id)), '等级 35 不命中 10-20');
+
+  const art = idsOf(0x2000);         // 职业 Artificer = 6
+  assert.ok(art.includes(Number(a.id)) && art.includes(Number(b.id)), '两名工匠');
+  assert.ok(!art.includes(Number(c.id)), '法师不在工匠筛选内');
+
+  const onlineArt = idsOf(0x100000 | 0x2000);  // 在线 + 工匠
+  assert.ok(onlineArt.includes(Number(a.id)), '在线工匠命中');
+  assert.ok(!onlineArt.includes(Number(b.id)), '离线工匠被在线条件排除');
+  assert.ok(!onlineArt.includes(Number(c.id)), '在线法师被职业条件排除');
+});
