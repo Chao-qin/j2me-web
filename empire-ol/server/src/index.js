@@ -39,7 +39,7 @@ import {
   handleHeartbeat, handleMap, handleMerchant, handleNoticeText, handlePList, handleGeneric, handleServerList, handleCreatePlayer,
   handleMove, handleBroadcast, handleInventory, handleItemOp, handleAttack, handleList23, handleBattleReport, handleQuery28, handleTaskList, handleMail, handleMercenary, handleNation, handlePetDetail,
   handleProfile, handleEquipment, handleWarehouse, handleRankList, handleShop, handleShopFarm, handleWorldWarList, handleForgeList,
-  handleNationText, handleNationInfo, handleAttributes, handleTextMessage,
+  handleNationText, handleNationInfo, handleAttributes, handleRecharge, handleTextMessage,
   handleSkillDetail, handleItemDetail, handleCommandResult, handleAuction, handleGem,
   handleShopEnter, handleShopLeave, handleMapUpdate, handleStall, handleItemUse, handleSkillOp,
   handleRank48, handleHomeWarehouse, handleArenaDetail, handleRank52, handleBattleAction,
@@ -134,7 +134,7 @@ register('r80', handleShop);          // 商店列表（ai.g @ ai.java:4729）
 register('r105', handleShopFarm);     // 商店/农场/建筑（ai.p @ ai.java:3798）
 register('r83', handleNationText);    // 国家/频道文本（ai.a @ ai.java:4918）
 register('r84', handleNationInfo);    // 国家成员/申请（ai.a @ ai.java:5002）
-register('r87', handleAttributes);    // 属性列表（ai.D @ ai.java:5587）
+register('r87', handleRecharge);    // 充值档位（ai.D @ ai.java:5587；窗口 87）
 register('r88', handleTextMessage);   // 文本消息（ai.b @ ai.java:4155）
 register('r89', handleTextMessage);   // 文本消息（ai.c @ ai.java:4170）
 // 第六批：分发器剩余可解析命令
