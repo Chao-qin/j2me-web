@@ -61,7 +61,10 @@
 | r=83 `e/f/g` 入境费 | 客户端三币显示；命令只有 `enterFee` 一个金额，银/铜恒 0 | PROTOCOL §137 |
 | 客户端 x 命令全量 | 94 条中推送类 27 条；其余请求全部有 case；新增逐条 handled 回归 | PROTOCOL §139 + xcommands-coverage.test.js |
 | 兑换码到账 | `xcoupon` 金币+物品+次数/过期/每人一次；HTTP +500 金、二次兑换被拒 | PROTOCOL §139 |
-| 心跳任务/背包命令 | 12B 记录必须 `compressCeRecord` 成 ce.d 压缩流，否则客户端整批丢命令 | PROTOCOL §138 + heartbeat-cmd-codec.test.js |
+| 心跳任务/背包命令 | 12B 记录必须 `compressCeRecord` 成 ce.d 压缩流，否则客户端整批丢命令 | PROTOCOL §138/§140 + heartbeat-cmd-codec.test.js |
+| 国战储备银 | `reserveSilver` 已存储/扣款；r=83 r/s、r=26 j/k、r=25 k 全部接线 | PROTOCOL §140 |
+| r=51 家园升级费用/时间 | 客户端 bt 读取四项；命令无参数、原服数值无来源 → 金价即时升级，其余 0 | PROTOCOL §140 |
+| r=93 ac/ad 银/铜价 | 寄售只有金价模型；银/铜价无输入 → 0 | PROTOCOL §140 |
 | r=85 批准入国 | `xcountryaccept` 后回写 nationId；HTTP r85 rank7 清空、bI 7→1 | PROTOCOL §138 |
 | r=84 `z/A` 宣战最低储备 | 语义=最低储备（低于 z 且低于 A → 客户端报错）；数值无客户端常量，服务端配 0 | PROTOCOL §106/§136 |
 | r=40 type=7「照片」组 `0x2/0x1` | 无自定义头像/照片字段（造型只有 face 0..3） | PROTOCOL §117 |

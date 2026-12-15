@@ -68,6 +68,38 @@ test('r=83 mode=1 无国家：a=0 且只发 8 字节', () => {
   assert.equal(b.length, 8);
   assert.equal(b.readInt32BE(4), 0);
 });
+test('r=83 r/s 与 r=26 j/k = 宣战储备金/银（银已接线）', () => {
+  const a = newPlayer('wres-a');
+  const b = newPlayer('wres-b');
+  const na = social.createNation(a, `储A${Date.now()}`).nation;
+  const nb = social.createNation(b, `储B${Date.now()}`).nation;
+  na.treasury = 1000;
+  na.silver = 100;
+  const decl = social.declareWar(a, nb.id, 300, { reserveSilver: 40 });
+  assert.equal(decl.ok, true, JSON.stringify(decl));
+  assert.equal(na.treasury, 700);
+  assert.equal(na.silver, 60);
+
+  const o = parseOverview(handleNationText({ pid: String(a.id), type: '1' }));
+  assert.equal(o.l, 1, '有战争');
+  assert.equal(o.r, 300, 'r = 储备金币');
+  assert.equal(o.s, 40, 's = 储备银币');
+
+  const rows = social.warNationRows(a);
+  const mine = rows.find(x => x.a === social.nationNumId(nb));
+  assert.ok(mine);
+  assert.equal(mine.j, 300, 'r=26 p.j = 储备金币');
+  assert.equal(mine.k, 40, 'r=26 p.k = 储备银币');
+
+  const list = social.warListRows();
+  const warRow = list.find(x => x.j === 300);
+  assert.ok(warRow);
+  assert.equal(warRow.k, 40, 'r=25 行 k = 储备银币');
+
+  // 清理：避免未结算战争影响后续 r=27 无战争用例（liveops.json 跨文件共享）
+  social.settleWar(decl.war.id, na.id);
+});
+
 test('r=83 mode=3 国家文本：5 行都有内容（公告/税率/入境费不再空）', () => {
   const king = newPlayer('txt');
   const created = social.createNation(king, `文本国${Date.now()}`);

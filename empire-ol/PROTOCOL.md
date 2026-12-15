@@ -4990,3 +4990,48 @@ r85 all  = [(24,bI=4), (1,bI=7)]；rank=7 = [(1,bI=7)]
 - 结论：两者都是**服务端自驱状态**，客户端不提供数值/时长来源；
   本实现没有「收获保护/建造计时」的原服数据，保持 `d=0`、状态只用 0/1。
   已加测试锁住 `detailRow.d === 0` 与 0/1 状态编码，避免未来误填假数据。
+
+## 一百四十、服务端→客户端 CE builder 全量审计 + 剩余零字段核对
+
+### 1. CE 推送 builder 压缩流审计（ce.a → ce.d）
+心跳命令块 `[u8 块长度][ce.c 压缩流]`，压缩流 = `4B 共享 l + [type][bytes5..11]`
+（type1/2 → `0xE0/0xF0|e`）。全部 builder 逐条解码验证：
+
+| builder | type | 字段 | 测试 |
+|---|---|---|---|
+| `cePositionCommand` | 4 | l, m=0, e=gx, f=gy | `heartbeat-cmd-codec.test.js` |
+| `ceTeamInviteCommand` | 37 | l=邀请者, m=被邀请者 | 同上 |
+| `ceDuelInviteCommand` | 40 | l=发起者, m=目标 | 同上 |
+| `ceNationInviteCommand` | 41 | l=邀请者, m=被邀请者 | 同上 |
+| `ceHandshakeCommand` | 50 | l, m, e, i=组 | 同上 |
+| `ceMissionCommand`→`compressCeRecord` | 12 | m=mask, e=82, i=quest | 同上 |
+| `ceMissionProgress`→`compressCeRecord` | 12 | m=增量, e=99, i=target | 同上 |
+| `ceBagAdd`→`compressCeRecord` | 14 | m=defId, e=1, f=count | 同上 |
+| `heartbeatBattleResponse`（r=12 内联） | 50 | 同上 | 同上 |
+
+结论：心跳路径只有这 8 类 builder，全部符合 `ce.d`；没有剩余裸 12B 记录。
+
+### 2. 国战储备**银**字段接线（发现并修复）
+- 客户端 `p.a()`（ad.java:14-18）把 `j/k/l` 显示成三币「War reserve」；
+  `bf.r/s`（r=83 mode1）也是金/银储备（bi.java:18536-18555）。
+- `declareWar(..., { reserveSilver })` 与 `acceptWarDemand` 已经存/扣银，
+  但两处响应仍硬编码 0：
+  - `warNationRows`（r=26）`k: 0`；
+  - `warListRows`（r=25）`k: 0`；
+  - `handleNationText`（r=83 mode1）`reserveSilver: 0`。
+- 修复：全部改为 `war.reserveSilver`；测试在 `nation-overview.test.js`
+  断言 `r=83 r/s = 300/40`、`r=26 p.j/p.k = 300/40`、`r=25 k = 40`。
+- 客户端没有铜储备输入（r=88 只有 m1/m2），`l`/`o` 保持 0 合法。
+
+### 3. 剩余零字段核对（有客户端读取点）
+| 位置 | 字段 | 客户端读取 | 结论 |
+|---|---|---|---|
+| r=51 家园 | `e` 物品数量 / `g` 银 / `h` 铜 / `i` 升级剩余秒 | bt.java:45-53 显示三项费用+道具+时间；`i>0` 显示升级中 | 客户端升级命令无参数，原服费用/时长无来源；本实现只收金币、即时完成 → e/g/h/i=0；`c` 仅展示 |
+| r=93 拍卖行 | `ac/ad` | bi.java:2769 编辑价格时作为银/铜价传入 r=92 sl | 客户端寄售只有三个价格输入框，但服务端只建模金币价 → 银/铜=0 |
+| r=26/25 国战 | `m/n/o` 木/铁/石 | p.a(false) 追加显示 | 国战储备只支持金/银（r=88 m1/m2），资源无设置入口 → 0 |
+| r=27 战况 | `c` 军力 | bi.java:6947-6954 第三列 | 无兵力模型，用战争储备金作代理（已注释） |
+| r=41 角色详情 | 全部字段 | bv profile 窗 | 已核对：声望/贡献/胜负/杀敌/国家/官阶/配偶均有真实来源 |
+| r=43 宠物详情 | 技能/属性 | bvDetailEntity | 技能列表由 pets.js 填充，属性来自宠物对象 |
+
+上述零值均为「客户端有读取点、但没有客户端输入/原服数据来源」，
+不是漏接；其余响应字段已逐项有来源。
