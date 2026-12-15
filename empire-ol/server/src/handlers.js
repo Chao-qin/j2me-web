@@ -438,13 +438,17 @@ function enterMapFor(pid, mapId, pos = null) {
   const requested = Number(mapId) || 0;
   const dest = world.getMap(requested);
   if (!dest) return { ok: false, reason: 'unknown_map' };
+  // 婚礼殿堂：客户端用地图 id 1099（中式）/2099（西式）判断婚礼场景
+  // （bi.java:19372），但内容里没有这两张图。world.getMap 会回落到 1 号图，
+  // 响应头必须保留 1099/2099，否则客户端进不了婚礼场景。
+  const weddingHall = requested === 1099 || requested === 2099;
   const entry = dest.entry || dest.spawn || { x: 48, y: 48, dir: 0 };
   // pos 是像素坐标（type4 的 e/f 是格坐标，调用方已 ×24）
   const px = Number(pos?.x);
   const py = Number(pos?.y);
   // ★ 农场图 id（0x20000000|pid）在 world.getMap 里会回落到 1 号图，
   //   但响应头必须保留农场 id，否则客户端不会进入农场。
-  const targetId = (requested & 0x20000000) ? requested : Number(dest.id);
+  const targetId = (requested & 0x20000000) || weddingHall ? requested : Number(dest.id);
   pendingMaps.set(String(pid), {
     map: targetId,
     x: Number.isFinite(px) && px >= 0 ? px : (Number(entry.x) || 48),
