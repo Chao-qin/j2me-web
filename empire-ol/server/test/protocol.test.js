@@ -1397,7 +1397,18 @@ test('r68 账号操作 [68][u8 op][i16 status][UTF value]（ai.h @ ai.java:4299�
 
 test('r90 世界地图列表 + 选图挂起（ai.b @ ai.java:1770）', () => {
   const pid = '334455';
-  const b = handleMapSwitch({ pid, map: '-1' });
+  // 单测的默认世界模板没有 placements.portals；注入 1↔2 的传送门验证连线，
+  // 生产内容（content/world.v2.json）每张地图都有该字段。
+  const m1 = world.getMap(1); const m2 = world.getMap(2);
+  const saved1 = m1.portals; const saved2 = m2.portals;
+  m1.portals = [{ portalId: 1, targetMapId: 2 }];
+  m2.portals = [{ portalId: 1, targetMapId: 1 }];
+  let b;
+  try {
+    b = handleMapSwitch({ pid, map: '-1' });
+  } finally {
+    m1.portals = saved1; m2.portals = saved2;
+  }
   assert.equal(b[0], 90);
   assert.equal(b.readInt16BE(1), 1);        // status 必须在 1..10
   let p = 3;
@@ -1418,7 +1429,25 @@ test('r90 世界地图列表 + 选图挂起（ai.b @ ai.java:1770）', () => {
     assert.equal(h, Number(m.levelMin ?? 0), `map ${id} levelMin`);
     assert.equal(iv, Number(m.levelMax ?? 0), `map ${id} levelMax`);
   }
-  assert.equal(b.readInt16BE(p), 0); p += 2; // ai.s：short[][] 条数
+  // ai.s：short[][] 连线（每条 4×i16），由内容 placements.portals 生成。
+  const lineCount = b.readInt16BE(p); p += 2;
+  assert.ok(lineCount > 0, '世界地图必须有传送门连线');
+  const seen = new Set();
+  for (let i = 0; i < lineCount; i++) {
+    const x1 = b.readInt16BE(p); const y1 = b.readInt16BE(p + 2);
+    const x2 = b.readInt16BE(p + 4); const y2 = b.readInt16BE(p + 6); p += 8;
+    const ends = [[x1, y1], [x2, y2]];
+    for (const [x, y] of ends) {
+      const hit = [...world.allMaps()].find(m => Number(m.mapX) === x && Number(m.mapY) === y);
+      assert.ok(hit, `连线端点 (${x},${y}) 必须是地图节点坐标`);
+    }
+    seen.add(`${x1},${y1}-${x2},${y2}`);
+  }
+  assert.equal(seen.size, lineCount, '连线不重复');
+  // 1↔2 至少一条
+  const e1 = `${m1.mapX},${m1.mapY}`; const e2 = `${m2.mapX},${m2.mapY}`;
+  assert.ok([...seen].some(k => k === `${e1}-${e2}` || k === `${e2}-${e1}`),
+    '荒村↔荒村外域连线存在');
   assert.equal(b.readUInt8(p), 0); p += 1;   // 无附加图片
   assert.equal(p, b.length, 'r90 字节完全消费');
 

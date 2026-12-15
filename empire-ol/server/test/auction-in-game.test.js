@@ -18,6 +18,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as auction from '../src/auction.js';
 import { accounts, playerFor, handleItemDetail, handleAuctionConfirm, handleCommandResult, handleAuction, matchesAuctionFilter } from '../src/handlers.js';
+import { inflateQueue, decodeCommand } from '../src/commands.js';
 import { world } from '../src/world.js';
 import * as items from '../src/items.js';
 
@@ -122,8 +123,12 @@ function parseR92(buf) {
   if (status < 0) return { head, status, msg, result: null, consumed: p };
   const result = buf[p++];
   const cmdCount = buf.readInt16BE(p); p += 2;
-  p += cmdCount * 12;
-  return { head, status, msg, result, commands: cmdCount, consumed: p };
+  const commands = [];
+  for (let i = 0; i < cmdCount; i++) {
+    const raw = buf.subarray(p, p + 12); p += 12;
+    commands.push(...inflateQueue(raw).map(decodeCommand));
+  }
+  return { head, status, msg, result, commands, consumed: p };
 }
 
 // ── r=93 搜索 ─────────────────────────────────────────────────────
@@ -138,8 +143,16 @@ test('r=93 我的寄售：只列自己的挂单，status=1，字节恰好消费�
   assert.equal(sold.head, 92);
   assert.equal(sold.status, 0);
   assert.equal(sold.msg, '');
-  assert.equal(sold.result, 0);
+  // ai.k @ ai.java:6333 返回值 2 → 刷新背包并关闭确认框（bi.java:8181）
+  assert.equal(sold.result, 2);
   assert.equal(sold.consumed, okSell.length);
+  // type14 e=9：按背包槽扣掉上架数量（ce.java:1484 case 14）
+  assert.equal(sold.commands.length, 1);
+  assert.equal(sold.commands[0].type, 14);
+  assert.equal(sold.commands[0].fields.e, 9);
+  assert.equal(sold.commands[0].fields.f, -3);
+  const soldRow = items.bagRowsOf(me).find(r => Number(r.id) === DEF_ID);
+  assert.equal(sold.commands[0].fields.g, soldRow?.slot ?? -1, 'g = 客户端背包槽位');
 
   const buf = handleItemDetail({ pid: me.id, type: '1', page: '0' });
   const got = parseR93(buf);
@@ -196,7 +209,10 @@ test('r=92 type=1 上架扣物品；type=2 是「求购单」并托管金币（�
   const orderResp = handleAuctionConfirm({
     pid: buyer.id, type: '2', sl: slHex({ count: 2, gold: 200, defId: DEF_ID }),
   });
-  assert.equal(parseR92(orderResp).status, 0, '求购应成功');
+  const orderParsed = parseR92(orderResp);
+  assert.equal(orderParsed.status, 0, '求购应成功');
+  assert.equal(orderParsed.result, 2, '求购成功同样返回 2（关闭确认框/刷新）');
+  assert.equal(orderParsed.commands.length, 0, '求购不扣背包物品');
   const mineOrders = auction.listOrders({ buyerPid: buyer.id });
   assert.equal(mineOrders.length, 1);
   assert.equal(mineOrders[0].count, 2);

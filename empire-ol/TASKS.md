@@ -68,6 +68,9 @@
 | 世界状态 ce18 | 实体 Y/Z/aa/ac/ad/ae + 心跳 type18 全链路；客户端无申请入口，后台 `/api/admin/status` 为唯一写入源；解毒草清 debuff | PROTOCOL §141 + world-status.test.js |
 | 农场点发放 | `farm.grantPoints` + `/api/admin/farm/points`（正数/100 万封顶/审计），守卫走真实 xfarmguarder | PROTOCOL §141 |
 | r=30/36 记录 70/71 | e/f/g/h/i/j/k 与暴击位按 ce.b/ab.a 解码回归 | PROTOCOL §141 + battle-round-wire.test.js |
+| r=90 世界地图连线 | `placements.portals[].targetMapId` → aj.a 线段（端点=地图节点坐标） | PROTOCOL §142 + protocol.test.js |
+| r=92 上架回包 | 成功返回 2 + ce14 e=9 背包槽增量；修复物品不消失/二次上架失败 | PROTOCOL §142 + auction-in-game.test.js |
+| 「r=40 照片」 | 实为外部 WAP `lkt/bbs/myalbum.do`（bi.java:16359-16366），非 J2ME 协议；r=40 是好友/黑名单/同任务/婚礼邀请 | PROTOCOL §142 |
 | r=85 批准入国 | `xcountryaccept` 后回写 nationId；HTTP r85 rank7 清空、bI 7→1 | PROTOCOL §138 |
 | r=84 `z/A` 宣战最低储备 | 语义=最低储备（低于 z 且低于 A → 客户端报错）；数值无客户端常量，服务端配 0 | PROTOCOL §106/§136 |
 | r=40 type=7「照片」组 `0x2/0x1` | 无自定义头像/照片字段（造型只有 face 0..3） | PROTOCOL §117 |
