@@ -3333,3 +3333,28 @@ matchOrderWithListing(buyer, seller, listing, order):
 - 测试：复刻 ai.v 解析，空公告与 `noticeText='全服公告'` 两种情况都恰好消费完。
 - 说明：bit22(0x400000) 在响应解析器里没有 case，`u8(0)` 只会成为尾部冗余字节，不影响解析。
 - 全量 **817 条（816 通过 + 1 PG 跳过，0 失败）**。
+
+## 八十四、r=13 bit17 entities + bit19 fra
+
+### bit17 entities（`ai.h @ ai.java:3140` + `ai.a(dis,false) @ 3511`）
+- 每条 bv：`i16 id + UTF 名 + i32 bz + i32 bA + u8 look/bt/bv/bw + u8 ax
+  + i32 hp + i16 mp/i + u8 j + 15×i16 + 4×(i16+u8+u8) + u8 ay/az + i16 C`；
+- 之后 `u8 n` 外观表（本服务端发 0 条 → `ai.a` 直接返回空）；
+- `monsterDefsSegment` 逐字段一致，未发现错位；
+- 测试：`map-segments-extra.test.js` 复刻 ai.h，断言字段与字节完全消费。
+
+### bit19 fra（`ai.k @ ai.java:3268`）
+- 首字节是 **short 个数**（每组 `i16 id + i16 mask`），u8 上限 255；
+  超过 127 组会溢出组数 → 帧数据/第二段整体错位；
+- 第二段每条：`i16 id + u8 vLen + v + i16 uLen + u`；
+  ★ 客户端 `vLen<=0` 时 `continue`，**不会读 uLen/u**；
+- 旧 `propSegment` 两个边界都没防：
+  - `props.length` 直接 `*2 & 0xff`；
+  - `v` 为空的 spriteArt 仍写 u 段 → 客户端把 uLen 当下一条 id。
+- 修复：
+  - `props` 截断到 127；spriteArt 截断到 255；
+  - 过滤 `v` 为空的 spriteArt（客户端无法表示）。
+- 说明：当前 `world.propArt` 的 v 都是 `apFrameTable(png)`（6 字节），正常路径不触发；
+  边界加固防止内容包/后续改动踩坑。
+- 测试：200 prop → 首字节 254；空 v 条目被过滤且整段恰好消费完。
+- 全量 **819 条（818 通过 + 1 PG 跳过，0 失败）**。

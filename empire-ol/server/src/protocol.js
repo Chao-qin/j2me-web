@@ -1057,8 +1057,16 @@ export function bxNameListResponse(players = []) {
 // coScene 的 ap 段 id 必须与这里一致，否则装饰不显示。
 export function propSegment(props = [], spriteArt = []) {
   if (!props.length && !spriteArt.length) return Buffer.from([0]);
-  const parts = [u8((props.length * 2) & 0xff)];
-  for (const p of props) {
+  // ai.k 第一字节是 **short 个数**（每组 id+mask 两个 short），u8 上限 255：
+  // 超过 127 组会溢出成错误组数，后续帧/第二段整体错位。
+  const list = props.slice(0, 127);
+  // 第二段的 v 帧表长度是 u8；客户端 `n4<=0` 会 continue 并**跳过**后面的 u 段，
+  // 所以 v 为空的条目必须过滤，否则会把 u 长度读成下一条 id。
+  const arts = spriteArt
+    .filter(a => Buffer.isBuffer(a.v) && a.v.length)
+    .slice(0, 255);
+  const parts = [u8(list.length * 2)];
+  for (const p of list) {
     const frames = (p.frames || [])
       // model：创作台导出的 .spr 字节（优先于 PNG）
       .filter(f => f.j >= 1 && f.j <= 10
@@ -1075,8 +1083,8 @@ export function propSegment(props = [], spriteArt = []) {
   }
   // 第二段：co.v / co.u（ar 的 `/building/` 路径用它们加载子图）
   // 每条：i16 id + u8 v长度 + v（帧矩形表）+ i16 u长度 + u（PNG）
-  parts.push(u8(Math.min(spriteArt.length, 255)));
-  for (const a of spriteArt) {
+  parts.push(u8(arts.length));
+  for (const a of arts) {
     const v = Buffer.isBuffer(a.v) ? a.v : Buffer.alloc(0);
     const u = Buffer.isBuffer(a.u) ? a.u : Buffer.alloc(0);
     parts.push(i16(a.id ?? 0), u8(v.length & 0xff), v, i16(u.length), u);
