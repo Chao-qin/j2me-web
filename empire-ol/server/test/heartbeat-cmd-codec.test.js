@@ -83,7 +83,7 @@ test('全部服务端→客户端 CE builder 都是 ce.d 压缩流（37/40/41/50
     ['progress99', compressCeRecord(ceMissionProgress(11, 5001, 3)), 12, { l: 11, m: 3, e: 99, i: 5001 }],
     ['bag14', compressCeRecord(ceBagAdd(11, 20001, 4)), 14, { l: 11, m: 20001, e: 1, f: 4 }],
     // type 18：l=实体 id、e=清除标志、f=1buff/2debuff、g=状态、h=数值、i=分钟
-    ['status18', compressCeRecord(ceStatusCommand({ pid: 11, kind: 'buff', state: 7, value: 12, minutes: 30 })), 18,
+    ['status18', ceStatusCommand({ pid: 11, kind: 'buff', state: 7, value: 12, minutes: 30 }), 18,
       { l: 11, e: 0, f: 1, g: 7, h: 12, i: 30 }],
   ];
   for (const [name, cmd, type, fields] of cases) {

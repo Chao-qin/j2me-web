@@ -7,6 +7,7 @@ import { accounts, handleItemUse, pushWorldStatus } from '../src/handlers.js';
 import * as worldStatus from '../src/worldStatus.js';
 import * as items from '../src/items.js';
 import { ceStatusCommand } from '../src/protocol.js';
+import { inflateQueue, decodeCommand } from '../src/commands.js';
 
 function newPlayer(tag = 'ws') {
   const t = `${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -15,19 +16,20 @@ function newPlayer(tag = 'ws') {
   return accounts.findPlayer(p.id);
 }
 
-/** 复刻 ce.b(byte[]) @ ce.java:2214-2221 的 case 18。 */
+/** 先按 ce.d 解压，再用 ce.b case 18 的字段序还原（ce.java:2214-2221）。 */
 function decodeStatus(buf) {
-  assert.equal(buf.length, 12);
-  const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
-  assert.equal(b[0], 18);
+  const recs = inflateQueue(Buffer.isBuffer(buf) ? buf : Buffer.from(buf));
+  assert.equal(recs.length, 1);
+  const r = decodeCommand(recs[0]);
+  assert.equal(r.type, 18);
   return {
-    type: b[0],
-    pid: b.readInt32BE(1),
-    clear: b[5],
-    kind: b[6],
-    state: b[7],
-    value: b[8],
-    minutes: b.readInt16BE(9),
+    type: r.type,
+    pid: r.l,
+    clear: r.fields.e,
+    kind: r.fields.f,
+    state: r.fields.g,
+    value: r.fields.h,
+    minutes: r.fields.i,
   };
 }
 
