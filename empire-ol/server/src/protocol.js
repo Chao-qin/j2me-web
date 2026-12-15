@@ -1841,9 +1841,11 @@ export function skillDetailResponse(rows = [], u = 0) {
 // [93][i16 status][u8 分类][u8 n] + 每条 bu + i32 ae + UTF(丢弃) + u8 aa + 3×i32
 // ★ status 会被分发器 case 93 用来选 ao(87/88/89) 列表界面（1/2/3），
 //   不能用 0；默认回请求 type。
-export function itemDetailResponse(rows = [], category = 1, status = 1) {
+export function itemDetailResponse(rows = [], taxPercent = 5, status = 1) {
   rows = rows.slice(0, 127);
-  const parts = [u8(93), i16(status), u8(category & 0xff), u8(rows.length)];
+  // 第 3 字节是客户端 `av.bv`（税率%），用于购买确认窗加税（ai.java:6388、
+  // av.java:1482-1507）；以前误发搜索 type，导致 1/2/3% 的假税率。
+  const parts = [u8(93), i16(status), u8(taxPercent & 0xff), u8(rows.length)];
   for (const it of rows) {
     parts.push(
       buItem(it), i32(it.ae ?? 0), utf(''),

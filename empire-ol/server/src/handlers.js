@@ -43,6 +43,7 @@ import * as contests from './contests.js';
 import * as recharge from './recharge.js';
 import * as wedding from './wedding.js';
 import * as auction from './auction.js';
+import { AUCTION_TAX_PERCENT } from './auction.js';
 import * as gems from './gems.js';
 import * as activities from './activities.js';
 import * as rankings from './rankings.js';
@@ -2775,9 +2776,9 @@ export function handleItemDetail(params = {}) {
       // 12-13 起挂单 id 是数字串；老数据 `auc_...` 转不成数字时退化为序号（只能看不能撤）。
       ae: Number.isFinite(Number(a.id)) ? Number(a.id) : start + i + 1,
       aa: Number(a.count) || 1,
-      ab: Number(a.price) || 0,
-      ac: 0,
-      ad: 0,
+      ab: Number(a.priceGold ?? a.price) || 0,
+      ac: Number(a.priceSilver) || 0,
+      ad: Number(a.priceCopper) || 0,
     };
   });
   // 空结果就回 count=0：客户端 `bi.java:8188` 会自己提示「没有寄售请求」，
@@ -2787,7 +2788,7 @@ export function handleItemDetail(params = {}) {
   //   type=2/3（搜索/过滤器）→ status=2 → cg(45)（标题「Exchange」，选项含
   //   `av.d(1)` 购买）。以前一律回 1，导致搜索别人的挂单也显示「撤销寄售」。
   const status = type === 1 ? 1 : 2;
-  return itemDetailResponse(slice, type & 0xff, status);
+  return itemDetailResponse(slice, AUCTION_TAX_PERCENT, status);
 }
 
 function itemNameOf(listing = {}) {
@@ -2881,8 +2882,12 @@ export function handleCommandResult(params = {}) {
     if (!res.ok) return commandResultResponse({ action: 0 });
     persistItems(acc);
     if (seller) persistItems(seller);
-    accounts.updatePlayer(pid, { gold: acc.gold, goldLedger: acc.goldLedger });
-    if (seller) accounts.updatePlayer(seller.id, { gold: seller.gold, goldLedger: seller.goldLedger });
+    accounts.updatePlayer(pid, { gold: acc.gold, silver: acc.silver, copper: acc.copper, goldLedger: acc.goldLedger });
+    if (seller) {
+      accounts.updatePlayer(seller.id, {
+        gold: seller.gold, silver: seller.silver, copper: seller.copper, goldLedger: seller.goldLedger,
+      });
+    }
     return commandResultResponse({ action: 1, item: items.catalogDef(listing?.defId ?? defId) });
   }
   if (op === 2) {
@@ -2914,8 +2919,14 @@ export function handleCommandResult(params = {}) {
     persistItems(acc);
     const buyer = accounts.findPlayer(String(res.order?.buyerPid ?? ''));
     if (buyer) persistItems(buyer);
-    accounts.updatePlayer(pid, { items: acc.items });
-    if (buyer) accounts.updatePlayer(buyer.id, { items: buyer.items });
+    accounts.updatePlayer(pid, {
+      items: acc.items, gold: acc.gold, silver: acc.silver, copper: acc.copper,
+    });
+    if (buyer) {
+      accounts.updatePlayer(buyer.id, {
+        items: buyer.items, gold: buyer.gold, silver: buyer.silver, copper: buyer.copper,
+      });
+    }
     return commandResultResponse({ action: 3, item: items.catalogDef(res.order?.defId ?? defId) });
   }
   if (op === 5) {
@@ -2940,7 +2951,9 @@ export function handleCommandResult(params = {}) {
       .find(o => String(o.id) === String(defId));
     if (myOrder) {
       const r = auction.cancelOrder(acc, myOrder.id);
-      accounts.updatePlayer(pid, { gold: acc.gold, goldLedger: acc.goldLedger });
+      accounts.updatePlayer(pid, {
+        gold: acc.gold, silver: acc.silver, copper: acc.copper, goldLedger: acc.goldLedger,
+      });
       // ★ ai.q(byte[]) @ ai.java:6440-6448：action==4 时客户端用响应的 i32 n3
       //   在 aR 里删掉 `au.a == n3` 的本地行；不回 mid 就会留下一张幽灵单据。
       return commandResultResponse({ n3: Number(defId) || 0, action: r.ok ? 4 : 0 });
@@ -2978,18 +2991,18 @@ export function handleAuction(params = {}) {
   const page = Math.max(0, Number.parseInt(params.page ?? '0', 10) || 0);
   const SIZE = 15; // 客户端 psize 恒 15（ai.b @2553）
 
-  // 经济只有金币：单价放 e，f/g 恒 0（av.a(e,f,g) 显示成「金」）。
-  // 挂单/求购存的是**总价**，列标题是「单价」→ 除以数量。
-  const rowOf = ({ id, count, need, price, name, by }) => {
+  // e/f/g = 单价三币种（客户端 av.a(e,f,g) 直接显示金/银/铜）。
+  // 服务端挂单/求购存的就是单价（ai.java:1264 的 19 字节 = 单价 + 数量）。
+  const rowOf = ({ id, count, need, unit, name, by }) => {
     const n = Math.max(1, Number(count) || 1);
-    const total = Math.max(0, Math.trunc(Number(price) || 0));
+    const u = unit || { gold: 0, silver: 0, copper: 0 };
     return {
       a: Math.trunc(Number(id) || 0),
       h: n,
       d: Math.max(0, Math.trunc(Number(need) || 0)),
-      e: Math.ceil(total / n) || 0,
-      f: 0,
-      g: 0,
+      e: Math.max(0, Math.trunc(Number(u.gold ?? u.price) || 0)),
+      f: Math.max(0, Math.trunc(Number(u.silver) || 0)),
+      g: Math.max(0, Math.trunc(Number(u.copper) || 0)),
       c: name || '',
       b: by || '',
     };
@@ -2999,7 +3012,8 @@ export function handleAuction(params = {}) {
   if (kind === 1) {
     // 我的求购（标题 av.d(821)；col0 = 物品名）
     rows = auction.listOrders({ buyerPid: pid }).map(o => rowOf({
-      id: o.id, count: o.count, need: o.count, price: o.price,
+      id: o.id, count: o.count, need: o.count,
+      unit: { gold: o.priceGold ?? o.price, silver: o.priceSilver, copper: o.priceCopper },
       name: o.name || items.catalogDef(o.defId)?.name || '',
     }));
   } else if (kind === 2) {
@@ -3007,7 +3021,8 @@ export function handleAuction(params = {}) {
     rows = auction.list({ status: 'open' })
       .filter(a => !itemid || Number(a.defId) === itemid)
       .map(a => rowOf({
-        id: a.id, count: a.count, need: 0, price: a.price,
+        id: a.id, count: a.count, need: 0,
+        unit: { gold: a.priceGold ?? a.price, silver: a.priceSilver, copper: a.priceCopper },
         name: itemNameOf(a), by: a.sellerName || '',
       }));
   } else if (kind === 3) {
@@ -3015,14 +3030,16 @@ export function handleAuction(params = {}) {
     // ★ 菜单文案 t4 822 的英文是 "Newly acquired information"，但窗口标题与列定义
     //   来自 ao.java:143-152/165-171：这是**别人的求购单列表**，不是成交记录。
     rows = auction.listOrders({ status: 'open' }).map(o => rowOf({
-      id: o.id, count: o.count, need: o.count, price: o.price,
+      id: o.id, count: o.count, need: o.count,
+      unit: { gold: o.priceGold ?? o.price, silver: o.priceSilver, copper: o.priceCopper },
       name: o.name || items.catalogDef(o.defId)?.name || '',
       by: o.buyerName || '',
     }));
   } else {
     // 兜底（客户端会按 kind=0 打开 ao(0)？正常不会）：全部在售
     rows = auction.list({ status: 'open' }).map(a => rowOf({
-      id: a.id, count: a.count, need: 0, price: a.price,
+      id: a.id, count: a.count, need: 0,
+      unit: { gold: a.priceGold ?? a.price, silver: a.priceSilver, copper: a.priceCopper },
       name: itemNameOf(a), by: a.sellerName || '',
     }));
   }
@@ -3180,16 +3197,11 @@ export function handleAuctionConfirm(params = {}) {
   const copper = b.readInt32BE(11);
   const defId = b.readInt32BE(15);
   if (!defId) return skillOpError('物品不存在');
-  // 三币种折算成金：1 金 = 10 银 = 1000 铜（客户端字符串 1086-1088，
-  // 与 economy.EXCHANGE_RATES 1to2/1to3/2to3 同口径）。
-  const total = Math.max(0, gold) + Math.floor(Math.max(0, silver) / 10)
-    + Math.floor(Math.max(0, copper) / 1000);
-
   if (type === 1) {
     const row = items.findInBagByDefId(acc, defId);
     const idx = row ? (acc.bag || []).indexOf(row) : -1;
     const slot = row ? (Number.isFinite(Number(row.slot)) ? Number(row.slot) : 20 + idx) : 0;
-    const r = auction.sell(acc, { defId, count, price: Math.max(1, total) });
+    const r = auction.sell(acc, { defId, count, price: gold, silver, copper });
     if (!r.ok) return skillOpError(auctionReason(r.reason));
     // ★ 上架会从 acc.bag 扣物品（auction.sell → items.removeItem），
     //   这里必须同步 + 落库，否则重登后物品回来 = 无限复制。
@@ -3204,9 +3216,11 @@ export function handleAuctionConfirm(params = {}) {
   }
   if (type === 2) {
     // 「Acquisition Agent」(av.d(818)) 的确认 = **发布求购**，不是买现有挂单。
-    // 买挂单走 r=94 op=1/3（mid=au.a）。这里托管金币并登记求购单。
-    const r = auction.placeOrder(acc, { defId, count, price: Math.max(1, total) });
-    accounts.updatePlayer(pid, { gold: acc.gold, goldLedger: acc.goldLedger });
+    // 买挂单走 r=94 op=1/3（mid=au.a）。托管三币种（单价×数量+税）。
+    const r = auction.placeOrder(acc, { defId, count, price: gold, silver, copper });
+    accounts.updatePlayer(pid, {
+      gold: acc.gold, silver: acc.silver, copper: acc.copper, goldLedger: acc.goldLedger,
+    });
     if (!r.ok) return skillOpError(auctionReason(r.reason));
     // 2 = 客户端刷新背包/关闭求购确认框（ai.k 返回值，ai.java:6333/8181）。
     return skillOpResponse('', 2, []);
@@ -3223,7 +3237,10 @@ function auctionReason(reason) {
     case 'own_listing': return '不能购买自己的寄售';
     case 'seller_missing': return '卖家不在线';
     case 'insufficient_gold': return '金币不足';
-    case 'insufficient_money': return '金币不足';
+    case 'insufficient_silver': return '银币不足';
+    case 'insufficient_copper': return '铜币不足';
+    case 'insufficient_money': return '货币不足';
+    case 'bad_price': return '价格无效';
     case 'bad_end_at': return '挂单时间无效';
     default: return '操作失败';
   }

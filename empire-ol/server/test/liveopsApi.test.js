@@ -344,6 +344,8 @@ test('管理员重置账号密码（忘记密码工单处置）', async () => {
 test('拍卖 API：A 上架 → B 购买', async () => {
   const a = newAccountPlayer('api-auc-a', 100);
   const b = newAccountPlayer('api-auc-b', 1000);
+  // 固定价购买按客户端确认窗付 5% 税（银币）
+  accounts.updatePlayer(b.pid, { silver: 1_000_000, copper: 1_000_000 });
   const { body: al } = await login(a.un);
   const { body: bl } = await login(b.un);
 

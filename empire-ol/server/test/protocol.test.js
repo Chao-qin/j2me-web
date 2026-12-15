@@ -1128,7 +1128,7 @@ test('r93 寄售搜索：bu + ae + 丢弃 UTF + aa/ab/ac/ad（空结果也合法
   // type=2/3 搜索走 cg(45)（含购买），客户端只在 status 2/3 时打开它；
   // 只有 type=1「我的寄售」用 status=1 → cg(46)（撤销寄售）。
   assert.equal(b.readInt16BE(1), 2, 'type=2 → status=2');
-  assert.equal(b[3], 2, '分类/标记回显 type');
+  assert.equal(b[3], 5, '第 3 字节 = 交易税 5%（客户端 av.bv）');
   const n = b[4];
   assert.ok(n >= 0);
   const p = reader(b, 5);

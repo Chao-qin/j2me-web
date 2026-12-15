@@ -8,7 +8,7 @@ function newPlayer(prefix, gold = 1000) {
   const un = `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const acc = accounts.findOrCreate(un, 'pw');
   const p = accounts.createPlayer(acc.uid, `${prefix}${Date.now()}${Math.random().toString(36).slice(2, 4)}`).player;
-  accounts.updatePlayer(p.id, { gold });
+  accounts.updatePlayer(p.id, { gold, silver: 1_000_000, copper: 1_000_000 });
   const player = accounts.findPlayer(p.id);
   if (!Array.isArray(player.bag)) player.bag = [];
   return { un, pid: String(p.id), player };
@@ -217,9 +217,9 @@ test('拍卖：竞价加价 / 超价退款 / 一口价 / 到期结算 / 5% 税',
   assert.equal(fixed.listing.endAt, now + 24 * 60 * 60 * 1000);
   const bought = auction.buy(a.player, seller.player, fixed.listing.id, { now });
   assert.equal(bought.ok, true);
-  assert.equal(a.player.gold, 950);
-  assert.equal(seller.player.gold, 48, '50 - 2 税');
-  assert.equal(bought.tax, 2);
+  assert.equal(a.player.gold, 950, '金币价 50（税在银/铜）');
+  assert.equal(seller.player.gold, 50, '卖家拿挂牌价全款');
+  assert.deepEqual(bought.tax, { gold: 0, silver: 25, copper: 0 }, '5% 税=25 银');
 
   // 竞价单
   const auc = auction.sell(seller.player, {
@@ -268,7 +268,7 @@ test('拍卖：竞价加价 / 超价退款 / 一口价 / 到期结算 / 5% 税',
   assert.equal(bo.refundedAmount, 110);
   assert.equal(a.player.gold, 450);
   assert.equal(b.player.gold, 1000);
-  assert.equal(seller.player.gold, 48 + 475);
+  assert.equal(seller.player.gold, 50 + 475);
   assert.equal(social.treasuryInfo(nat.nation.id).treasury, 25);
   assert.equal(itemCount(a.player, 513) >= 1, true);
 

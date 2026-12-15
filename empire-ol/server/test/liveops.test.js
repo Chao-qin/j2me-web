@@ -23,7 +23,7 @@ function newPlayer(prefix, gold = 1000) {
   const acc = accounts.findOrCreate(un, 'pw');
   assert.equal(acc.ok, true);
   const p = accounts.createPlayer(acc.uid, `${prefix}角色${Date.now()}${Math.random().toString(36).slice(2, 4)}`).player;
-  accounts.updatePlayer(p.id, { gold, hp: 100 });
+  accounts.updatePlayer(p.id, { gold, silver: 1_000_000, copper: 1_000_000, hp: 100 });
   return { un, acc, pid: String(p.id), player: playerFor(p.id, map) };
 }
 
@@ -226,7 +226,7 @@ test('拍卖：上架 → 他人购买 → 5% 税；撤单退回物品', () => {
   const buy = auction.buy(b.player, a.player, sell.listing.id);
   assert.equal(buy.ok, true);
   assert.equal(goldOf(b.player), 900);
-  assert.equal(goldOf(a.player), 195, '卖家 100 + 售价 100 - 5% 税 = 195');
+  assert.equal(goldOf(a.player), 200, '卖家拿挂牌价全款（税由买家在银/铜上付）');
   assert.ok(b.player.bag.find(x => x.defId === 513).count >= 1);
 
   const sell2 = auction.sell(a.player, { defId: 513, count: 1, price: 50 });
