@@ -4086,3 +4086,36 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
   `rank=4` 只回国王、`rank=3` 只回将军、`rank=2` 只回国民、
   `rank=5/6/7` 为空、`rank=0` 回全部；
 - 全量 **874 条（873 通过 + 1 PG 跳过，0 失败）**。
+
+## 一百一十三、r=94 `n3`（mid 回显）修复 + r=92 `by2` 动作值结论
+
+### r=94：action==4 必须回显 mid
+- 解析 `ai.q(byte[]) @ ai.java:6408-6450`：
+  `[94][i16 status][i32 n3][u8 action][i16 n][12B×n][u8 hasItem][可选 bu]`；
+- `action==4` 时客户端执行（`ai.java:6440-6448`）：
+  ```java
+  for (j…) if (aR[j].a == n3) aR.removeElementAt(j);
+  ```
+  —— 用响应的 i32 `n3` 在本地拍卖列表 `aR` 里删掉 `au.a == n3` 的行；
+- 客户端请求 `ai.d(byte,int,int) @ ai.java:2565`：`op=4&mid=<au.a>`（`bi.java:1198`）。
+  旧服务端 `commandResultResponse({ action: 4 })` 的 `n3` 恒为 0 → 本地行删不掉，
+  撤销后列表里留一张幽灵单据。
+- 修复：op=4 的两条成功分支（撤销求购单 / 撤挂单）都回 `n3 = 请求 mid`。
+
+### r=92 `by2` 动作值：结构已对齐，动作语义记录
+- 解析 `ai.k(byte[],StringBuffer) @ ai.java:6333-6375`：
+  `[92][i16 status][UTF msg][u8 by2][i16 n][12B×n]`；
+- 客户端分支（`bi.java:8178-8192`）：
+  - `by2 < 0 || by2 == 2` → `ai.h().a()` 刷新并关窗；
+  - `by2 == 1` → 对 `ce type14/e9` 命令把 `bu.ae = status`（上架后的挂单 id）；
+  - `msg` 非空 → 弹框。
+- 服务端 `skillOpResponse(msg, action, cmds)` 结构一致；当前成功回 `action=0`
+  且 `msg=''`，即「无客户端副作用、无提示」。原服成功时究竟回 1 还是 2
+  没有可证据化的抓包（客户端两个分支分别属于「上架补 id」和「购买后刷新」），
+  因此保持 0，并在此记录为「无证据」，不臆造。
+
+### 测试
+- `auction-in-game.test.js`：
+  - 撤销求购单：`action=4` 且 `n3 == 求购单 id`；
+  - 撤回挂单：`action=4` 且 `n3 == 挂单 id`，挂单被移除；
+- 全量 **875 条（874 通过 + 1 PG 跳过，0 失败）**。
