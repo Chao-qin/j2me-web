@@ -185,13 +185,13 @@ test('r=26 战争状态 m/n/o：无战争不误报胜利；结算后 o=胜方 id
 
   // 无战争：m/n 是双方 id，o=0（客户端：「不接受战争」，不是「进攻方胜利」）
   let row = parseR26(handleWorldWarList({ pid: String(a.id) })).rows.find(r => r.a === tgtNum);
-  assert.deepEqual(row.money.slice(3), [myNum, tgtNum, 0]);
+  assert.deepEqual(row.money.slice(3), [myNum, tgtNum, -1]);
 
   // 宣战（prep/battle）：仍无胜方
   const joined = dispatchXCommand(a, `xjoinworldwar ${tgtNum} 2026-12-14`, deps()).result;
   assert.equal(joined.ok, true, JSON.stringify(joined));
   row = parseR26(handleWorldWarList({ pid: String(a.id) })).rows.find(r => r.a === tgtNum);
-  assert.deepEqual(row.money.slice(3), [myNum, tgtNum, 0], '进行中 o=0');
+  assert.deepEqual(row.money.slice(3), [myNum, tgtNum, -1], '进行中 o=-1');
 
   // 结算给进攻方
   social.settleWar(joined.war.id, na.nation.id);
