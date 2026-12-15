@@ -3105,3 +3105,17 @@ matchOrderWithListing(buyer, seller, listing, order):
   - 攻方 `m=0,n=0`；守方 `m=1,n=1`。
 - 测试：`nation-overview.test.js` 新增战争状态用例（宣战后 A 攻/B 守字段）；
   全量 **802 条（801 通过 + 1 PG 跳过，0 失败）**。
+
+## 七十三、r=84 type=2 申请加入列表 + n2 语义
+
+- 客户端 `ai.a(int page,int type,int blg,String name)`（ai.java:2112）：
+  - `type=1` 成员列表；`type=2` 申请列表；`page` 从 1 开始、20/页。
+  - 证据：bi.java:12631 `ai.a(1,1,0,null)`（成员）、12653 `ai.a(0,2,n3,null)`（申请）。
+- 旧 `handleNationInfo` 忽略 `type/page`，永远只回成员；`n2=rows.length`。
+- 客户端 `bi.java:7555` 把尾 `n2` 当**行后缀模式**（2 → 名称后接「级」，
+  4 → 击打次数），不是行数。
+- 修复：
+  - `type===2` 取 `nation.applicants`，否则成员；
+  - `page` → `(page-1)*20` 分页；
+  - 尾 `n2=2`、`by2=leader?1:0`、`B/C=国库金币/银币`。
+- 测试：`nation-overview.test.js` 新增申请列表用例；全量 **803 条（802 通过 + 1 PG 跳过，0 失败）**。

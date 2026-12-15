@@ -4166,17 +4166,23 @@ export function handleNationInfo(params = {}) {
   const acc = accounts.findPlayer(String(params.pid ?? '0'));
   const nation = acc ? social.nationOf(acc) : null;
   if (!nation) return nationInfoResponse(m?.nationInfo || [], m?.nationInfoTail || {});
-  const rows = nation.members
-    .map(id => accounts.findPlayer(id))
+  // r=84 type：1=成员列表、2=申请加入列表（bi.java:12631/12653 调用）。
+  // page 从 1 开始（ai.a(1,1,0)），20/页；旧实现忽略 type/page，只回成员。
+  const type = Number.parseInt(params.type ?? '1', 10) || 1;
+  const page = Math.max(1, Number.parseInt(params.page ?? '1', 10) || 1);
+  const ids = type === 2 ? (nation.applicants || []) : (nation.members || []);
+  const start = (page - 1) * 20;
+  const rows = ids.slice(start, start + 20)
+    .map(id => accounts.findPlayer(String(id)))
     .filter(Boolean)
     .map(p => ({
       a: Number(p.id) || 0, b: p.name ?? '',
-      i: Number(p.level ?? 1), e: Number(p.arenaPoints ?? 0), f: 0, g: 0,
+      i: Number(p.level ?? 1), e: 0, f: 0, g: 0,
     }));
   // ★ B/C = 国库金币/银币；z/A = 最低储备（bi.java:18088-18091 宣战输入框）。
-  //   旧实现 B=成员数 → 「Treasury has gold: 成员数」。
+  //   n2=2 是客户端行后缀模式（2 → 名称后接「级」），不是行数。
   return nationInfoResponse(rows, {
-    n2: rows.length, by2: String(nation.leaderPid) === String(acc.id) ? 1 : 0,
+    n2: 2, by2: String(nation.leaderPid) === String(acc.id) ? 1 : 0,
     B: Math.max(0, Math.trunc(Number(nation.treasury) || 0)),
     C: Math.max(0, Math.trunc(Number(nation.silver) || 0)),
     z: 0, A: 0,
