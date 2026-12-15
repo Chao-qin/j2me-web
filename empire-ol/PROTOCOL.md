@@ -5093,3 +5093,36 @@ r85 all  = [(24,bI=4), (1,bI=7)]；rank=7 = [(1,bI=7)]
   - 后台 clear → 心跳两条 `clear:1`（buff/debuff 各一）；
 - 解毒草：后台发 20004 → `r=81&item=20004` → `worldStatus.debuff=null`，
   心跳收到 `clear:1,kind:2`。
+
+## 一百四十二、r=90 连线 + r=92 上架回包 + 「照片」无源结论修正
+
+### 1. r=90 世界地图连线（此前恒 0）
+- 客户端解析：ai.b(byte[],Vector) @ ai.java:1770-1795：
+  `ai.r` 读节点列表，`ai.s` @ ai.java:3597-3613 读 `i16 n + n×4×i16`。
+- 绘制：bi.java:8117 把第 2 个元素存 `aj.a`；cj.java:309-316 把
+  `[x1,y1,x2,y2]` 当**像素线段**画在节点坐标系里（与 aj.e/f 同空间）。
+- 数据源：内容 `maps[].placements.portals[].targetMapId`
+  （world.v2.json：1↔2、3↔2、3↔4、4↔5、5↔6、6↔7、7↔8 等）。
+- 实现：`handleMapSwitch` 用两端地图 `world.x/y` 生成去重后的线段，
+  `mapSwitchResponse` 增加 `extra.lines`；背景图 byte[] 无内容资源，保持 flag=0
+  （避免用空图覆盖世界地图）。
+- 测试：`protocol.test.js` r90 用例注入 1↔2 传送门后断言线段端点均为节点坐标、
+  不重复、且字节恰好消费完。
+
+### 2. r=92 确认回包：返回值 2 + 背包增量
+- 客户端 ai.k @ ai.java:6333-6371：返回 `by2`；`by2 == 2` 时
+  bi.java:8181-8187 刷新背包并关闭确认框；命令队列里 type14/e=9
+  由 ce.java:1484（case 14 的 case 9）按 `g` 槽位、`f` 增量改数量。
+- 实现：上架成功返回 `action=2` 且带 `ceBagDelta(pid, slot, -n)`
+  （12B 记录 → ce.d 压缩流）；求购成功返回 `action=2`（不扣背包）。
+  以前返回 0 且无命令：客户端背包里物品不消失、确认框不关闭，二次上架必失败。
+- 测试：`auction-in-game.test.js` 解析 r=92 后断言 result=2、命令 type14/e=9/f=-3/g=真实槽位。
+
+### 3. 「照片」结论修正（不是 r=40）
+- 全量检索：游戏内「View Photos / Players Photos」（strings 982/985）
+  是打开手机浏览器访问 `lkt/bbs/myalbum.do`（bi.java:16359-16366），
+  **不走 J2ME 服务端协议**，不存在照片上传/列表请求。
+- r=40 的真实类型（bi.java:9736-9800 + strings 71/72/1346/1347/16）：
+  1=好友、2=黑名单、10=相同任务玩家、16=婚礼邀请；这些均已由
+  `handlePlayerList`/好友/婚礼逻辑实现。
+- 因此「r=40 照片组」从无源清单移除；照片属于外部 WAP，不纳入服务端复刻。

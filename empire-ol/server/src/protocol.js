@@ -567,6 +567,19 @@ export function ceBagAdd(entityId, defId, count, e = 1) {
   ]);
 }
 
+/** ce type14 e=9 背包槽数量增减（12B 记录 → ce.d 压缩）。
+ *  ce.java:1484 case 14：e=9 时按 `g` 槽位、`f` 增量改数量（负=扣）。
+ *  r=92 上架成功后必须带这条，否则客户端背包里物品不会消失。 */
+export function ceBagDelta(entityId, slot, delta) {
+  const raw = Buffer.alloc(12);
+  raw[0] = 14;
+  raw.writeInt32BE(Number(entityId) | 0, 1);
+  raw[9] = 9;
+  raw[10] = (Math.trunc(Number(delta) || 0) & 0xff);
+  raw[11] = Number(slot) & 0xff;
+  return compressCeRecord(raw);
+}
+
 /**
  * r13 bit14（value 16384）：**任务定义表**，客户端 ba.a(dis, mask=2) 会
  *   `ai.a(az)` 注册进 ai.bH（任务定义表）+ `ba.c.addElement` 当菜单数据源（ba.java:236-243）。
@@ -2190,8 +2203,17 @@ export function mapSwitchResponse(mapId = 1, entries = [], extra = null) {
       u8(0), u8(0), u8(e.h ?? 0), u8(e.i ?? 0),
     );
   }
-  parts.push(i16(0), u8(extra ? 1 : 0));
-  if (extra) {
+  // ai.s(DataInputStream) @ ai.java:3597：`i16 条数 + 每条 4×i16`。
+  // 客户端 cj.java:309-316 把 [x1,y1,x2,y2] 当**像素线段**直接画在世界地图上，
+  // 坐标空间与节点 aj.e/f（地图 world.x/y）一致 → 用传送门连线生成。
+  const lines = Array.isArray(extra?.lines) ? extra.lines : [];
+  parts.push(i16(lines.length));
+  for (const l of lines) parts.push(i16(l[0] ?? 0), i16(l[1] ?? 0), i16(l[2] ?? 0), i16(l[3] ?? 0));
+  // 后两个 byte[] 是世界地图背景图；内容里没有对应资源时保持 flag=0
+  // （传空数组会让 cj 用空白背景覆盖世界地图）。
+  const imgs = extra && (extra.a?.length || extra.b?.length);
+  parts.push(u8(imgs ? 1 : 0));
+  if (imgs) {
     parts.push(i16(extra.a?.length ?? 0), extra.a ?? Buffer.alloc(0),
       i16(extra.b?.length ?? 0), extra.b ?? Buffer.alloc(0));
   }

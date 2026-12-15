@@ -1,6 +1,6 @@
 // 协议 handler 实现。每个 handler 的证据写在注释里，指向 decompiled/*.java 行号。
 // 原则：只返回源码证据支持的字节结构，不猜字段值。
-import { noticeSegment, loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, petFusionResponse, bvListResponse, simplePlayerListResponse, warListResponse, playerDetailListResponse, worldWarNationListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, rankRowsResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationBuildingResponse, nationInfoResponse, nationOverviewResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, homeWarehouseResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, mercenaryDetailResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse, packText, packFaceCoords, questFlagSegment, questListSegment, missionSegment, ceMissionCommand, ceMissionProgress, ceBagAdd, compressCeRecord, ceHandshakeCommand, cePositionCommand, heartbeatCommands, ceTeamInviteCommand, ceNationInviteCommand, ceDuelInviteCommand, ceStatusCommand } from './protocol.js';
+import { noticeSegment, loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, petFusionResponse, bvListResponse, simplePlayerListResponse, warListResponse, playerDetailListResponse, worldWarNationListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, rankRowsResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationBuildingResponse, nationInfoResponse, nationOverviewResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, homeWarehouseResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, mercenaryDetailResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse, packText, packFaceCoords, questFlagSegment, questListSegment, missionSegment, ceMissionCommand, ceMissionProgress, ceBagAdd, compressCeRecord, ceHandshakeCommand, cePositionCommand, heartbeatCommands, ceTeamInviteCommand, ceNationInviteCommand, ceDuelInviteCommand, ceStatusCommand, ceBagDelta } from './protocol.js';
 import gameStrings from './game-strings.json' with { type: 'json' };
 import { branding, applyBrandText } from './branding.js';
 import { AccountStore } from './accounts.js';
@@ -3186,6 +3186,9 @@ export function handleAuctionConfirm(params = {}) {
     + Math.floor(Math.max(0, copper) / 1000);
 
   if (type === 1) {
+    const row = items.findInBagByDefId(acc, defId);
+    const idx = row ? (acc.bag || []).indexOf(row) : -1;
+    const slot = row ? (Number.isFinite(Number(row.slot)) ? Number(row.slot) : 20 + idx) : 0;
     const r = auction.sell(acc, { defId, count, price: Math.max(1, total) });
     if (!r.ok) return skillOpError(auctionReason(r.reason));
     // ★ 上架会从 acc.bag 扣物品（auction.sell → items.removeItem），
@@ -3193,7 +3196,11 @@ export function handleAuctionConfirm(params = {}) {
     items.syncPlayerRows(acc);
     persistItems(acc);
     accounts.updatePlayer(pid, { gold: acc.gold, goldLedger: acc.goldLedger });
-    return skillOpResponse('', 0, []);
+    // 客户端 r=92 解析（ai.k @ ai.java:6333）：返回值 2 → 刷新背包并关闭确认框；
+    // 命令队列里的 type14 e=9 按槽位/增量扣掉背包数量（ce.java:1484 case 14）。
+    const moved = Math.max(1, Math.min(99, Math.trunc(Number(r.listing?.count ?? count) || 1)));
+    const cmds = row ? [ceBagDelta(acc.id, slot, -moved)] : [];
+    return skillOpResponse('', 2, cmds);
   }
   if (type === 2) {
     // 「Acquisition Agent」(av.d(818)) 的确认 = **发布求购**，不是买现有挂单。
@@ -3201,7 +3208,8 @@ export function handleAuctionConfirm(params = {}) {
     const r = auction.placeOrder(acc, { defId, count, price: Math.max(1, total) });
     accounts.updatePlayer(pid, { gold: acc.gold, goldLedger: acc.goldLedger });
     if (!r.ok) return skillOpError(auctionReason(r.reason));
-    return skillOpResponse('', 0, []);
+    // 2 = 客户端刷新背包/关闭求购确认框（ai.k 返回值，ai.java:6333/8181）。
+    return skillOpResponse('', 2, []);
   }
   return skillOpError('未知操作');
 }
@@ -4109,7 +4117,27 @@ export function handleMapSwitch(params = {}) {
     h: Number(m.levelMin ?? 0),
     i: Number(m.levelMax ?? 0),
   }));
-  return mapSwitchResponse(1, list);
+  // 传送门连线（cj.java:309-316 画 aj.a 的 [x1,y1,x2,y2] 像素线段）。
+  // 数据来源：内容 placements.portals[].targetMapId（world.v2.json 每张地图）。
+  const byId = new Map(maps.map(m => [Number(m.id), m]));
+  const pairs = new Set();
+  const lines = [];
+  for (const m of maps) {
+    const from = Number(m.id);
+    for (const p of (m.portals || [])) {
+      const to = Number(p?.targetMapId);
+      if (!byId.has(to)) continue;
+      const key = from < to ? `${from}-${to}` : `${to}-${from}`;
+      if (pairs.has(key)) continue;
+      pairs.add(key);
+      const target = byId.get(to);
+      lines.push([
+        Math.round(Number(m.mapX) || 0), Math.round(Number(m.mapY) || 0),
+        Math.round(Number(target.mapX) || 0), Math.round(Number(target.mapY) || 0),
+      ]);
+    }
+  }
+  return mapSwitchResponse(1, list, { lines });
 }
 
 // r=50 婚姻/结婚信息（分发器 case 50 按 bi.C 选 ai.f/h/g）
