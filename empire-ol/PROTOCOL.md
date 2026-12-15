@@ -5295,3 +5295,11 @@ server routes = server/src/index.js 的 register('rNN', ...)
 - 测试：`liveops3.test.js`（出价/退款/一口价/到期税的银币数值）、
   `push-notify.test.js`（被超价通知）。
 - 全量 930 条（929 通过 + 1 PG 跳过，0 失败）。
+
+### 5. HTTP 放行（main `33f4bf1` 重建后）
+- r=90：`flag=1`，背景 PNG 6476B / 720×480，图标 PNG 167B / 24×24，响应 6896B 恰好消费完；
+- r=83：`/api/admin/nation/meta {level:8, rep:777}` → r83 mode1 `D=8、t=777`
+  （国库 u=1260、r/s=10/5 未受影响）；
+- r=105 status3：pid24 slot0 `g=0`、`d=84677`（守卫剩余 ≈23.5h）。
+- 竞拍：pid1000 挂 auction 100 金起拍 → pid24 出价 100：
+  金 999→899、银 107→57（税 = 100×10×5%=50 银）、铜不变。
