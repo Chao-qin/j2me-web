@@ -1,6 +1,6 @@
 // 协议 handler 实现。每个 handler 的证据写在注释里，指向 decompiled/*.java 行号。
 // 原则：只返回源码证据支持的字节结构，不猜字段值。
-import { loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, petFusionResponse, bvListResponse, simplePlayerListResponse, warListResponse, playerDetailListResponse, worldWarNationListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, rankRowsResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationBuildingResponse, nationInfoResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, mercenaryDetailResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse, packText, packFaceCoords, questFlagSegment, questListSegment, missionSegment, ceMissionCommand, ceMissionProgress, ceBagAdd, ceHandshakeCommand, cePositionCommand, heartbeatCommands, ceTeamInviteCommand, ceNationInviteCommand } from './protocol.js';
+import { loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, petFusionResponse, bvListResponse, simplePlayerListResponse, warListResponse, playerDetailListResponse, worldWarNationListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, rankRowsResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationBuildingResponse, nationInfoResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, homeWarehouseResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, mercenaryDetailResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse, packText, packFaceCoords, questFlagSegment, questListSegment, missionSegment, ceMissionCommand, ceMissionProgress, ceBagAdd, ceHandshakeCommand, cePositionCommand, heartbeatCommands, ceTeamInviteCommand, ceNationInviteCommand } from './protocol.js';
 import gameStrings from './game-strings.json' with { type: 'json' };
 import { branding, applyBrandText } from './branding.js';
 import { AccountStore } from './accounts.js';
@@ -32,7 +32,7 @@ import { errorResponse } from './protocol.js';
 import * as shop from './shop.js';
 import * as team from './team.js';
 import * as farm from './farm.js';
-import { SPA_ITEMS, homeOf } from './home.js';
+import { SPA_ITEMS, homeOf, warehouseRows, warehouseCapacity } from './home.js';
 import * as quests from './quests.js';
 import * as mailbox from './mail.js';
 import * as social from './social.js';
@@ -2473,8 +2473,18 @@ export function handleMercenary(params = {}) {
     const rows = mercenary.listCandidates(acc, accounts.state.players || []);
     return simplePlayerListResponse(46, rows);
   }
-  // r=45：type=1 我的佣兵；type=4 回收列表（同样展示已租用佣兵）
-  return bvListResponse(45, acc ? mercenary.listHired(acc) : []);
+  // r=45：type=1 我的佣兵；type=2 市场佣兵；type=3 系统佣兵；type=4 回收列表
+  // 客户端 bi.java:7850-7875：
+  //   1 → 窗口 e（我的佣兵）
+  //   2/3 → bg 窗口「Hire」→ xbuysoldier <ba>
+  //   4 → bg 窗口「Rent」→ xrecyclesoldier <ba>
+  if (!acc) return bvListResponse(45, []);
+  const players = accounts.state.players || [];
+  const rows = type === 2 ? mercenary.listMarket(acc, players)
+    : type === 3 ? mercenary.listSystem()
+      : type === 4 ? mercenary.listRecycle(acc)
+        : mercenary.listHired(acc);
+  return bvListResponse(45, rows);
 }
 
 // ── 第六批：分发器剩余可解析命令（12-05 续）───────────────────────
@@ -3004,17 +3014,18 @@ export function handleRank48(params = {}) {
   return rankPairListResponse(rows, Math.max(0, Math.min(255, Math.floor(idx / 10))));
 }
 
-// r=49 竞技场信息（ai.n(byte[],Vector) @3006）
-export function handleArenaInfo(params = {}) {
-  const m = mapOf(params);
+// r=49 家园仓库（ai.n(byte[],Vector) @ ai.java:3006）
+// ★ 客户端唯一请求点：bi.java:9018「Browse home warehouse」→ ai.H() = r=49&pid。
+//   旧实现把 r=49 当竞技场信息，导致家园仓库窗口永远是空的、xhomestore_get 无从取值。
+export function handleHomeWarehouse(params = {}) {
   const pid = String(params.pid ?? '0');
-  const acc = accounts.findPlayer(pid);
-  const top = arena.rankRows(accounts.state.players || [], 200);
-  const myRank = top.findIndex(r => String(r.id) === pid);
-  const points = Number(acc?.arenaPoints ?? 0) || 0;
-  const items = (m?.arenaItems || []).length ? m.arenaItems : [];
-  return arenaInfoResponse(items, myRank >= 0 ? myRank + 1 : 0, points);
+  const p = accounts.findPlayer(pid);
+  if (!p) return homeWarehouseResponse([], 0, 0);
+  return homeWarehouseResponse(warehouseRows(p), 0, warehouseCapacity(p));
 }
+
+// 旧名保留（外部脚本/测试引用）；r=49 的语义就是家园仓库。
+export const handleArenaInfo = handleHomeWarehouse;
 
 // 竞技场匹配（HTTP/WS 调用）：排队 → 立即尝试配对。
 export function handleArenaQueue(params = {}) {

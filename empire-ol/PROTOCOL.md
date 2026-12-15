@@ -2884,3 +2884,27 @@ matchOrderWithListing(buyer, seller, listing, order):
 - x 命令统一持久化：`handlers` 在 x 命令执行后调用 `accounts.updatePlayer(pid,{})`，
   避免只改内存字段的玩法（农场/背包排序/兑换码）在重启后丢失。
 - 测试：`xcommands-misc.test.js` 3 条；全量 761 条（760 通过 + 1 PG 跳过）。
+
+## 五十八、剩余 x 命令闭环（雇佣兵/家园仓库/回收/王位）
+
+- **r=49 修正为家园仓库**：客户端唯一请求点是 bi.java:9018「Browse home warehouse」
+  → `ai.H()` = `r=49&pid`，解析器 `ai.n`（ai.java:3006）把 **status 位置当条数**读，
+  每条 = `i32 uid(bu.af)` + `bu`；旧实现返回竞技场信息，导致仓库窗口永远空、
+  `xhomestore_get` 没有 uid 可回传。现在返回 `home.warehouse` 行 + 容量。
+- **xhomestore_put `<slot> <defId>`**（窗口 219，bi.java:15467）：背包整叠入家园仓库；
+  容量 = 20 + (warehouseLevel-1)×10。
+- **xhomestore_get `<uid>`**（bi.java:15485）：按 r=49 的 `bu.af`（uidNum）取回背包。
+- **r=45 type=2/3/4**：
+  - type=2「Market Mercenary」→ 其他玩家挂牌（`ba`=pid，价格=等级×50，最低 500）；
+  - type=3「System mercenaries」→ 3 个系统 NPC（`ba`=900001..900003，600/900/1500 金）；
+  - type=4 回收列表 → 已租佣兵（`ba`=sid 或 eid，回购价=租金 50%）。
+- **xbuysoldier `<ba>`**（bg 窗口「Hire」，bi.java:11634）：
+  `ba>=900000` 买系统佣兵；否则按玩家 pid 走 `rent`（等价 xrentplayer）。
+- **xrecyclesoldier `<ba>`**（bi.java:9527）：「Rent」菜单回收佣兵，退 50% 租金。
+- **xrecycle `<defId> <count>`**（ai.M==53 回收商店，bi.java:15594）：
+  按 50% 回收价卖店（不依赖当前地图）。
+- **xhome_register `<pid>`**（婚礼菜单「Application happy nest」，bi.java:9394）：
+  登记幸福窝（home.registered/registeredAt），重复登记返回 already_registered。
+- **xthrone `<pid>`**（窗口 97，密码 123 后，bi.java:2583）：
+  国王把王位转让给同国成员（leaderPid/memberRanks 更新，审计 nation_throne_transfer）。
+- 测试：`xcommands-remaining.test.js` 7 条；全量 **768 条（767 通过 + 1 PG 跳过，0 失败）**。

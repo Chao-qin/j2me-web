@@ -1827,6 +1827,18 @@ export function arenaInfoResponse(items = [], n3 = 0, aT = 0) {
   return Buffer.concat(parts);
 }
 
+// ── r=49 家园仓库（ai.n(byte[],Vector) @ ai.java:3006）──
+// 客户端「Browse home warehouse」（bi.java:9018）→ ai.H() = r=49&pid。
+// 注意：ai.n 把 **status 位置** 当条数读（`readShort` 后直接循环 n2 次），
+// 所以这里 status = items.length；随后 i32 n3（保留）、i32 仓库容量。
+// 每条：i32 uid（bu.af，xhomestore_get 回传）+ bu。
+export function homeWarehouseResponse(items = [], n3 = 0, capacity = 0) {
+  const n = Math.min(items.length, 32767);
+  const parts = [u8(49), i16(n), i32(n3), i32(capacity)];
+  for (const it of items) parts.push(i32(it.uidNum ?? 0), buItem(it));
+  return Buffer.concat(parts);
+}
+
 // ── r=51 竞技场详情（ai.m(byte[],Vector) @ ai.java:2976）──
 export function arenaDetailResponse(d = {}) {
   return Buffer.concat([

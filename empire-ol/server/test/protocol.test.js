@@ -1198,7 +1198,7 @@ test('r48 排行对列表完全消费', () => {
   assert.equal(p.pos, b.length, 'r48 字节完全消费');
 });
 
-test('r49 竞技场信息（count 在 status 位置）', () => {
+test('r49 家园仓库（count 在 status 位置）', () => {
   const b = handleArenaInfo({});
   assert.equal(b[0], 49);
   assert.equal(b.readInt16BE(1), 0);
