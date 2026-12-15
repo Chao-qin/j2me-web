@@ -13,6 +13,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as contests from '../src/contests.js';
+import { liveops } from '../src/liveopsStore.js';
 import * as economy from '../src/economy.js';
 import { accounts, handleMail, handleRank48 } from '../src/handlers.js';
 import { dispatchXCommand } from '../src/xcommands.js';
@@ -192,4 +193,24 @@ test('r=35 观战：比赛 id 能反查到赛事与双方', () => {
   assert.equal(hit.match.a.name, a.name);
   assert.equal(hit.match.b.name, b.name);
   assert.ok(hit.match.winner);
+});
+
+test('旧版本落盘赛事（不同档位结构）无人报名时原地升级', () => {
+  reset();
+  const slot = Math.floor(Date.now() / SLOT) * SLOT;
+  const now = slot + 60 * 1000;
+  // 12-15 上一版：key=1 是 30 级档、报名费 5、schema 缺失
+  const id = Math.floor(slot / 60000) * 10 + 1;
+  liveops.state.contests = {};
+  liveops.state.contests[id] = {
+    id, key: 1, name: '精英团队比武', mode: 1, levelMax: 30, maxApplicants: 64,
+    fee: { gold: 5, silver: 0, copper: 0 },
+    awards: { first: { name: '大还丹', count: 5 }, second: { name: '凝神丹', count: 3 }, join: { name: '金创药', count: 2 } },
+    slotStart: slot, applyDeadline: slot + DEADLINE, startAt: slot + DEADLINE,
+    endsAt: slot + END, status: 'open', applicants: [], matches: [], settledAt: 0, payouts: [],
+  };
+  const row = contests.listRows(now).find(r => r.a === id);
+  assert.ok(row, '同一赛事 id 仍在列表');
+  assert.equal(row.e, 20, '升级为当前 key=1 的 20 级档');
+  assert.equal(row.g, 2, '报名费随档位重算');
 });
