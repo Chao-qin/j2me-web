@@ -986,7 +986,8 @@ export function buItem(it = {}) {
 
 // bit16 背包段：[u8 count] + count × bu（ai.c(dis) @ ai.java:2806）
 export function inventorySegment(items = []) {
-  const parts = [u8(Math.min(items.length, 127))];
+  items = items.slice(0, 127);   // count 是 u8，循环必须用同一截断列表
+  const parts = [u8(items.length)];
   for (const it of items) parts.push(buItem(it));
   return Buffer.concat(parts);
 }
@@ -1143,8 +1144,8 @@ export function beListResponse(items = []) {
     { a: -1, c: '其他', b: 0 },
   ];
   // 真邮件放最前面，避免玩家为了看邮件先翻过 8 条联系人。
-  const rows = [...items, ...contacts];
-  const parts = [u8(20), i16(0), u8(Math.min(rows.length, 127))];
+  const rows = [...items, ...contacts].slice(0, 127);
+  const parts = [u8(20), i16(0), u8(rows.length)];
   for (const it of rows) {
     parts.push(u8(it.a ?? 0), utf(it.c ?? ''), i32(it.b ?? 0));
   }
@@ -1171,8 +1172,9 @@ export function battleReportResponse(rows = [], mode = 1) {
 // 结构：[u8 23][i16 status][u8 by3][u8 nArray][i16 s2][i16 s3][u8 n]
 //   每条（bl=false）：b(i16) d(UTF) k(u8)
 export function list23Response(rows = [], by3 = 0, head = [0, 0, 0]) {
+  rows = rows.slice(0, 127);
   const parts = [u8(23), i16(0), u8(by3), u8(head[0] ?? 0), i16(head[1] ?? 0), i16(head[2] ?? 0),
-    u8(Math.min(rows.length, 127))];
+    u8(rows.length)];
   for (const r of rows) parts.push(i16(r.b ?? 0), utf(r.d ?? ''), u8(r.k ?? 0));
   return Buffer.concat(parts);
 }
@@ -1307,12 +1309,12 @@ export function simplePlayerListResponse(r, rows = []) {
 //   + i32 金租 i32 银租 i32 铜租 u8 税率 i16 租期(分) i32 广告时长
 // 客户端 g.a(Vector)：f[0..2]=三币种最低租金，w=[3] 税率，z=[4] 租期，A=[5] 广告时长。
 export function mercenaryDetailResponse(d = {}) {
-  const rows = d.skills || [];
+  const rows = (d.skills || []).slice(0, 127);
   const rents = d.rents || [];
   const parts = [
     u8(46), i16(0), u8(0),
     u8((d.al ?? 0) & 0xff), u8((d.am ?? 0) & 0xff),
-    u8(Math.min(rows.length, 127)),
+    u8(rows.length),
   ];
   for (const s of rows) parts.push(bzRecord(s));
   // ★ ai.c 只读 **3** 个 i32（三币种最低租金），然后 u8 税率 / i16 租期 / i32 广告时长。
@@ -1493,7 +1495,8 @@ export function profileResponse(p = {}, items = []) {
 // [u8 42][i16 status][u8 仓库类型][u8 count] + count × bu
 // 返回值（仓库类型）3 时客户端会打开 cg(154) 仓库窗口；物品槽位 i>=50。
 export function warehouseResponse(mode = 0, items = []) {
-  const parts = [u8(42), i16(0), u8(mode & 0xff), u8(Math.min(items.length, 127))];
+  items = items.slice(0, 127);
+  const parts = [u8(42), i16(0), u8(mode & 0xff), u8(items.length)];
   for (const it of items) parts.push(buItem(it));
   return Buffer.concat(parts);
 }
@@ -1537,7 +1540,8 @@ export function itemOpResponse(opts = {}) {
 //   + 每条 bu + 3×i32（客户端分别赋给 bu.V/W/X 或 bu.Y）
 // `ai.j(n2)` 决定三个 i32 是拆成 V/W/X 还是只给 Y；这里按默认路径拆三份。
 export function shopListResponse(items = [], u = 0) {
-  const parts = [u8(80), i32(0), u8(u & 0xff), u8(Math.min(items.length, 127))];
+  items = items.slice(0, 127);
+  const parts = [u8(80), i32(0), u8(u & 0xff), u8(items.length)];
   for (const it of items) {
     parts.push(buItem(it), i32(it.v1 ?? 0), i32(it.v2 ?? 0), i32(it.v3 ?? 0));
   }
@@ -1568,14 +1572,15 @@ function csRecord(it = {}) {
   return Buffer.concat(parts);
 }
 export function shopFarmResponse(status = 2, rows = [], label = null) {
+  rows = rows.slice(0, 127);
   if (status === 2) {
-    const parts = [u8(105), i16(2), u8(Math.min(rows.length, 127))];
+    const parts = [u8(105), i16(2), u8(rows.length)];
     for (const r of rows) parts.push(csRecord(r));
     return Buffer.concat(parts);
   }
   if (status === 1) {
     // t 对象：[u8 n][每条 a,c,g(u8)+n4(i32)] + a(UTF) b(u8) c(i32)
-    const parts = [u8(105), i16(1), u8(Math.min(rows.length, 127))];
+    const parts = [u8(105), i16(1), u8(rows.length)];
     for (const r of rows) parts.push(u8(r.a ?? 0), u8(r.c ?? 0), u8(r.g ?? 0), i32(r.seconds ?? 0));
     const tail = label || rows[0] || {};
     parts.push(utf(tail.label ?? ''), u8(tail.b ?? 0), i32(tail.totalSeconds ?? 0));
@@ -1769,7 +1774,8 @@ export function bzRecord(s = {}) {
 // ── r=79 技能详情列表（ai.i @5747 → ai.c(byte[],Vector,StringBuffer) @2824）──
 // ★ status 是 i32：[79][i32 status][u8 u][u8 n] + 每条 bz + u8 + 3×i32
 export function skillDetailResponse(rows = [], u = 0) {
-  const parts = [u8(79), i32(0), u8(u & 0xff), u8(Math.min(rows.length, 127))];
+  rows = rows.slice(0, 127);
+  const parts = [u8(79), i32(0), u8(u & 0xff), u8(rows.length)];
   for (const s of rows) {
     parts.push(bzRecord(s), u8(s.w ?? 0), i32(s.x ?? 0), i32(s.y ?? 0), i32(s.z ?? 0));
   }
@@ -1781,7 +1787,8 @@ export function skillDetailResponse(rows = [], u = 0) {
 // ★ status 会被分发器 case 93 用来选 ao(87/88/89) 列表界面（1/2/3），
 //   不能用 0；默认回请求 type。
 export function itemDetailResponse(rows = [], category = 1, status = 1) {
-  const parts = [u8(93), i16(status), u8(category & 0xff), u8(Math.min(rows.length, 127))];
+  rows = rows.slice(0, 127);
+  const parts = [u8(93), i16(status), u8(category & 0xff), u8(rows.length)];
   for (const it of rows) {
     parts.push(
       buItem(it), i32(it.ae ?? 0), utf(''),
@@ -1806,7 +1813,8 @@ export function commandResultResponse(opts = {}) {
 // [95][i16 status][u8 by2][u8 n] + 每条 i32 a, i16 h, i16 d, i32 e,f,g
 //   by2==1 → UTF c；by2==2 → UTF b；其它 → UTF c + UTF b
 export function auctionListResponse(rows = [], by2 = 0) {
-  const parts = [u8(95), i16(0), u8(by2 & 0xff), u8(Math.min(rows.length, 127))];
+  rows = rows.slice(0, 127);
+  const parts = [u8(95), i16(0), u8(by2 & 0xff), u8(rows.length)];
   for (const r of rows) {
     parts.push(i32(r.a ?? 0), i16(r.h ?? 0), i16(r.d ?? 0),
       i32(r.e ?? 0), i32(r.f ?? 0), i32(r.g ?? 0));
@@ -1828,8 +1836,9 @@ export function gemListResponse(opts = {}) {
       i32(single.a ?? 0), utf(single.b ?? ''), utf(single.c ?? ''),
     ]);
   }
-  const parts = [u8(96), i16(0), u8(0), u8(Math.min(rows.length, 127))];
-  for (const r of rows) parts.push(i32(r.a ?? 0), utf(r.b ?? ''), u8(r.d ?? 0));
+  const list = rows.slice(0, 127);
+  const parts = [u8(96), i16(0), u8(0), u8(list.length)];
+  for (const r of list) parts.push(i32(r.a ?? 0), utf(r.b ?? ''), u8(r.d ?? 0));
   return Buffer.concat(parts);
 }
 
@@ -1848,7 +1857,8 @@ export function shopLeaveResponse(n = 0) {
 // ── r=77 地图/属性更新（ai.l(byte[]) @ ai.java:4586 → ai.m(dis) @3352）──
 // [77][i16 status][u8 n] + n×(u8,u8,i32,i32,i32)
 export function mapUpdateResponse(rows = []) {
-  const parts = [u8(77), i16(0), u8(Math.min(rows.length, 127))];
+  rows = rows.slice(0, 127);
+  const parts = [u8(77), i16(0), u8(rows.length)];
   for (const r of rows) {
     parts.push(u8(r.a ?? 0), u8(r.b ?? 0), i32(r.c ?? 0), i32(r.d ?? 0), i32(r.e ?? 0));
   }
@@ -1874,7 +1884,8 @@ export function skillOpResponse(msg = '', action = 0, commands = []) {
 // ── r=48 排行列表（ai.i(byte[],Vector) @ ai.java:2433）──
 // [48][i16 status][u8 first][u8 n] + n×(i32, UTF, i32, UTF)
 export function rankPairListResponse(rows = [], first = 0) {
-  const parts = [u8(48), i16(0), u8(first & 0xff), u8(Math.min(rows.length, 127))];
+  rows = rows.slice(0, 127);
+  const parts = [u8(48), i16(0), u8(first & 0xff), u8(rows.length)];
   for (const r of rows) {
     parts.push(i32(r.a ?? 0), utf(r.b ?? ''), i32(r.c ?? 0), utf(r.d ?? ''));
   }
@@ -1895,7 +1906,8 @@ export function arenaInfoResponse(items = [], n3 = 0, aT = 0) {
 // 所以这里 status = items.length；随后 i32 n3（保留）、i32 仓库容量。
 // 每条：i32 uid（bu.af，xhomestore_get 回传）+ bu。
 export function homeWarehouseResponse(items = [], n3 = 0, capacity = 0) {
-  const n = Math.min(items.length, 32767);
+  items = items.slice(0, 32767);
+  const n = items.length;
   const parts = [u8(49), i16(n), i32(n3), i32(capacity)];
   for (const it of items) parts.push(i32(it.uidNum ?? 0), buItem(it));
   return Buffer.concat(parts);
@@ -1988,10 +2000,10 @@ export function battleActionResponse(opts = {}) {
 // 角色列表：[u8 n] + n×(i32 id, UTF name, i32 bz, i32 bA, i32 by,
 //                   u8 外观位域, u8 等级 bw, u8 bf)
 export function zoneLoginResponse(opts = {}) {
-  const players = opts.players || [];
+  const players = (opts.players || []).slice(0, 127);
   const parts = [u8(opts.head ?? 54), i16(opts.status ?? 0), utf(opts.message ?? '')];
   if ((opts.status ?? 0) >= 0) {
-    parts.push(u8(Math.min(players.length, 127)));
+    parts.push(u8(players.length));
     for (const p of players) {
       const gender = p.gender ?? 0, race = p.race ?? 0, klass = p.klass ?? 0;
       const look = ((gender & 1) << 7) | ((race & 7) << 4) | (klass & 0xf);
@@ -2023,9 +2035,10 @@ export function captchaResponse(bytes = Buffer.alloc(0)) {
 // 模式 2：[91][i16 2][i16 a][UTF d][u8 n] + n×(i16, UTF)
 // 模式 3：[91][i16 3][i16 a][UTF d][UTF k]
 export function skillInfoResponse(mode = 1, entries = [], extra = {}) {
+  entries = entries.slice(0, 127);
   const parts = [u8(91), i16(mode)];
   if (mode === 0) {
-    parts.push(u8(Math.min(entries.length, 127)));
+    parts.push(u8(entries.length));
     for (const e of entries) {
       parts.push(i16(e.a ?? 0), utf(e.c ?? ''), utf(e.b ?? ''),
         i16(e.e ?? 0), u8(e.f ?? 0), u8(e.g ?? 0), u8(e.h ?? 0));
@@ -2073,7 +2086,7 @@ export function battleBvEntity(e = {}) {
   ]);
 }
 export function battleStartResponse(opts = {}) {
-  const rows = opts.rows || [];
+  const rows = (opts.rows || []).slice(0, 127);
   const parts = [
     u8(35), i16(opts.status ?? 1),
     i32(opts.battleId ?? 1), u8(opts.mode ?? 1), i16(opts.l ?? 0), i16(opts.seconds ?? 60),
@@ -2081,7 +2094,7 @@ export function battleStartResponse(opts = {}) {
     //   客户端 bi.b case 32/35：aA==5 → 状态 28 → 交互式战斗场景（ab → 状态 21）；
     //   aA!=5 → 状态 25（只等 r33 的快速结算）。之前这里写死 0，所以“一进战斗就直接结算”。
     u8(opts.aA ?? 5),
-    u8(Math.min(rows.length, 127)),
+    u8(rows.length),
   ];
   for (const e of rows) parts.push(battleBvEntity(e));
   return Buffer.concat(parts);
@@ -2110,7 +2123,8 @@ export function accountOpResponse(op = 0, value = '') {
 //              + i16 短数组条数 + n×4×i16 + u8 是否有附加块
 // 这里发空 aj、空短数组、无附加块；客户端 cj.c() 返回 null → 不渲染，不会崩。
 export function mapSwitchResponse(mapId = 1, entries = [], extra = null) {
-  const parts = [u8(90), i16(mapId), u8(Math.min(entries.length, 127))];
+  entries = entries.slice(0, 127);
+  const parts = [u8(90), i16(mapId), u8(entries.length)];
   for (const e of entries) {
     parts.push(
       i16(e.c ?? 0), utf(e.g ?? ''), i16(e.e ?? 0), i16(e.f ?? 0),
@@ -2157,7 +2171,8 @@ export function marriageListResponse(rows = []) {
 // cf 每条：a,b(i32) c,e,f(UTF) l,m,n,o,p,q,h(i32) k(i16) s(u8)
 //          丢弃 i64、r(i64)、hasT(u8) + 可选 bu
 export function cfListResponse(rows = []) {
-  const parts = [u8(20), i16(0), u8(Math.min(rows.length, 127))];
+  rows = rows.slice(0, 127);
+  const parts = [u8(20), i16(0), u8(rows.length)];
   for (const r of rows) {
     parts.push(
       i32(r.a ?? 0), i32(r.b ?? 0),
@@ -2212,7 +2227,8 @@ export function battleEndResponse(opts = {}) {
 // extra  （t/s/u/v）：bp(40) 条目
 export function baSegment(objects = []) {
   // 数量是 readShort（不是 byte）：ba.a @ ba.java:137 `n = dataInputStream.readShort()`
-  const parts = [i16(Math.min(objects.length, 32767))];
+  objects = objects.slice(0, 32767);
+  const parts = [i16(objects.length)];
   for (const o of objects) {
     const dir = (o.dir ?? 0) & 0xf;
     const type = (o.type ?? 0) & 0xf;
@@ -2232,17 +2248,17 @@ export function baSegment(objects = []) {
       u8(o.w ?? 0), u8(o.x2 ?? 0), u8(o.y2 ?? 0),
       utf(o.d ?? ''),                 // d
     );
-    const acts = o.actions || [];
+    const acts = (o.actions || []).slice(0, 255);
     parts.push(u8(acts.length));
     for (const a of acts) {
       parts.push(i16(a.id ?? 0), utf(a.name ?? ''), i16(a.x ?? 0), i16(a.y ?? 0), i16(a.m ?? 0), u8(a.n ?? 0));
     }
-    const opts = o.options || [];
+    const opts = (o.options || []).slice(0, 255);
     parts.push(u8(opts.length));
     for (const a of opts) {
       parts.push(i16(a.id ?? 0), utf(a.name ?? ''), i16(a.q ?? 0), u8(a.r ?? 0));
     }
-    const extra = o.extra || [];
+    const extra = (o.extra || []).slice(0, 255);
     parts.push(u8(extra.length));
     for (const a of extra) {
       parts.push(i16(a.id ?? 0), utf(a.name ?? ''), i16(a.u ?? 0), u8(a.v ?? 0));
@@ -2257,10 +2273,11 @@ export function baSegment(objects = []) {
 // 结构：u8 组数；每组 i16 组id + u8 bC + u8 成员数 + 成员×(i16 怪物定义id + u8 bE)。
 // 客户端 ai.C(组id) → 战斗状态 27；ai.A(组id) 用 bD 里的定义 id 去 bF（bit17）取怪物。
 export function monsterGroupsSegment(groups = []) {
-  const parts = [u8(Math.min(groups.length, 255))];
+  groups = groups.slice(0, 255);
+  const parts = [u8(groups.length)];
   for (const g of groups) {
-    const members = g.members || [];
-    parts.push(i16(g.id ?? 1), u8(g.bC ?? 0), u8(Math.min(members.length, 255)));
+    const members = (g.members || []).slice(0, 255);
+    parts.push(i16(g.id ?? 1), u8(g.bC ?? 0), u8(members.length));
     for (const m of members) {
       parts.push(i16(m.id ?? 0), u8(m.flag ?? 0));
     }
@@ -2276,7 +2293,8 @@ export function monsterGroupsSegment(groups = []) {
 //   + 4×(i16 au + u8 av + u8 aw) + u8 ay + u8 az + i16 C
 // 之后是 bz 外观表：u8 0（空表即可，客户端 bi.a(vector) 保护 null）。
 export function monsterDefsSegment(defs = []) {
-  const parts = [u8(Math.min(defs.length, 255))];
+  defs = defs.slice(0, 255);
+  const parts = [u8(defs.length)];
   for (const d of defs) {
     const look = d.look ?? 0;   // bx.h(byte)：只取低 2 位造型变体
     // 战斗怪物 bv 继承 bx，bx.c() 会走 ar.a(j(), k(), gender)：
