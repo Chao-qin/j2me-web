@@ -1285,10 +1285,13 @@ export function warSideRows({ now = Date.now() } = {}) {
   for (const w of warStore()) {
     if (w.state === 'settled') {
       const rep = w.report || {};
+      const wn = liveops.state.nations[String(rep.winnerNationId ?? w.winnerNationId ?? '')];
+      if (wn) syncNation(wn);
       rows.push([
         rep.winnerNationName || '',
         `${rep.winnerNationName || ''} 胜 ${rep.loserNationName || ''}`,
-        `+${Math.max(0, Number(rep.payout) || 0)}`,
+        // 第 3 列表头是 av.d(920)「军力」（bi.java:6956），不是战利品金额。
+        String(wn ? nationPower(wn) : 0),
       ]);
       continue;
     }
