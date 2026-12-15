@@ -358,3 +358,30 @@ test('r=85 无 level（默认模式）：不发 bz，旧布局不变', () => {
   const parsed = parseMembers(handleNation({ r: '85', pid: String(king.id) }), false);
   assert.equal(parsed.consumed, parsed.total, '默认模式不含 bz');
 });
+
+// r=85 请求的 `rank` = 官阶筛选 av.aP（窗口 141 标题「官阶 <av.t[av.aP]>」）。
+// av.t @ av.java:1602 = All/Apply/National/General/King/Soldier/Mercenary/For new national。
+// 客户端自身不筛行，筛选只能由服务端做。
+test('r=85 rank 官阶筛选：2=国民 / 3=将军 / 4=国王 / 5..7 无成员', () => {
+  const king = newPlayer('n85r-k');
+  const national = newPlayer('n85r-n');
+  const general = newPlayer('n85r-g');
+  const created = social.createNation(king, `官阶国${Date.now()}`);
+  assert.equal(created.ok, true, JSON.stringify(created));
+  assert.equal(social.joinNation(national, created.nation.id).ok, true);
+  assert.equal(social.joinNation(general, created.nation.id).ok, true);
+  const ap = social.appointOfficer(king, general.id, 'general');
+  assert.equal(ap.ok, true, JSON.stringify(ap));
+
+  const idsOf = (rank) => parseMembers(handleNation({
+    r: '85', pid: String(king.id), ...(rank ? { rank: String(rank) } : {}),
+  }), false).rows.map(x => x.id);
+
+  assert.deepEqual(new Set(idsOf(4)), new Set([Number(king.id)]), '4 King → 国王');
+  assert.deepEqual(new Set(idsOf(3)), new Set([Number(general.id)]), '3 General → 将军');
+  assert.deepEqual(new Set(idsOf(2)), new Set([Number(national.id)]), '2 National → 国民');
+  assert.deepEqual(idsOf(5), [], '5 Soldier → 本实现无军队行');
+  assert.deepEqual(idsOf(6), [], '6 Mercenary → 无雇佣兵行');
+  assert.deepEqual(idsOf(7), [], '7 For new national → 申请走 r=84 type=2');
+  assert.equal(idsOf(0).length, 3, '0 All → 全部成员');
+});
