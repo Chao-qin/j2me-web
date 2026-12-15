@@ -3482,3 +3482,20 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
   名称用 UTF（u16 长度），数值 i32/i16 由数据范围约束，未发现错位。
 - 测试：`list-count-bounds.test.js` 新增 200 行 r=52/r=55 逐行解析并消费完。
 - 全量 **833 条（832 通过 + 1 PG 跳过，0 失败）**。
+
+## 九十一、r=87 属性列表 + r=88/89 文本消息
+
+### r=87（`ai.D(byte[],Vector) @ ai.java:5587`）
+- 结构：`[87][i16 n] + n×(i32 value + UTF name)`；
+- 分发器 `case 87` 要求 vector 有两段（String[] 名 / int[] 值）且长度 > 0，
+  否则弹错误；服务端 `attributeListResponse` 逐字段一致；
+- 值来自 `attributeRowsOf`（装备/等级后的实际属性），标签用 `ATTR_LABELS`；
+- 测试：`attribute-message.test.js` 覆盖显式 `{value,name}`、`{a,b}` 两种行，
+  以及真实角色的属性行，均断言字节完全消费。
+
+### r=88 / r=89（`ai.b/ai.c(byte[],StringBuffer) @ ai.java:4155/4170`）
+- 结构：`[r][i16 status][UTF 文本]`；**status 后无条件读 UTF**，空串也必须存在；
+- 服务端 `textMessageResponse(r, msg)` 一致；空文本 = 5 字节（head+i16+UTF 长度 0）；
+- HTTP 实测：r=88/r=89 返回 head 88/89、status 0、空 UTF，长度 5。
+- 测试：同上文件覆盖空串与非空串。
+- 全量 **836 条（835 通过 + 1 PG 跳过，0 失败）**。
