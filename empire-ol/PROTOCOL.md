@@ -4449,3 +4449,33 @@ r24 quest  : by3=1 d=初次狩猎 e=击败3只… h=数量3 目标… i=经验10
 
 ### TASKS.md
 - 从待审计移除 r=24、r=56；补入「已审计无缺口」表。
+
+## 一百二十四、r=83 mode2/mode3 与 r=93/r=95 分页搜索（逐字段核对，无缺口）
+
+### r=83 mode2 国家建筑（`ai.a(dis,bf) @ ai.java:3715`）
+- L 行：`u8 slot, u8 type, u8 level, i32 remaining`；
+- M 行：`u8 type, u8 level, i16 gold, i16 silver, i32 copper,
+  i16 iron, i16 wood, i16 stone, i32 time, u8 reqType, u8 reqLevel`；
+- `nationBuildingResponse` 逐字段一致；服务端按 `slot < 15` 过滤，
+  与客户端 `ck.s = 15`（`ck.java:558`，r 数组 17 项但只显示前 15）一致；
+- HTTP：`consumed 336/336`，M 共 15 行（51..68），L 为空（该国尚未建建筑）。
+
+### r=83 mode3 国家文本（`ai.a(byte[],bf) @ ai.java:4960-4975`）
+- 固定 5 个 UTF，写入 `bf.k[0..4]`（`bf.java:20/131-142`）；
+- `nationTextResponse` 发 5 行：国名/首领/成员/公告/税率+入境费；
+- HTTP：5 行全部读回，`consumed 116/116`。
+
+### r=93 物品搜索/分页（`ai.a(Vector,byte[]) @ ai.java:6377`）
+- 请求 `r=93&type=&value=&page=&psize=30&name=`（`ai.java:2558`）；
+- type=1 我的寄售、type=2 名称搜索、type=3 四字节过滤（部位/品质/等级段/货币）；
+- 分页 `start = page*30`；响应 status=1 → cg(46) 撤销窗、status=2 → cg(45) 购买窗；
+- HTTP：type=2 page0 count=1、page1 count=0（分页切片生效）。
+
+### r=95 拍卖/寄售分页（`ai.G @ ai.java:6458`）
+- `[95][i16 status][u8 kind][u8 n] + n×(i32 a, i16 h, i16 d, i32 e/f/g,
+  按 kind 1 或 2 个 UTF)`；
+- `handleAuction` 按 kind 选列（0 全部/1 求购/2 拍卖），page×15 分页；
+- HTTP：kind=0 page0 count=1、page1 count=0。
+
+### TASKS.md
+- 待审计移除 r=83 mode2/3、r=93/95；剩余 4 项：r=21、r=63–68、r=105、r=107。
