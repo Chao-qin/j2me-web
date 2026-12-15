@@ -3439,3 +3439,23 @@ matchOrderWithListing(buyer, seller, listing, order):
 - 服务端映射：`ae = 挂单 id（r94 的 mid）`、`aa = 数量`、`ab = 价格(金)`、`ac/ad = 0`；
 - 解析器逐字段一致，未发现错位；`aa` 是 readByte，当前寄售数量在 u8 范围内。
 - 全量 **830 条（829 通过 + 1 PG 跳过，0 失败）**。
+
+## 八十九、r=49 家园仓库 uid backfill + r=93 实单验证
+
+### r=49（`ai.n(byte[],Vector) @ ai.java:3006`）
+- 头：`u8 49 + i16 条数 + i32 n3(客户端读后丢弃) + i32 aT(仓库容量)`；
+- 每条：`i32 uidNum(bu.af) + bu`；客户端 `xhomestore_get <bu.af>` 用它取回（bi.java:15485）；
+- `ai.aT` 用于「仓库已满」判断（bi.java:15461）。
+- 错位：老存档/手工数据的仓库行没有 `uidNum` → r=49 全发 `0`，
+  取回永远只能取第一条。
+- 修复：`warehouseRows` 按 `home.warehouseSeq` backfill 成唯一正整数并回写 seq。
+- 测试：`xcommands-remaining.test.js` 新增用例（两条无 uid 行 → 1/2，
+  `takeFromWarehouse(2)` 取回第二条）。
+
+### r=93 实单验证（`ai.a(Vector,byte[]) @ ai.java:6377`）
+- 通过 `/api/auction/sell` 上架 `金创药 x2 价格 500`（listing id=5），
+  `r=93&type=1` 返回 `head 93 status 1 count 1 len 114`；
+- 行尾字节：`00000005 0000 02 000001F4 00000000 00000000`，
+  即 `ae=5（挂单 id）aa=2（数量）ab=500（价格）ac/ad=0`，与解析器逐字段一致，
+  且正好消费到包尾。
+- 全量 **831 条（830 通过 + 1 PG 跳过，0 失败）**。

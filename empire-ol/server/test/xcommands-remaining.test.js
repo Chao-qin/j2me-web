@@ -16,7 +16,7 @@ import * as items from '../src/items.js';
 import * as mercenary from '../src/mercenary.js';
 import * as social from '../src/social.js';
 import { grantGold, goldOf } from '../src/economy.js';
-import { homeOf } from '../src/home.js';
+import { homeOf, warehouseRows, takeFromWarehouse } from '../src/home.js';
 
 function newPlayer(tag = 'xrem') {
   const t = `${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -141,4 +141,19 @@ test('xthrone：国王把王位转让给同国成员', () => {
   assert.equal(social.nationRankCode(heir), 4, '新国王官阶 4');
   const denied = dispatchXCommand(king, `xthrone ${king.id}`, deps()).result;
   assert.equal(denied.reason, 'not_leader');
+});
+test('r=49 老存档仓库行没有 uidNum：backfill 成唯一正整数并可取回第二条', () => {
+  const p = newPlayer('whold');
+  homeOf(p);
+  p.home.warehouse = [
+    { uid: 'wh_old_1', defId: 20001, count: 1 },
+    { uid: 'wh_old_2', defId: 20002, count: 1 },
+  ];
+  p.home.warehouseSeq = 0;
+  const rows = warehouseRows(p);
+  assert.deepEqual(rows.map(r => r.uidNum), [1, 2], '重复的 uid=0 被 backfill');
+  const got = takeFromWarehouse(p, 2);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.equal(got.defId, 20002, '取回的是第二条而不是第一条');
+  assert.equal(p.home.warehouse.length, 1);
 });

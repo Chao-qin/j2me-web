@@ -49,6 +49,16 @@ export function warehouseOf(player) {
  */
 export function warehouseRows(player) {
   const wh = warehouseOf(player);
+  // ★ bu.af = uidNum：客户端 `xhomestore_get <uid>` 用它取回（bi.java:15485）。
+  //   老存档/手工数据的仓库行没有 uidNum → r=49 全发 0，取回永远只能取第一条。
+  //   这里按 warehouseSeq backfill 成唯一正整数。
+  let seq = Math.max(0, Math.trunc(Number(player?.home?.warehouseSeq) || 0));
+  for (const row of wh) {
+    if (!(Number(row.uidNum) > 0)) row.uidNum = ++seq;
+  }
+  if (player?.home && seq !== Math.trunc(Number(player.home.warehouseSeq) || 0)) {
+    player.home.warehouseSeq = seq;
+  }
   const rows = items.bagRowsOf({ bag: wh, worn: {} });
   return rows.map((row, i) => ({
     ...row,
