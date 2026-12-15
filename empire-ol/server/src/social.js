@@ -707,6 +707,9 @@ function syncNation(n) {
   n.members = Array.isArray(n.members) ? n.members : [];
   n.memberRanks = n.memberRanks && typeof n.memberRanks === 'object' ? n.memberRanks : {};
   n.treasury = Math.max(0, Math.trunc(Number(n.treasury) || 0));
+  // 国战战绩：r=83 mode1 的 A（击打）/B（战败）由这两个字段显示（bf 第 24/25 行）。
+  n.wins = Math.max(0, Math.trunc(Number(n.wins) || 0));
+  n.losses = Math.max(0, Math.trunc(Number(n.losses) || 0));
   // 国库三币种 + 木材/石材/铁矿（r=83 mode1 的 u/v/w 与 x/y/z）。
   n.silver = Math.max(0, Math.trunc(Number(n.silver) || 0));
   n.copper = Math.max(0, Math.trunc(Number(n.copper) || 0));
@@ -998,6 +1001,9 @@ function settleWarNow(war, winnerNationId, at) {
     ln.treasury = Math.max(0, (Number(ln.treasury) || 0) - spoils);
     recordTreasury(ln, { delta: -spoils, reason: 'war_spoils', actor: 'system', ref: `war:${war.id}` });
   }
+  // 国战战绩：胜方 +1 击打、败方 +1 战败（r=83 mode1 的 A/B）。
+  wn.wins += 1;
+  if (ln) ln.losses += 1;
   // 据点占领：胜方夺取败方王城，客户端信息库（r=27 type=3）随之改归属。
   const captured = captureStronghold(winner, loser);
   war.state = 'settled';
@@ -1340,6 +1346,8 @@ export function createNation(player, name, { joinMode = 'open', taxRate = 0 } = 
     enterFee: 0,
     message: '',
     treasury: 0,
+    wins: 0,
+    losses: 0,
     silver: 0,
     copper: 0,
     resources: { wood: 0, stone: 0, iron: 0 },
