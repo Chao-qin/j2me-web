@@ -3033,3 +3033,16 @@ matchOrderWithListing(buyer, seller, listing, order):
 - 修复：`handleWarehouse` 统一补 `id=defId`、`name/desc`（目录）、`slot`（默认 50+i）、`count`。
 - 测试：`item-gaps.test.js` 新增 1 条（r=42 行 id=43001、名字来自目录）；
   全量 **797 条（796 通过 + 1 PG 跳过，0 失败）**。
+
+## 六十八、r=83 mode=1 国家总览（不再空白）
+
+- 客户端 `ai.a(byte[],bf) @ ai.java:4924`：读 `bf.a=i32`，**只有 a>0** 才继续读
+  皇帝/国力/等级/人口/公告/战争/税率/进入费用/将军/声望/国库/木材/石材/铁矿/
+  击打/战败/创建者；旧实现回 `i32(0)` → 整个总览空白。
+- 新增 `nationOverviewResponse`，按 `ck.q`（ck.java:555）标签顺序下发：
+  - a=numId、b=国名、k[0]=公告、E=皇帝、F..J=将军、K=创建者；
+  - e=进入费用、c=国家等级、d=人口、l=税率%、t=声望、u=国库金、
+    x/y/z=木/石/铁、A/B=击打/战败、o=战争状态、q=国家战场。
+- `handleNationText` mode=1 用真实国家数据；无国家仍回 a=0（8 字节）。
+- 测试：`nation-overview.test.js` 2 条；旧 `nation-building` 总览断言改为 a>0；
+  全量 **799 条（798 通过 + 1 PG 跳过，0 失败）**。
