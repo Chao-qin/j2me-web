@@ -3234,3 +3234,25 @@ matchOrderWithListing(buyer, seller, listing, order):
   - 占领国来自 `social.strongholdOwnerOf(n.id)`（默认自己，国战胜利后易主）；
   - 坐标取地图 entry/24。
 - 逐字段一致，未发现错位。
+
+## 八十、r=25 语义核对 + r=27 type=1 国力口径
+
+### r=25（窗口 132，`bi.b(Vector) @ bi.java:6727-6778`）
+- 列表列 = 时间 `p.d` / 进攻方 `p.i` / 防守方 `p.e`；
+- 详情窗口（`bi.b(ae) @ bi.java:995-1040`）：
+  - 国战时间 `p.d`、国家战场 `p.h`、进攻方 `p.i`、防守方 `p.e`；
+  - 备战费用 `p.a(true)` → 只显示 `j/k/l`（`a(true)` 不追加 m/n/o 资源）；
+  - 结果 `p.o == p.m` / `p.o == p.n` / `p.r`。
+- 服务端 `warListRows`：`m/n`=双方数字 id、`o`=胜方 id/-1、`bl`→`p.r=1`（未结算），
+  `j`=储备金；逐字段一致，未发现错位。
+- 注意：同一个 `p.a(false)` 在 r=26 的 `ad` 窗口会把 `m/n/o` 显示成木材/铁矿/石材，
+  因此 r=25 用 `a(true)`、r=26 用资源值，两窗口语义分开处理。
+
+### r=27 type=1（`ai.r @ ai.java:3961`，窗口 129）
+- 行 = `a(i32) b(UTF 国家名) c(i16 军力) i(i16 国力)`；
+- 客户端列 = 国家名 / 国力 `bf.i` / 军力 `bf.c`（`bi.java:6947-6954`），无单位换算；
+- 旧实现 `i = 国库`，与 r=83 mode1 的国力（`国库 + 成员×100`）和战争结算 `warPower` 不一致；
+- 修复：`social.warRows` 增加 `power: nationPower(n)`，`handleBattleReport` 的 `i` 用它；
+  `c` 仍是战争储备（军力），两列按 i16 上限 32767 截断。
+- 测试：`war-report.test.js` 断言攻方 300 / 守方 100（国库 200/0 + 成员 1×100）。
+- 全量 **811 条（810 通过 + 1 PG 跳过，0 失败）**。

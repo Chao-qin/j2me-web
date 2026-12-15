@@ -1126,8 +1126,10 @@ export function warRows({ now = Date.now() } = {}) {
       if (!n) continue;
       syncNation(n);
       rows.push({
-        nationId: Number(n.id) || 0,
+        nationId: nationNumId(n),
         name: n.name || '',
+        // 国力与 r=83 mode1 的 c、以及战争结算 warPower 同一口径：国库 + 成员×100。
+        power: nationPower(n),
         treasury: Number(n.treasury) || 0,
         troops: Math.max(0, Number(w.reserveGold) || 0),
         warId: w.id,

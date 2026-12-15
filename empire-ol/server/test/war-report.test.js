@@ -84,8 +84,9 @@ test('r=27 type=1 有战争：按交战方返回国家名/国库/兵力（不再
   assert.equal(mine.length, 2);
   const byName = Object.fromEntries(mine.map(r => [r.b, r]));
   // 客户端列 = 国家名 / 国力(bf.i) / 军力(bf.c)（bi.java:6947-6954）
-  assert.equal(byName[na.nation.name].i, 200, '攻方国力 = 国库（500 - 300 储备）');
-  assert.equal(byName[nb.nation.name].i, 0, '守方国库为 0');
+  // 国力与 r=83 mode1 / 战争结算同一口径：国库 + 成员×100（每国 1 名成员）
+  assert.equal(byName[na.nation.name].i, 300, '攻方国力 = 国库 200 + 成员 1×100');
+  assert.equal(byName[nb.nation.name].i, 100, '守方国力 = 国库 0 + 成员 1×100');
   for (const r of mine) assert.equal(r.c, 300, '军力 = 战争储备');
 
   // 结算后本场不再出现在「战争状态」里
