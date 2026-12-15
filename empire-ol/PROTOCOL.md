@@ -4387,3 +4387,37 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
 
 ### 结论
 - r=13 各 bit 已一一对应，无未接字段；新增本清单以便后续位段改动时有对照表。
+
+## 一百二十二、r=26 / r=30/36 / r=33 逐字段核对（无缺口）
+
+### r=26 世界战争列表（`ai.c(byte[]) @ ai.java:3919`）
+- 行 `p`：`a(i32) b(UTF) c(i64) d(UTF) e(UTF) f(u8) g(u8) h(UTF) i(UTF)
+  j/k/l/m/n/o(i32×6) p/q(i16×2)`，尾部 `bc(i32)`；
+- 明细窗 `ad.java:96-140` 读取：
+  - `d` 争夺时间、`e` 报名截止、`h` 在线战场、`f-g` 等级限制、
+    `a(false)` 备战费用（`p.java:27-45`：j/k/l 三币 + m/n/o 木/铁/石）、
+    `i` 当前占领、`q/p` 可宣战数/总数；
+- `social.warNationRows` 全部赋值：`d/e` 时间文本、`h` 战场名、`f/g=1/99`、
+  `j=reserveGold`（k/l/m/n/o=0：银/铜/资源未建模）、`i` 占领国、`p/q` 计数；
+- 尾部 `bc` = 我方国家数字 id（`social.nationNumId`）。
+- 结论：无未接字段。
+
+### r=30/36 战斗回合（`ai.m(byte[]) @ ai.java:4835`）
+- `[head][round(u8)][bid(i32)][seconds(i16)][aA(u8)]`
+  `+ ai.o`（`i16 n + n×12B + n×UTF`）`+ 1 字节 + ai.u`（`u8 n + …`）；
+- `battleRoundResponse` 逐字段一致；`ai.o` 的标签数组长度与记录数相同；
+- `aA=12` 时客户端提前返回 0，不会消费动作表；服务端用 5。
+- 结论：无未接字段。
+
+### r=33 战斗结算（`ai.h(byte[]) @ ai.java:5411`）
+- `[33][i16 status][i32 丢弃][u8 by2][i16 s3][i32 exp][i32 gold]
+  [i16 命令字节数 + bytes][ai.c 背包][u8 n5 + (n5>0 ? i16/i16/i32)][i32 n5...]`；
+- `battleEndResponse` 一致：n5 标记 0 → 客户端跳过可选坐标块，再读 i32 0 跳过第二块；
+- 命令块空数组 `ce.a(new byte[0])` 安全返回空列表。
+- 结论：无未接字段。
+
+### r=45/46 佣兵
+- `ai.e @2262 → ai.a(dis,Vector)` 行字段（bk/ba/bj/bl/bv/bu/bt/bw/bz/by/
+  U/V/aC/aD/i…/bz[]/aq[]）与 `bvEntity` 一一对应；
+- `ai.d @2235` 与 `simplePlayerListResponse`（bk/bl/bu/bw）一致；
+- `ai.c @2194` 与 `mercenaryDetailResponse` 一致。
