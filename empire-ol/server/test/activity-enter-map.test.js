@@ -37,7 +37,7 @@ function queue(pid, m, e = 0, f = 0, g = 0) {
 
 test('r91 行：e=目标地图 id、f/g=进入格坐标（内容配置才下发）', () => {
   activities.setActivityDefs([
-    { id: 20001, name: '秘境', open: true, enterMap: 2, enterX: 5, enterY: 6 },
+    { id: 20001, name: '秘境', open: true, enterMap: 2, enterX: 5, enterY: 6, minLevel: 12 },
     { id: 20002, name: '活动无地图', open: true },
   ]);
   const p = newPlayer('r91-enter');
@@ -47,6 +47,10 @@ test('r91 行：e=目标地图 id、f/g=进入格坐标（内容配置才下发�
   assert.equal(withMap.e, 2, 'e 是地图 id');
   assert.equal(withMap.f, 5);
   assert.equal(withMap.g, 6);
+  // h = 最低等级：客户端 bi.java:16698 `ai.g.bw < ah.h` 拦「进入活动地图」。
+  // 等级不足也要下发 h（由客户端提示），不是服务端提前过滤。
+  assert.equal(withMap.h, 12, 'h = minLevel');
+  assert.ok(rows.some(r => r.a === 20001), '等级不足仍出现在列表，由客户端用 h 判定');
   const noMap = rows.find(r => r.a === 20002);
   assert.equal(noMap.e, 0, '没配地图 → e=0，客户端不显示「进入活动地图」');
 });
