@@ -2978,3 +2978,16 @@ matchOrderWithListing(buyer, seller, listing, order):
   - 按原 e 落 `player.settings[e]=value`（bB/bC/商店参数）。
 - `commands.js` 补 type13 字段布局（l,m,e）。
 - 测试：`item-gaps.test.js` 6 条；全量 **785 条（784 通过 + 1 PG 跳过，0 失败）**。
+
+## 六十三、继续补：宝石镶嵌 / 商店卖出槽位 / 活动地图进入
+
+- **ce type20 e=0 宝石镶嵌**（窗口 136 选宝石，bi.java:14505）：
+  - `ce.a(byte 0, 装备槽, 宝石槽, 宝石D, 宝石F, pid)`；
+  - `items.socketGem`：自动放第一个空孔并扣 1 颗宝石。
+- **ce type15 e=2 商店卖出**（bi.java:15599 等）：
+  - `f.j` 是**背包槽位（20 起）**，旧实现直接用 `player.bag[f.j]` 越界 → 卖不出去；
+  - 改为 `f.j>=20 ? f.j-20 : f.j`，农场商店卖出同样修复。
+- **ce type12 活动地图进入**（cq 窗口 n2==17，bi.java:16704）：
+  - `ce.b(ah.f, ah.g, pid, ah.e)` = o=12，e=gx、i=gy、m=地图 id；
+  - 服务端在属性点/设置分支之后，若 `m` 是真实地图则 `deps.enterMap(pid,m,e,i)`。
+- 测试：`item-gaps.test.js` 增至 9 条；全量 **788 条（787 通过 + 1 PG 跳过，0 失败）**。
