@@ -3194,3 +3194,28 @@ matchOrderWithListing(buyer, seller, listing, order):
 - 称号 `bm` 原本已取 `p.title`（`xsettitle` 写入），无需改。
 - 测试：`nation-overview.test.js` 新增 bit9 用例（bG/bH/bI/bm 逐字段）。
 - 全量 **809 条（808 通过 + 1 PG 跳过，0 失败）**。
+
+## 七十八、r=41 角色详情 + r=85 成员行
+
+### r=41 `handleProfile`（ai.p @ ai.java:5651）
+- 客户端 `bi.a(bv) @ bi.java:16296-16316` 展示：
+  - `bm` → 称号（av.d(952)）
+  - `a(93)=bH` → 所属国家（av.d(411)）
+  - `a(94)=bI` → 官阶（av.d(386)）
+  - `a(97)=aH` → 配偶（av.d(413)）
+- 旧实现 `title/bG/bH/bI/aH` 全取地图 profile 的 `ov.*`，而玩家对象上没有这些字段
+  → 点开玩家资料时称号/国家/官阶/配偶全空。
+- 修复：
+  - `bm = player.title`（`xsettitle` 写入）；
+  - `bG/bH/bI = nationWireOf(player)`（数字 id / 国名 / 官阶）；
+  - `aH = wedding.marriageOf(pid).spouseName`；
+  - 真实角色优先用玩家字段，地图 profile 只作 NPC 兜底。
+
+### r=85 成员行（ai.A @ ai.java:5040）
+- `bI` = 官阶：客户端第三列 `av.b(bI)`（bi.java:7646），权限比较要求 4/3；
+- `bM` bit0 = 在线：`bx.B() @ bx.java:890`，`bi.java:7621` 据此显示「在线/不在线」。
+- 旧实现 `bI=0,bM=0` → 所有成员都显示「不在线」，官阶错。
+- 修复：
+  - `bI = social.nationRankCode(p) || 1`；
+  - `bM = sessions.isOnline(p.id) ? 1 : 0`（SessionStore 新增 `isOnline`，与 others 同一 90s TTL）。
+- 测试：`nation-overview.test.js` 增至 9 条；全量 **811 条（810 通过 + 1 PG 跳过，0 失败）**。

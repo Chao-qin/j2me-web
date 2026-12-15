@@ -32,6 +32,12 @@ export class SessionStore {
     return this.byPid.get(String(pid || '0')) || null;
   }
 
+  /** 是否在线（与 others/onlineCount 同一个 90s TTL）。 */
+  isOnline(pid) {
+    const s = this.get(pid);
+    return !!s && Date.now() - (Number(s.lastSeen) || 0) <= TTL_MS;
+  }
+
   // 同地图其他玩家（排除自己）
   others(mapId, pid) {
     const now = Date.now();

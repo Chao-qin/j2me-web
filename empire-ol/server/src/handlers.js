@@ -3972,12 +3972,18 @@ export function handleNation(params) {
   const acc = accounts.findPlayer(String(params.pid ?? '0'));
   const nation = acc ? social.nationOf(acc) : null;
   if (!nation) return nationMemberResponse(m?.nationMembers || [], m?.nationId || 0);
+  // ★ r=85 行（ai.A @ ai.java:5040）：
+  //   bI = 官阶（bi.java:7646 用 av.b(bI) 显示第三列；客户端权限比较要求 4/3）；
+  //   bM 的 bit0 = 在线（bx.B() @ bx.java:890，bi.java:7621 据此显示「在线/不在线」）。
+  //   旧实现恒发 0 → 所有成员都显示「不在线」、官阶错。
   const members = nation.members
     .map(id => accounts.findPlayer(id))
     .filter(Boolean)
     .map(p => ({
       id: Number(p.id) || 0, name: p.name ?? '',
-      level: Number(p.level ?? 1), klass: Number(p.klass ?? 0), bI: 0, bM: 0,
+      level: Number(p.level ?? 1), klass: Number(p.klass ?? 0),
+      bI: social.nationRankCode(p) || 1,
+      bM: sessions.isOnline(p.id) ? 1 : 0,
     }));
   // 客户端 bv.bG 是 int，国家 id 必须用数字映射（social.nationNumId）。
   return nationMemberResponse(members, social.nationNumId(nation));
@@ -3996,10 +4002,19 @@ export function handleProfile(params = {}) {
   const m = mapOf(params);
   const ov = m?.profile || {};
   const p = accounts.findPlayer(params.pid) || {};
+  const known = !!p.id;   // 请求的是真实角色（r=41&tid= 点玩家资料）；否则用地图 profile 扩展
+  // ★ 客户端 bi.a(bv) @ bi.java:16296-16316 展示：
+  //   称号 bm、所属国家 a(93)=bH、官阶 a(94)=bI、配偶 a(97)=aH。
+  //   旧实现全取地图 profile 的 ov.title/bG/bH/bI/aH（玩家对象上没有这些字段）→ 全空。
+  const nation = known ? social.nationOf(p) : null;
+  const wire = known
+    ? nationWireOf(p)
+    : { bG: ov.bG ?? 0, bH: ov.bH ?? '', bI: ov.bI ?? 0 };
+  const spouse = known ? (wedding.marriageOf(p.id)?.spouseName || '') : (ov.aH ?? '');
   return profileResponse({
     id: Number(p.id ?? params.pid ?? 1) || 1,
     name: p.name ?? ov.name ?? 'Player',
-    title: ov.title ?? '',
+    title: known ? (p.title ?? '') : (ov.title ?? ''),
     level: p.level ?? ov.level ?? 1,
     gender: p.gender ?? ov.gender ?? 0,
     race: p.race ?? ov.race ?? 0,
@@ -4007,9 +4022,10 @@ export function handleProfile(params = {}) {
     face: p.face ?? ov.face ?? 0,
     gx: ov.gx ?? 8, gy: ov.gy ?? 6,
     bF: ov.bF, bz: items.applyPartCode(p.bz ?? ov.bz, items.partCodeOf(p)), bA: ov.bA, by: ov.by, bn: ov.bn,
-    bB: ov.bB, bC: ov.bC, bD: ov.bD, bG: ov.bG, bH: ov.bH,
-    bI: ov.bI, bo: ov.bo,
-    aA: ov.aA, ar: ov.ar, aH: ov.aH, aE: ov.aE, aF: ov.aF,
+    bB: ov.bB, bC: ov.bC, bD: ov.bD, bG: wire.bG, bH: wire.bH,
+    bI: wire.bI, bo: ov.bo,
+    aA: p.aA ?? ov.aA ?? 0, ar: p.ar ?? ov.ar ?? 0,
+    aH: spouse, aE: p.aE ?? ov.aE ?? 0, aF: p.aF ?? ov.aF ?? 0,
   }, playerDataFor(params.pid, m).inventory);
 }
 
