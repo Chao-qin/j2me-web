@@ -218,6 +218,16 @@ export function ceTeamInviteCommand(fromPid = 1, toPid = 1) {
   return b;
 }
 
+/** ce type40 比武邀请（12B：共享 l=发起者，m=被邀请者）。
+ *  客户端 bi.java:5396 收到后 `bi.a(0, l, -3)` → 回 ce type4 e=0/f=-3/m=发起者。 */
+export function ceDuelInviteCommand(fromPid = 1, toPid = 1) {
+  const b = Buffer.alloc(12);
+  b.writeInt32BE(Number(fromPid) >>> 0, 0);
+  b[4] = 40;
+  b.writeInt32BE(Number(toPid) >>> 0, 5);
+  return b;
+}
+
 /** ce type50 进场握手命令（12B，ce.d 压缩流：4 字节共享 l + [type][bytes5..11]）。 */
 export function ceHandshakeCommand(playerId = 1, groupId = 1, e = 2, m = 0) {
   return Buffer.concat([
