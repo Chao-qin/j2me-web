@@ -1244,9 +1244,15 @@ export function bvEntity(e = {}) {
     u8(e.al ?? 0),
     utf(e.ak ?? ''),       // ak
     i32(0),                // ★ 读后丢弃
-    u8(0),                 // bz[] 条数（技能，暂空）
-    u8(0),                 // aq[] 条数
   ];
+  // bz[] 技能：ai.a(dis,Vector) @ ai.java:2338-2343 读 u8 n + n×bz；
+  // 窗口 190/bg 的「查看」→ cp(191,bv)（bi.java:9515/11348），
+  // cp.a(false) @ cp.java:843-855 只显示 c==2（被动）与 c==3（主动）
+  // 的技能名+等级，旧实现恒发 0 条 → 永远显示 "Unskilled"。
+  const skillRows = Array.isArray(e.skills) ? e.skills.slice(0, 127) : [];
+  parts.push(u8(skillRows.length));
+  for (const sk of skillRows) parts.push(bzRecord(sk));
+  parts.push(u8(0));       // aq[] 条数（buff 槽，窗口 191 不读）
   return Buffer.concat(parts);
 }
 
