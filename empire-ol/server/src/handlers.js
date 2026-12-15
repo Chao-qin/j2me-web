@@ -1,6 +1,6 @@
 // 协议 handler 实现。每个 handler 的证据写在注释里，指向 decompiled/*.java 行号。
 // 原则：只返回源码证据支持的字节结构，不猜字段值。
-import { noticeSegment, loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, petFusionResponse, bvListResponse, simplePlayerListResponse, warListResponse, playerDetailListResponse, worldWarNationListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, rankRowsResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationBuildingResponse, nationInfoResponse, nationOverviewResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, homeWarehouseResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, mercenaryDetailResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse, packText, packFaceCoords, questFlagSegment, questListSegment, missionSegment, ceMissionCommand, ceMissionProgress, ceBagAdd, compressCeRecord, ceHandshakeCommand, cePositionCommand, heartbeatCommands, ceTeamInviteCommand, ceNationInviteCommand, ceDuelInviteCommand } from './protocol.js';
+import { noticeSegment, loginResponse, stringTableResponse, ok, i16, utf, u8, i32, playerEntity, pListResponse, loginFullResponse, npcEntity, heartbeatResponse, coScene, resourceSegment, propSegment, bxListResponse, bxNameListResponse, inventorySegment, taskListResponse, beListResponse, battleReportResponse, list23Response, list24Response, mailListResponse, mailDetailResponse, petFusionResponse, bvListResponse, simplePlayerListResponse, warListResponse, playerDetailListResponse, worldWarNationListResponse, nationMemberResponse, confirmResponse, equipmentListResponse, profileResponse, warehouseResponse, rankRowsResponse, combatCommandResponse, itemOpResponse, shopListResponse, shopFarmResponse, nationTextResponse, nationBuildingResponse, nationInfoResponse, nationOverviewResponse, attributeListResponse, textMessageResponse, moveAckResponse, merchantListResponse, petDetailResponse, skillDetailResponse, itemDetailResponse, commandResultResponse, auctionListResponse, gemListResponse, shopEnterResponse, shopLeaveResponse, mapUpdateResponse, itemUseResponse, skillOpResponse, rankPairListResponse, arenaInfoResponse, homeWarehouseResponse, arenaDetailResponse, rankListResponse, battleActionResponse, zoneLoginResponse, removePlayerResponse, captchaResponse, skillInfoResponse, sessionCheckResponse, battleStartResponse, versionCheckResponse, accountOpResponse, mapSwitchResponse, marriageBriefResponse, marriageInfoResponse, marriageListResponse, cfListResponse, battleEndResponse, mercenaryDetailResponse, baSegment, monsterGroupsSegment, monsterDefsSegment, battleBvEntity, mapTickBattleResponse, mapTickEmptyResponse, heartbeatBattleResponse, packText, packFaceCoords, questFlagSegment, questListSegment, missionSegment, ceMissionCommand, ceMissionProgress, ceBagAdd, compressCeRecord, ceHandshakeCommand, cePositionCommand, heartbeatCommands, ceTeamInviteCommand, ceNationInviteCommand, ceDuelInviteCommand, ceStatusCommand } from './protocol.js';
 import gameStrings from './game-strings.json' with { type: 'json' };
 import { branding, applyBrandText } from './branding.js';
 import { AccountStore } from './accounts.js';
@@ -50,6 +50,7 @@ import * as xcommands from './xcommands.js';
 import * as chat from './chat.js';
 import * as gm from './gm.js';
 import * as push from './push.js';
+import * as worldStatus from './worldStatus.js';
 import { issueCaptcha, verifyCaptcha } from './captcha.js';
 import { grantGold, goldOf, moneyOf } from './economy.js';
 import { consumeResetCode } from './recovery.js';
@@ -1072,8 +1073,31 @@ export function handleHeartbeat(params = {}) {
  *   原实现把这段放在 `if (map && params.d)` 里，空 d 的心跳永远推不到邀请，
  *   邀请会被挂到下次有移动命令时才发（实测 pid1000 一直收不到 ce41）。
  */
+/**
+ * 世界状态广播：把 ce 18 事件写进同图所有玩家的心跳队列（含自己）。
+ * 客户端 ce.java:1860-1890 只按实体 id 应用状态，因此同屏可见。
+ */
+export function pushWorldStatus(source, event) {
+  if (!source || !event) return;
+  const srcMap = Number(source.mapId) || 0;
+  for (const p of accounts.state.players || []) {
+    if (srcMap && Number(p.mapId) !== srcMap) continue;
+    if (!srcMap && String(p.id) !== String(source.id)) continue;
+    worldStatus.queue(p, event);
+    accounts.updatePlayer(p.id, { worldStatus: p.worldStatus });
+  }
+}
+
 function pendingPushChunks(pid, mapId, map) {
   const chunks = [];
+  // 世界状态：先把过期的 buff/debuff 清掉（广播清除），再取自己的待下发事件。
+  const wsPlayer = accounts.findPlayer(pid);
+  if (wsPlayer) {
+    for (const ev of worldStatus.expire(wsPlayer)) pushWorldStatus(wsPlayer, ev);
+    for (const ev of worldStatus.drain(wsPlayer)) {
+      chunks.push(ceStatusCommand({ pid: Number(pid) || 1, ...ev }));
+    }
+  }
   // 队伍邀请：在 r=12 命令块里下发 ce type37（客户端 ce.b(ce) → ce.d 请求列表）。
   // 只发给与邀请者同图的玩家，客户端才能用 ai.g(邀请者) 找到名字。
   const myMap = Number(mapId) || 0;
@@ -1331,6 +1355,8 @@ export function mapSegmentPayload(type, mapId = 1, pid = 1) {
         farmPoints: Number(farm.farmOf(acc)?.points) || 0,
         // 国家官阶：bit1 会覆盖 bv.bI，必须每次同步都带正确值。
         nationRank: social.nationRankCode(acc),
+        // Y/Z/aa 与 ac/ad/ae：世界状态（ce 18 同源），见 worldStatus.js。
+        worldStatus: worldStatus.entityFields(acc),
         exp: pc.exp ?? acc.exp ?? 0, expMax: pc.expMax ?? acc.expMax ?? 100,
         skillPoints: pc.skillPoints ?? skills.skillPointsOf(acc),
         attrPoints: pc.attrPoints ?? acc.attrPoints ?? 0,
@@ -3103,6 +3129,12 @@ export function handleItemUse(params = {}) {
     if (!row) continue;
     const res = items.useItem(acc, row.uid, { maxHp: maxHpOf(acc), maxMp: maxMpOf(acc) });
     if (!res.ok) continue;
+    // 解毒草（20004）描述是「恢复 80 点生命并解除中毒」：同时清 debuff。
+    // 证据：content/world.v2.json 物品 20004；客户端用 r=81 物品使用（msg=）。
+    if (Number(row.defId) === 20004) {
+      const c = worldStatus.clear(acc, 'debuff');
+      if (c.ok) pushWorldStatus(acc, c.event);
+    }
     const after = items.bagRowsOf(acc).find(x => x.uid === row.uid);
     if (after) used.push(after);
   }

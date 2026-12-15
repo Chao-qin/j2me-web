@@ -4,6 +4,7 @@ import { createServer } from '../src/index.js';
 import { loadConfig } from '../src/config.js';
 import { accounts } from '../src/handlers.js';
 import { world } from '../src/world.js';
+import * as farm from '../src/farm.js';
 
 let server;
 let base;
@@ -193,6 +194,80 @@ test('GM API：发放 / 快照 / 回滚 / 封禁 / 审计', async () => {
   await api('/api/admin/ban', {
     token: al.token, method: 'POST', body: { pid: target.pid, banned: false },
   });
+});
+
+test('GM API：农场点发放 /api/admin/farm/points（客户端无充值入口，只走后台）', async () => {
+  const admin = newAccountPlayer('api-admin-farm');
+  accounts.state.accounts[admin.un].role = 'admin';
+  const { body: al } = await login(admin.un);
+  const target = newAccountPlayer('api-target-farm', 0);
+  const p = accounts.findPlayer(target.pid);
+  assert.equal(farm.create(p, 1).ok, true);
+
+  // 非 admin 不能发放
+  const { body: tl } = await login(target.un);
+  const denied = await api('/api/admin/farm/points', {
+    token: tl.token, method: 'POST', body: { pid: target.pid, points: 100 },
+  });
+  assert.ok(denied.status === 401 || denied.status === 403, `status=${denied.status} body=${JSON.stringify(denied.body)}`);
+
+  const r = await api('/api/admin/farm/points', {
+    token: al.token, method: 'POST',
+    body: { pid: target.pid, points: 1500, reason: '测试发放' },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.result.granted, 1500);
+  assert.equal(accounts.findPlayer(target.pid).farm.points, 1500);
+
+  // 负数被拒
+  const bad = await api('/api/admin/farm/points', {
+    token: al.token, method: 'POST', body: { pid: target.pid, points: -1 },
+  });
+  assert.equal(bad.status, 400);
+
+  // 发放后客户端命令能直接雇守卫
+  const hired = farm.hireGuard(accounts.findPlayer(target.pid), 1);
+  assert.equal(hired.ok, true, JSON.stringify(hired));
+  assert.equal(accounts.findPlayer(target.pid).farm.points, 500);
+});
+
+test('GM API：世界状态 /api/admin/status（ce 18，客户端无申请入口）', async () => {
+  const admin = newAccountPlayer('api-admin-status');
+  accounts.state.accounts[admin.un].role = 'admin';
+  const { body: al } = await login(admin.un);
+  const target = newAccountPlayer('api-target-status', 0);
+  accounts.updatePlayer(target.pid, { mapId: 1 });
+
+  const { body: tl } = await login(target.un);
+  const no = await api('/api/admin/status', {
+    token: tl.token, method: 'POST', body: { pid: target.pid, kind: 'buff', state: 7, value: 12, minutes: 30 },
+  });
+  assert.ok(no.status === 401 || no.status === 403, `status=${no.status} body=${JSON.stringify(no.body)}`);
+
+  const on = await api('/api/admin/status', {
+    token: al.token, method: 'POST',
+    body: { pid: target.pid, kind: 'buff', state: 7, value: 12, minutes: 30 },
+  });
+  assert.equal(on.status, 200, JSON.stringify(on.body));
+  assert.equal(on.body.result.state, 7);
+  assert.equal(on.body.result.minutes, 30);
+  assert.equal(accounts.findPlayer(target.pid).worldStatus.buff.state, 7);
+
+  // 非法 state 被拒
+  const bad = await api('/api/admin/status', {
+    token: al.token, method: 'POST', body: { pid: target.pid, kind: 'buff', state: 0 },
+  });
+  assert.equal(bad.status, 400);
+
+  const off = await api('/api/admin/status', {
+    token: al.token, method: 'POST', body: { pid: target.pid, kind: 'buff', clear: true },
+  });
+  assert.equal(off.status, 200);
+  assert.equal(accounts.findPlayer(target.pid).worldStatus.buff, null);
+
+  const audit = await api('/api/admin/audit?limit=20', { token: al.token });
+  assert.ok(audit.body.audit.some(e => e.action === 'status_apply'));
+  assert.ok(audit.body.audit.some(e => e.action === 'status_clear'));
 });
 
 test('封禁账号登录被拒绝（-115）', async () => {

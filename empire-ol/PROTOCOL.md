@@ -5035,3 +5035,48 @@ r85 all  = [(24,bI=4), (1,bI=7)]；rank=7 = [(1,bI=7)]
 
 上述零值均为「客户端有读取点、但没有客户端输入/原服数据来源」，
 不是漏接；其余响应字段已逐项有来源。
+
+## 一百四十一、r=30/36 战斗记录复核 + 世界状态（ce 18）补全 + 农场点受控发放
+
+### 1. r=30/36 战斗动作记录 70/71（本轮补回归）
+- 客户端 `ce.b` @ ce.java:2276-2293：
+  - case 70 读 e/f/g/h/i/j/k；
+  - case 71 读 e/f/g/h/i/j（不读 k）。
+- 消费方 `bi.o(int,int)` @ bi.java:10839-10867：按 `ce.e < 10 ? 0 : 1` 分阵营，
+  `ce.h` = 其后命中记录条数；`ab.a(ce,vector,n)` @ ab.java:348-470 把
+  e=出手槽位、f=目标槽位、g=动作组（1/3/4）、i=动作 id、j/k 传给动画。
+- `ab.a(ac,ce,byte[])` @ ab.java:530-531：`g & 0x7F` = 动作 id，
+  `g >> 7 & 1` = 暴击位。`ce.i` = HP 变化（负=伤害）。
+- 新增 `battle-round-wire.test.js` 用例：构造 70/71 记录经
+  `battleRoundResponse`（r=30）下发，按客户端字段序解码并断言
+  e/f/g/h/i/j/k、暴击位、标签一一对应、字节恰好消费完。
+
+### 2. 世界状态 ce type18（此前完全缺失）
+客户端支持地图状态图标，但服务端从未下发：
+- 实体字段：ai.n @ ai.java:3395-3404
+  `Y/Z/aa` = buff 状态/数值/分钟，`ac/ad/ae` = debuff；`ab/af = now + 分钟*60000`。
+- 实时命令：ce.b @ ce.java:2214-2221 的 case 18 布局
+  `[18][i32 实体 id][e=0 设置/1 清除][f=1 buff/2 debuff][g=状态 id][h=数值][i16 分钟]`；
+  执行体 @ ce.java:1860-1890；图标绘制 @ v.java:335-340（`bv.e()` → U[2]，
+  `Y/ac == 81` → U[3]）。
+- 全量检索客户端：**没有任何构造 type18 的入口**，也没有申请状态的 x 命令
+  → 状态只能由服务端主动下发，原服具体触发点（活动/GM/怪物）未留在客户端。
+- 实现：
+  - `server/src/worldStatus.js`：持久化 `player.worldStatus`，支持
+    apply/clear/expire/queue/drain/entityFields；状态 1..127、时长 ≤1440 分钟。
+  - `ceStatusCommand`（protocol.js）严格按 case 18 字段；心跳块内按 ce.d 压缩。
+  - `playerEntity` 下发 Y/Z/aa/ac/ad/ae（不再恒 0）；到期自愈。
+  - `pushWorldStatus` 把事件排队给同图所有玩家（含自己）。
+  - 后台 `/api/admin/status`（apply/clear，写审计）；这是唯一写入源。
+  - 解毒草 20004（描述「恢复 80 点生命并解除中毒」）在 r=81 使用时清 debuff。
+- 测试：`world-status.test.js` 6 条（编码/实体/过期/广播/解毒草），
+  `heartbeat-cmd-codec.test.js` 增 type18 压缩流断言，`liveopsApi.test.js`
+  增后台接口权限/应用/清除/审计断言。
+
+### 3. 农场点受控发放（守卫真实路径不再靠测试注入）
+- 客户端只有 `xfarmcreate/xfarmproduce/xfarmharvest/xfarmupgrade/xfarmguarder`，
+  收获 +1 点/次，没有任何购买/充值农场点入口；守卫 1000 点起。
+- 新增 `farm.grantPoints` 与后台 `/api/admin/farm/points`
+  （正数、100 万封顶、写审计），这样守卫/升级可直接从运营发放的点数走真实命令。
+- 测试：`farm-minigame.test.js`（发放/封顶/无农场/直接雇佣）、
+  `liveopsApi.test.js`（权限/发放/负数拒绝/雇佣）。
