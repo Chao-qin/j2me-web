@@ -2041,6 +2041,21 @@ test('背包/仓库/技能属于角色：不同角色互不影响', () => {
   assert.equal(playerDataFor(b.player.id, map).inventory.some(x => x.id === 424242), false);
 });
 
+test('r40 type=10 同任务玩家：arg=任务 id 过滤', () => {
+  const t = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const me = accounts.createPlayer(`uid-r40t-${t}`, `任务搜${t.slice(-4)}`, {}).player;
+  const on = accounts.createPlayer(`uid-r40t1-${t}`, `有任务${t.slice(-4)}`, {}).player;
+  const off = accounts.createPlayer(`uid-r40t2-${t}`, `无任务${t.slice(-4)}`, {}).player;
+  accounts.updatePlayer(on.id, { quests: { 2001: { state: 'active', progress: 1 } } });
+  accounts.updatePlayer(off.id, { quests: { 2001: { state: 'available', progress: 0 } } });
+
+  const buf = handleEquipment({ pid: String(me.id), type: '10', arg: '2001' });
+  assert.equal(buf[0], 40);
+  const n = buf.readInt16BE(3);
+  assert.equal(n, 1, '只有已接该任务的玩家');
+  assert.equal(buf.readInt32BE(5), Number(on.id));
+});
+
 test('r40 type=7 搜索位图 f：在线/等级/职业筛选', () => {
   const t = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const me = accounts.createPlayer(`uid-r40q-${t}`, `搜索者${t.slice(-4)}`, {}).player;

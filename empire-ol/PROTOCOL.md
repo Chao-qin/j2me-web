@@ -4633,3 +4633,26 @@ r24 quest  : by3=1 d=初次狩猎 e=击败3只… h=数量3 目标… i=经验10
 
 ### TASKS.md 无源项补充
 - 婚礼祝福限时增益：无客户端字段/读取点，仅记录祝福数（无源）。
+
+## 一百三十一、r=40 type=10/16 接线 + 婚礼邀请扣 10 金
+
+### r=40 type=10「Find players with the task」（`bi.java:17800-17808`）
+- 请求在标准 r=40 串后追加 `&arg=<任务 id>`；
+- 服务端返回**其他玩家**中 `player.quests[arg].state !== 'available'`
+  （已接/已完成/已领取）的角色，行仍是 bx 实体 + 在线位；
+- 之前的实现把 type=10 当「无模型」回空，属于漏接。
+
+### r=40 type=16 婚礼邀请名单（窗口 214，`bi.java:9754-9762`）
+- 第二列由 `bx.B()`（bM bit0）决定：`Has invited` / `Invite`；
+- 服务端返回好友列表，`bM bit0 = 是否已在当前婚礼 guests` 里；
+- 之前回空 → 邀请窗口永远空白。
+
+### 婚礼邀请费用（`bi.java:14681`）
+- 客户端文案：「Issued invitations takes 10 gold.」；
+- `wedding.invite` 现在扣 10 金（`WEDDING_INVITE_COST=10`，ref 带 wedding/target/时间），
+  余额不足回 `insufficient_gold`；重复邀请返回 `duplicate` 不重复扣费。
+
+### 测试 / HTTP
+- `wedding.test.js`：邀请后 601→591，重复邀请仍 591；r=40 type=16 好友行 bM=1；
+- `protocol.test.js`：type=10 只返回已接该任务的玩家；
+- 全量 **881 条（880 通过 + 1 PG 跳过，0 失败）**。

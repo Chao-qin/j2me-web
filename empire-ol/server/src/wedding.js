@@ -25,6 +25,8 @@ import * as push from './push.js';
 import { spendGold, goldOf } from './economy.js';
 
 export const WEDDING_COST = 399;
+// 客户端「Issued invitations takes 10 gold」（bi.java:14681）
+export const WEDDING_INVITE_COST = 10;
 export const WEDDING_DELAY_MS = 10 * 60 * 1000;
 export const WEDDING_SLOTS = 20;
 export const WEDDING_STYLES = [1099, 2099]; // 1099 中式 / 2099 西式（aa.java:56）
@@ -75,7 +77,7 @@ function weddingById(id) {
   return weddings().find(w => String(w.id) === String(id)) || null;
 }
 
-function activeWeddingOf(pid) {
+export function activeWeddingOf(pid) {
   const id = String(pid ?? '0');
   return weddings().find(w => w.status !== 'done'
     && (String(w.hostPid) === id || String(w.spousePid) === id)) || null;
@@ -389,7 +391,17 @@ export function invite(pid, targetPid, { now = Date.now() } = {}) {
   const p = resolvePlayer(target);
   if (!p) return { ok: false, reason: 'target_missing' };
   w.guests ||= [];
-  if (!w.guests.includes(target) && !isCouple(w, target)) w.guests.push(target);
+  if (w.guests.includes(target) || isCouple(w, target)) {
+    return { ok: true, duplicate: true, weddingId: Number(w.id) || 0, targetPid: target };
+  }
+  // 客户端文案：邀请一位好友扣 10 金（bi.java:14681），服务端必须同样扣费。
+  const host = resolvePlayer(pid);
+  if (!host) return { ok: false, reason: 'no_player' };
+  const paid = spendGold(host, WEDDING_INVITE_COST, {
+    reason: 'wedding_invite', ref: `wedding:${w.id}:invite:${target}:${Date.now()}`,
+  });
+  if (!paid.ok) return { ok: false, reason: paid.reason || 'insufficient_gold', cost: WEDDING_INVITE_COST };
+  w.guests.push(target);
   notify(target, `${cleanName(p.name || '玩家')}，你收到 ${w.hostName} 的婚礼邀请`);
   notify(pid, `已邀请 ${cleanName(p.name || target)}`);
   liveops.audit({ actor: String(pid), action: 'wedding_invite', pid: String(pid), detail: { weddingId: w.id, target } });

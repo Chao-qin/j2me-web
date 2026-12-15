@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import * as wedding from '../src/wedding.js';
 import * as economy from '../src/economy.js';
 import * as push from '../src/push.js';
-import { accounts, playerFor, handleMarriage, handleMainLogin } from '../src/handlers.js';
+import { accounts, playerFor, handleMarriage, handleMainLogin, handleEquipment } from '../src/handlers.js';
+import * as social from '../src/social.js';
 import { world } from '../src/world.js';
 import { dispatchXCommand } from '../src/xcommands.js';
 
@@ -111,8 +112,18 @@ test('仪式：invite/ready/start/vows/candy 推送客户端命令', () => {
   wedding.marry({ hostPid: a.id, spousePid: b.id });
   const hosted = wedding.apply(a, { style: 1099, slot: 2 });
 
+  social.addFriend(a, guest.id);
   assert.equal(wedding.invite(a.id, guest.id).ok, true);
   assert.ok(drainText(guest.id).some(x => x.includes('婚礼邀请')), '被邀请者收到提示');
+  // 客户端文案：邀请一位好友扣 10 金（bi.java:14681）
+  assert.equal(economy.goldOf(a), 591, '邀请扣 10 金（601→591）');
+  assert.equal(wedding.invite(a.id, guest.id).duplicate, true, '重复邀请不重复扣费');
+  assert.equal(economy.goldOf(a), 591);
+
+  // r=40 type=16 婚礼邀请名单：好友行 bM bit0 = 已邀请
+  const inv = handleEquipment({ pid: String(a.id), type: '16' });
+  assert.equal(inv.readInt16BE(3), 1, '好友 1 人');
+  assert.equal(inv[inv.length - 1] & 1, 1, '已邀请 → bM bit0 = 1');
 
   push.clear(a.id);
   assert.equal(wedding.ready(guest.id).ok, true);
