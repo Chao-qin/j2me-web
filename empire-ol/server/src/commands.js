@@ -201,7 +201,10 @@ export function decodeBattleOrders(hex) {
 
 /** 把一组指令归约成「我方这一回合做什么」（取第一条属于 actorSlot 的） */
 export function primaryOrderFor(orders = [], actorSlot = 15) {
-  const list = Array.isArray(orders) ? orders : [];
+  // p 队列里夹着客户端战斗 AI 的移动/朝向指令（type1/2/33 等），它们不是
+  // 服务端回合动作；先过滤掉，否则第一条 type1 会把真正的 51/55 攻击盖掉。
+  const actionTypes = new Set([51, 53, 54, 55, 56, 58]);
+  const list = (Array.isArray(orders) ? orders : []).filter(o => actionTypes.has(Number(o.type)));
   // 优先取自己槽位的指令；客户端只会给自己发指令，兜底取第一条
   const mine = list.find(o => Number(o.actor) === Number(actorSlot));
   const pick = mine || list[0] || null;

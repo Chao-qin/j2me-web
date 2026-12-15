@@ -1,5 +1,14 @@
 # 烬野 / Emberwild 逆向复活进度
 
+## 最新进展（2026-12-15 续 32：任务目标坐标/战斗指令过滤）
+
+- missionRow 填 V/W/X/Y/Z + 第二组目标（questTargetOf 按怪物出现地图解析）。
+- primaryOrderFor 过滤 p 队列 type1/2/33 移动/朝向指令，避免盖掉攻击。
+- 全量 796 条（795 通过 + 1 PG 跳过）。
+
+---
+
+
 ## 最新进展（2026-12-15 续 31：仇人/国家管理）
 
 - xrelationadd enemy / xrelationdel：仇人列表，删除时先好友后仇人。

@@ -3011,3 +3011,17 @@ matchOrderWithListing(buyer, seller, listing, order):
 - `syncNation` 给老国家补 `enterFee/message` 默认值。
 - 测试：`relations.test.js` 2 条、`nation-admin.test.js` 2 条；
   全量 **793 条（792 通过 + 1 PG 跳过，0 失败）**。
+
+## 六十六、任务目标坐标 / 战斗 p 队列移动指令
+
+- **missionRow 目标字段**（az.java:246-255，ch.java:221-224）：
+  - V=目标地图、W=目标名、X=NPC 名、Y/Z=格坐标；第二组 aa/ab/ac/ad/ae。
+  - 服务端 `questWireRow` 新增 `questTargetOf`：
+    显式 `targetMap/X/Y` 优先；否则按 `targetDefIds` 找怪物组出现的地图与 mob 坐标
+    （例：1001 目标 5001/5002 → 地图 1、mob(8,2)、目标名「荒野狼」）。
+- **r=30/36 p 队列 type1/2/33**：
+  - 客户端战斗 AI 会把移动/朝向指令（type1/2/33）夹在 `ce.a` 里一起发；
+  - 服务端 `primaryOrderFor` 只认 51/53/54/55/56/58，现在先过滤其它类型，
+    避免第一条 type1 把真正的攻击 51 盖掉。
+- 测试：`mission-progress` 目标坐标 + questTargetOf、`orders` 过滤用例；
+  全量 **796 条（795 通过 + 1 PG 跳过，0 失败）**。

@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ceMissionProgress, missionRow } from '../src/protocol.js';
-import { accounts, handleMap, handleHeartbeat } from '../src/handlers.js';
+import { accounts, handleMap, handleHeartbeat, questWireRow } from '../src/handlers.js';
 import { world } from '../src/world.js';
 import * as quests from '../src/quests.js';
 import * as push from '../src/push.js';
@@ -197,4 +197,29 @@ test('任务行带奖励：J=经验 / K=银币 / L=铜币 / 物品奖励 4 组',
   assert.equal(az.C, 2, '物品奖励第 1 组数量');
   assert.equal(az.ah, 5, 'ah = 声望值');
   assert.equal(az.ai, 6, 'ai = 国家贡献度');
+});
+
+test('missionRow 目标坐标 V/W/X/Y/Z 与第二组 aa/ab/ac/ad/ae', () => {
+  const b = missionRow({
+    id: 1001, name: '初次狩猎', desc: '击败 3 只', p: 5001, q: '荒野狼', r: 3, s: 1,
+    targetMap: 2, targetX: 9, targetY: 7,
+    targetName: '荒野狼', targetNpcName: '猎人',
+    target2Map: 3, target2X: 5, target2Y: 6, target2Active: true,
+  });
+  const dis = new DIS(b);
+  const az = parseAzFull(dis);
+  assert.equal(dis.p, b.length);
+  assert.equal(az.V, 2, 'V = 目标地图');
+  assert.equal(az.W, '荒野狼', 'W = 目标名');
+  assert.equal(az.X, '猎人', 'X = NPC 名');
+  assert.equal(az.Y, 9); assert.equal(az.Z, 7);
+  assert.equal(az.aa, 3); assert.equal(az.ac, 5); assert.equal(az.ad, 6); assert.equal(az.ae, true);
+});
+
+
+test('questWireRow 用 targetDefIds 找到怪物出现地图与坐标', () => {
+  const row = questWireRow({ id: 1001, name: '初次狩猎', desc: 'x', count: 3, targetDefIds: [5001, 5002, 5101] });
+  assert.equal(row.targetMap > 0, true, '应找到地图');
+  assert.equal(row.targetName, '荒野狼');
+  assert.ok(row.targetX >= 0 && row.targetY >= 0);
 });

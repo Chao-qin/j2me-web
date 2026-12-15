@@ -625,7 +625,18 @@ export function missionRow(def = {}) {
     i16(sh(def.exp)), i16(sh(def.silver)), i16(sh(def.copper)),
     utf(''), utf(''), utf(''), utf(''), utf(def.Q ?? ''),
     u8(0), u8(0), u8(def.T ? 1 : 0), u8(0),
-    i16(0), utf(''), utf(''), u8(0), u8(0), i16(0), utf(''), u8(0), u8(0), u8(0),
+    // 目标 1/2（ch.java 详情窗显示 `NPC:X` + `W(Y,Z)`）：
+    //   V=地图 id、W=目标名、X=NPC 名、Y/Z=格坐标；第二组 aa/ab/ac/ad/ae。
+    i16(Math.trunc(Number(def.targetMap) || 0)),
+    utf(def.targetName ?? ''),
+    utf(def.targetNpcName ?? ''),
+    u8(Math.max(0, Math.min(255, Math.trunc(Number(def.targetX) || 0)))),
+    u8(Math.max(0, Math.min(255, Math.trunc(Number(def.targetY) || 0)))),
+    i16(Math.trunc(Number(def.target2Map) || 0)),
+    utf(def.target2NpcName ?? ''),
+    u8(Math.max(0, Math.min(255, Math.trunc(Number(def.target2X) || 0)))),
+    u8(Math.max(0, Math.min(255, Math.trunc(Number(def.target2Y) || 0)))),
+    u8(def.target2Active ? 1 : 0),
     // ap / aq（链）与 声望 / 国家贡献
     i16(def.ap ?? 0), u8(0), u8(0), i16(def.aq ?? 0), i16(sh(def.rep)), i16(sh(def.contrib)),
     // af/ag 必须保持 0：客户端 `ba.a(az,ba)` = `!az.d && af==map && ag==npc`
