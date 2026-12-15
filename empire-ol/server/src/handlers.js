@@ -199,6 +199,29 @@ export function pushNationInfo(player) {
   return true;
 }
 
+/**
+ * 称号变更广播：客户端 `xalter_title <pid> <称号>`（bi.java:19456-19470）只改
+ * 实体表里该 pid 的 bx.bm，其它玩家必须收到推送才能看到新称号；称号窗自己的
+ * 本地赋值只影响本人，所以本人也发一条（幂等）。
+ * 只发给同地图在线玩家：别的图没有该实体，推了也是 no-op。
+ */
+export function broadcastTitle(actor) {
+  if (!actor?.id) return 0;
+  const title = String(actor.title ?? '').replace(/\s+/g, '').slice(0, 20) || 'x';
+  const mine = sessions.get(String(actor.id));
+  let n = 0;
+  for (const p of accounts.state.players || []) {
+    if (!p?.id || String(p.id) === String(actor.id)) continue;
+    if (!sessions.isOnline(p.id)) continue;
+    const s = sessions.get(String(p.id));
+    if (mine && s && Number(s.mapId) !== Number(mine.mapId)) continue;
+    try { push.setTitle(p.id, actor.id, title); n += 1; } catch { /* 推送失败不影响设置 */ }
+  }
+  // 本人：聊天框 `xsettitle <名字>` 路径不会本地更新 bm，靠这条同步。
+  try { push.setTitle(actor.id, actor.id, title); n += 1; } catch { /* ignore */ }
+  return n;
+}
+
 // bit9 实体（bx.a(dis,2) @ bx.java:881-884）的国家字段：
 //   bG=国家数字 id、bH=国家名、bI=官阶（4 国王 / 3 官员 / 1 国民）。
 // 旧实现直接读 p.bG/p.bH/p.bI，但玩家对象上从未写入这三个字段，
@@ -876,6 +899,7 @@ export function handleHeartbeat(params = {}) {
           resolvePlayer: id => accounts.findPlayer(id),
           enterMap: (p, id) => enterMapFor(p.id ?? pid, id),
           onArenaMatch: queueArenaPush,
+          onTitleChange: broadcastTitle,
           players: accounts.state.players || [],
           persistTeam: (p) => accounts.updatePlayer(p.id, { teamLeader: p.teamLeader ?? null }),
         });
@@ -2059,6 +2083,7 @@ export function handleMove(params) {
             resolvePlayer: id => accounts.findPlayer(id),
             enterMap: (p, id) => enterMapFor(p.id ?? mpid, id),
             onArenaMatch: queueArenaPush,
+            onTitleChange: broadcastTitle,
             players: accounts.state.players || [],
             persistTeam: (p) => accounts.updatePlayer(p.id, { teamLeader: p.teamLeader ?? null }),
           });
@@ -2079,6 +2104,7 @@ export function handleMove(params) {
               resolvePlayer: id => accounts.findPlayer(id),
               enterMap: (p, id) => enterMapFor(p.id ?? mpid, id),
               onArenaMatch: queueArenaPush,
+              onTitleChange: broadcastTitle,
               players: accounts.state.players || [],
               persistTeam: (p) => accounts.updatePlayer(p.id, { teamLeader: p.teamLeader ?? null }),
             });

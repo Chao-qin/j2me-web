@@ -3646,3 +3646,33 @@ tail label=国建618y的综合农场 b=0 totalSeconds=0  consumed 64/64
   国库铜 2000；r=83 v=40 / w=2000；
 - 银不足不扣款；木材 `unsupported_resource`；未入国 `not_in_nation`。
 - 全量 **847 条（846 通过 + 1 PG 跳过，0 失败）**。
+
+## 九十八、称号变更推送 xalter_title + r=83 国家声望无证据结论
+
+### 称号（xsettitle → xalter_title）
+- 客户端：`bx.bm` 是实体称号（`bi.java:6684` 资料页显示）；
+  服务端推送 `xalter_title <pid> <称号>` 时执行
+  `ai.g(pid).bm = 称号`，称号为 `"x"` 表示清空（`bi.java:19456-19470`）。
+  称号窗 `xsettitle <id> <level>` 只在**本地**改 `ai.g.bm`（`bi.java:11753-11757`），
+  其他玩家只能靠推送看到；聊天框 `xsettitle <名字>` 本人也不会本地改。
+- 错位：服务端此前只写 `player.title`，从未发 `xalter_title`，
+  其他玩家要等实体重新同步（换图/重登）才看到新称号。
+- 修复：
+  - `push.setTitle(pid, targetPid, title)` → `xalter_title <pid> <称号|'x'>`，
+    称号去掉空格（客户端按空格分词）；
+  - `handlers.broadcastTitle(actor)`：发给**同地图在线玩家**（`sessions.isOnline`
+    + 同一 `mapId`）以及本人；三条 `dispatchXCommand` 路径都注入 `onTitleChange`；
+  - `xcommands` 的 `xsettitle` 在 `result.ok` 后调用 `deps.onTitleChange`。
+- 测试：`push-notify.test.js` 同图收到 / 本人 r12 响应内收到 / 清空发 `x` /
+  异图不下发。
+- 全量 **849 条（848 通过 + 1 PG 跳过，0 失败）**。
+
+### r=83 mode1 `t`（国家声望）—— 无证据可接
+- 客户端 `bf.t` 只在国家总览第 18 行原样显示（`bi.java:6684`，标签 `av.d(410)`），
+  解析处 `ai.java:4939`；全客户端没有第二个读取点，也没有任何公式/下限。
+- 贡献窗口字符串（1265 / zh 265）只描述「金币/银两 → 贡献点」，
+  战争/建筑/成员数据中也没有「国家声望」的增量证据。
+- `nationOverviewResponse` 继续下发 `n.rep`（当前 0）：一旦有内容/运营数据写入
+  `nations[].rep` 就能直接显示；在没有证据前不猜换算率。
+- 同段 `x/y/z`（木材/石材/铁矿）已接 `n.resources`，但玩家侧没有资源库存模型，
+  `xcontribute wood/rock/iron` 仍明确返回 `unsupported_resource`（不假装成功）。

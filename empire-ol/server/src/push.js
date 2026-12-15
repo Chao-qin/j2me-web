@@ -118,6 +118,16 @@ export function openMail(pid, mailId) {
   return control(pid, `xalteropenmail ${id}`);
 }
 
+/**
+ * 称号变更 → `xalter_title <pid> <称号>`（bi.java:19456-19470）。
+ * 客户端 `ai.g(pid).bm = 称号`；称号为空时用 "x" 表示清除。称号里不能有空格
+ * （客户端按空格分词，object[2] 只取第一个 token）。
+ */
+export function setTitle(pid, targetPid, title) {
+  const t = String(title ?? '').replace(/\s+/g, '').slice(0, 20) || 'x';
+  return control(pid, `xalter_title ${Number(targetPid) || 0} ${t}`);
+}
+
 /** 广播换装外观（bx.bB 位图）；attr 只接受 30/32/113，见文件头说明。 */
 export function setAttr(pid, targetPid, attr, value) {
   const a = Number(attr);
