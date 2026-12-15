@@ -224,7 +224,7 @@ test('买现有挂单走 r=94 op=3（mid=au.a），挂单成交、物品到手�
   assert.equal(auction.list({ status: 'open' }).some(a => a.id === listing.id), false, '挂单不再 open');
 });
 
-test('r=92 三币种折算：金 + 银/100 + 铜/10000', () => {
+test('r=92 三币种折算：金 + 银/10 + 铜/1000（客户端 1086-1088 口径）', () => {
   const seller = makePlayer('auc-c1');
   items.addItem(seller, DEF_ID, 3);
   handleAuctionConfirm({
@@ -233,7 +233,7 @@ test('r=92 三币种折算：金 + 银/100 + 铜/10000', () => {
   });
   const listing = auction.list({ status: 'open' }).find(a => String(a.sellerPid) === String(seller.id));
   assert.ok(listing);
-  assert.equal(listing.price, 100 + 5 + 0, '500 银=5 金，2000 铜=0 金（不足 100 铜舍去）');
+  assert.equal(listing.price, 100 + 50 + 2, '500 银=50 金，2000 铜=2 金（1 金=10 银=1000 铜）');
 });
 
 test('r=92 失败：背包不够 / 挂单不存在 / 格式错误都回 status<0 + UTF（客户端弹框）', () => {
