@@ -4127,14 +4127,24 @@ export function handleNationText(params = {}) {
     const all = social.listNations();
     const idx = all.findIndex(x => String(x.id) === String(nation.id));
     const battlefield = maps.length ? `${maps[idx % maps.length].name || '王城'}据点` : '';
+    let war = null;
+    if (nation.war?.warId) {
+      const w = social.warInfo(nation.war.warId);
+      if (w && w.state !== 'settled') {
+        const attacker = String(w.attackerNationId) === String(nation.id);
+        const oppId = attacker ? w.defenderNationId : w.attackerNationId;
+        const opp = social.listNations().find(x => String(x.id) === String(oppId));
+        war = { role: attacker ? 'attacker' : 'defender', opponentName: opp?.name ?? '' };
+      }
+    }
     return nationOverviewResponse(nation, {
       leaderName: leader?.name ?? '',
       creatorName: leader?.name ?? '',
       officers,
       viewerRank: social.nationRankCode(acc),
-      warState: nation.war ? '战争中' : '无战争',
       battlefield,
       power: social.nationPower(nation),
+      war,
     });
   }
 

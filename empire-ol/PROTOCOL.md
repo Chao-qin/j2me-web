@@ -3089,3 +3089,19 @@ matchOrderWithListing(buyer, seller, listing, order):
 - `r=105 status=3`：`k/l` 在 cs.java 中无读取点，保留空串不构成可见缺口；
 - `r=107`：分页 `page`/成就领取过滤与 `bm` 行字段核对一致。
 - 测试：`nation-overview.test.js` 断言 C=10/D=1/c=国库+100；全量 **801 条（800 通过 + 1 PG 跳过，0 失败）**。
+
+## 七十二、r=83 mode1 战争状态/敌对国名
+
+- 客户端 `bf.e()`（bf.java:176）：
+  - `l>0`（d()）才显示战争状态；
+  - `m==0`（b()）→ 宣战中；`n==1`（c()）→ 应战中；否则战争中。
+- 客户端 `bi.java:6668-6670`：
+  - `[7] 敌对 = bf.o`
+  - `[8] 国战时间 = bf.a()`（e/f/g 金额）
+  - `[9] 国家战场 = bf.q`
+- 旧 `nationOverviewResponse`：`l=0`、`o='无战争'` → 永远显示 No war，敌对国名为空。
+- 修复：`handleNationText` 从 `nation.war.warId` 查 `social.warInfo`：
+  - `l=1`、`o=对手国名`；
+  - 攻方 `m=0,n=0`；守方 `m=1,n=1`。
+- 测试：`nation-overview.test.js` 新增战争状态用例（宣战后 A 攻/B 守字段）；
+  全量 **802 条（801 通过 + 1 PG 跳过，0 失败）**。
