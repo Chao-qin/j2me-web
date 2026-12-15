@@ -314,11 +314,14 @@ export function petBattleEntity(p = {}) {
 export function playerEntity(opts = {}) {
   const parts = [];
   parts.push(i32(opts.id ?? 1));            // bk = player id
-  // N/O/R/S/Q = 基础属性（力量/体质/意志…）。bv.c(4)=N 即力量，c(5)=O 即体质，
-  // 最终值 = 基础 + 装备 + bN(am 背包/属性对象)，见 bv.java:210 c(byte)。
-  parts.push(i16(opts.str ?? 10), i16(opts.vit ?? 10), i16(opts.intel ?? 10),
-             i16(opts.wis ?? 10), i16(opts.agi ?? 10));
-  parts.push(i16(opts.x ?? 100));           // P = x
+  // N/O/R/S/Q = 基础属性，客户端按 **属性 id** 读（bv.c(byte) @ bv.java:210）：
+  //   c(4)=N 力量、c(5)=O 体质、c(8)=R 敏捷、c(9)=S 灵巧、c(7)=Q 意志、c(6)=P 智力
+  //   （av.c(n)=av.d(n+576)，game-strings 580-585）。
+  // ★ 顺序必须是 N,O,R,S,Q,P：之前按 str,vit,intel,wis,agi,x 写，
+  //   客户端会把 intel 当敏捷、wis 当灵巧、agi 当意志、x 当智力。
+  parts.push(i16(opts.str ?? 10), i16(opts.vit ?? 10),
+             i16(opts.agi ?? 10), i16(opts.dex ?? 10),
+             i16(opts.wis ?? 10), i16(opts.intel ?? 10));
   // ★ U = 当前HP，V = 当前MP：HUD 血条直接读 bv.c(0)/c(1)，见 v.java:1462
   parts.push(i32(opts.hp ?? 100));          // U
   // as/at = 剩余技能点/属性点（客户端技能窗读这两个字段）
