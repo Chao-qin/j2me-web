@@ -3256,3 +3256,32 @@ matchOrderWithListing(buyer, seller, listing, order):
   `c` 仍是战争储备（军力），两列按 i16 上限 32767 截断。
 - 测试：`war-report.test.js` 断言攻方 300 / 守方 100（国库 200/0 + 成员 1×100）。
 - 全量 **811 条（810 通过 + 1 PG 跳过，0 失败）**。
+
+## 八十一、r=105 status=2 升级需求字段 + bit25 农场段核对
+
+### r=105 status=2（升级对话框的数据源）
+- 客户端 105 分发 `bi.java:7487 case 2` → `bi.a((byte)2,null,vector)`：
+  - 把**列表行**逐个 `cs.h()`（`cs.java:210` = `[a,c,b,p]`）写入 `ck` 静态表；
+  - `ck.b = vector` 保留完整 cs 行。
+- 升级确认窗 152/155（`bi.java:11885-11940`）从 `ck.a(n)` 取出这条 cs，
+  显示 `cs.b()` / `cs.c()`：
+  - `cs.b()` = `(t黄金, u农场点) + 升级时间 z + 需求等级 B`；
+  - `cs.c()` = `(wXv[,yXx]) + 升级时间 A + 需求等级 B`。
+- 因此升级需求字段来自 **status=2 列表**，不是 status=3 详情。
+- 服务端 `farm.listRows` 逐项核对：
+  - `t=0`（本实现不收金币）、`u=等级×100`、与 `farm.upgrade(mode=1)` 的 `level*100` 一致；
+  - `v=等级`、`w=矿洞水晶`、与 `farm.upgrade(mode=2)` 的 `level` 个 `FARM_UPGRADE_ITEM(20006)` 一致；
+  - `x=0/y=''`、`B=1`（无等级门槛）、`z=A=0`（升级即时完成）。
+- `status=3` 解析器 `ai.p case 3 @ ai.java:3838-3856` **不读** t/u/v/w/x/y/B/z/A，
+  详情窗 `bn` 只用 i/k/j/l/h/f/g/b/c，所以详情不需要这组字段。
+- 测试：`farm-minigame.test.js` 新增 status=2 字节级用例，并与 `farm.upgrade` 的
+  `insufficient_points need=100` / `insufficient_item need=1` 对齐。
+
+### r=13 bit25 农场段（`ai.g @ ai.java:3046-3062`）
+- 头：`u8 n(>0) / i32 owner / UTF 名 / i16 点 / u8 aY / u8 aZ / u8 ba / u8 count`；
+- 每条固定 6 字节：`by2(类型) by3 by4 n2(x) by5(y) by6(状态)`，
+  slot 由循环下标自动写入（不能多发）。
+- `farm.segment` 与之一致；`D.a(n2,by5)` 用 SLOT_POS 的 (x,y) 挂到农场场景 ap。
+- 未发现错位。
+
+- 全量 **812 条（811 通过 + 1 PG 跳过，0 失败）**。
