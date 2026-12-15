@@ -2605,14 +2605,24 @@ export function handleSkillDetail(params = {}) {
       const def = skills.skillDef(id);
       if (!def) return null;
       const owned = learned.find(s => s.id === id);
+      // ★ cm.a(bz) @ cm.java:380-450 把 bz 字段当「技能升级信息」显示：
+      //   b=当前等级（0=未学习）、g=职业限制下标、h=需求角色等级、
+      //   o/x/y/z = 费用(技能点/金币/银币/铜币)、q/r/s 与 t/u/v = 两条效果。
+      //   旧映射把 attackType→b、powerValue1→g、power2→h、useMP→o，
+      //   会让窗口显示错误等级/费用，g 还可能超出 av.A 导致崩溃。
+      const level = owned ? Math.max(1, Number(owned.level) || 1) : 0;
       return {
-        a: def.id, d: def.name, e: def.kind,
-        b: def.attackType, c: def.round,
-        o: def.useMP, p: def.maxLevel,
-        f: def.power1, g: def.powerValue1, h: def.power2, i: def.powerValue2,
-        j: def.crit, k: 0, l: 0, m: 0, n: 0, q: 0, r: 0, s: 0, t: 0,
-        u: owned?.level ?? 0, v: 0,
-        w: owned ? 1 : 0, x: def.reqLevel ?? 1, y: 0, z: def.useMP,
+        a: def.id, d: def.name, e: def.desc || def.kind,
+        b: level, c: def.kind === 'heal' ? 2 : 3,
+        g: 0,                                  // 无职业限制
+        h: Number(def.reqLevel) || 1,          // 需求角色等级
+        o: Math.max(0, Number(def.upgradeCost ?? def.cost ?? 1) || 0), // 费用(技能点)
+        p: Number(def.useMP) || 0,             // 蓝耗（其他窗口用）
+        q: Number(def.power1) || 0, r: Number(def.powerValue1) || 0, s: -1,
+        t: Number(def.power2) || 0, u: Number(def.powerValue2) || 0, v: -1,
+        f: 0, i: 0, j: 0, k: 0, l: Number(def.attackType) || 0, m: 0, n: 0,
+        w: owned ? 1 : 0,
+        x: 0, y: 0, z: 0,                      // 本实现不收金/银/铜
       };
     }).filter(Boolean);
     if (rows.length) return skillDetailResponse(rows, u & 0xff);
