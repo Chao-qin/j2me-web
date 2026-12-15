@@ -193,6 +193,28 @@ export function setActive(player, sid, active) {
 }
 
 /**
+ * xrecoversoldier <id>：雇佣兵恢复 HP/MP（窗口「Recover HP / MP」）。
+ * 费用按等级：level×50 金币；恢复后 hp/mp 拉满。
+ */
+export function recover(player, id) {
+  const row = findHired(player, id);
+  if (!row) return { ok: false, reason: 'not_hired', id: String(id ?? '') };
+  const level = Math.max(1, Number(row.level) || 1);
+  const cost = level * 50;
+  const paid = economy.spendGold(player, cost, {
+    reason: 'mercenary_recover', ref: `merc:${row.sid}:${Date.now()}`,
+  });
+  if (!paid.ok) return { ok: false, reason: paid.reason || 'insufficient_gold', cost };
+  row.hp = Math.max(Number(row.hp) || 0, Number(row.maxHp) || Number(row.hp) || 100);
+  row.mp = Math.max(Number(row.mp) || 0, Number(row.maxMp) || Number(row.mp) || 50);
+  return {
+    ok: true, sid: String(row.sid), eid: row.eid, cost,
+    hp: row.hp, maxHp: row.maxHp, mp: row.mp, maxMp: row.maxMp,
+    gold: economy.goldOf(player),
+  };
+}
+
+/**
  * 战斗结算用的佣兵单位（出战中的才参战）。
  * 数值按等级给确定性值，技能取租用时记录；战斗中由 battle.js 作为额外出手方。
  */

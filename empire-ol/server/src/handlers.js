@@ -817,6 +817,9 @@ export function handleHeartbeat(params = {}) {
         });
         if (!cmdRes?.handled) cmdRes = null;
         else {
+          // ★ x 命令常直接改 player.bag/warehouse/farm/redeemedCoupons 等字段；
+          //   updatePlayer({}) 只做「标记 dirty + 落盘」，确保重启后不丢。
+          accounts.updatePlayer(cp.id, {});
           accounts.updatePlayer(cp.id, { nationId: cp.nationId ?? null });
           if (/^x(country|opencountry)/i.test(text)) {
             try { pushNationInfo(cp); } catch { /* ignore */ }
@@ -1969,6 +1972,7 @@ export function handleMove(params) {
               persistTeam: (p) => accounts.updatePlayer(p.id, { teamLeader: p.teamLeader ?? null }),
             });
             if (cmdRes?.handled) {
+              accounts.updatePlayer(xp.id, {});
               xResult = cmdRes;
               if (/^x(country|opencountry)/i.test(text)) {
                 try { pushNationInfo(xp); } catch { /* ignore */ }

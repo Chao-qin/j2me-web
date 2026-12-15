@@ -2868,3 +2868,19 @@ matchOrderWithListing(buyer, seller, listing, order):
 - **图鉴 stype 过滤**：见 §33，已完成/未完成过滤保留绝对下标。
 - 验证：`server` 全量 **735 条（734 通过 + 1 PG 跳过，0 失败）**；
   `mall-shop` 6/6、`protocol` 113/113。
+
+## 五十七、外围 x 命令补全（整理/佣兵恢复/兑换码）
+
+- **xpackup `<0|1|2>`**（窗口「Finishing backpack / Organize the warehouse」，
+  bi.java:17486-17500）：0=背包、1=仓库、2=仓库2（无则仓库）。
+  服务端按 `type` + `defId` 排序；直接改 player.bag/warehouse，
+  由 x 命令统一 `accounts.updatePlayer(pid,{})` 标记持久化。
+- **xrecoversoldier `<sid|eid>`**（窗口「Recover HP / MP」，bi.java:11378）：
+  `mercenary.recover` 按 `等级×50` 金币收费，HP/MP 拉满；未租用返回 `not_hired`。
+- **xcoupon `<code>`**（输入框菜单 9，bi.java:4066）：
+  `liveops.state.coupons[CODE] = {gold, items[], maxUses, uses, expiresAt}`；
+  一次性/每人一次/总量/过期校验，奖励直接入包；管理端：
+  `POST /api/admin/coupon`（创建）、`GET /api/admin/coupons`（列表），审计 `coupon_create`。
+- x 命令统一持久化：`handlers` 在 x 命令执行后调用 `accounts.updatePlayer(pid,{})`，
+  避免只改内存字段的玩法（农场/背包排序/兑换码）在重启后丢失。
+- 测试：`xcommands-misc.test.js` 3 条；全量 761 条（760 通过 + 1 PG 跳过）。
