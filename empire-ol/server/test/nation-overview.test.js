@@ -54,7 +54,9 @@ test('r=83 mode=1 国家总览：字段不再全 0，a=numId/名称/公告/皇�
   assert.equal(o.e, 500, '进入费用');
   assert.equal(o.E, king.name, '皇帝名');
   assert.equal(o.K, king.name, '创建者');
-  assert.equal(o.l, 10, '税率 10%');
+  assert.equal(o.C, 10, 'C = 税率 10%');
+  assert.equal(o.D, 1, 'D = 国家等级');
+  assert.equal(o.c, Number(social.nationOf(king).treasury) + 100, 'c = 国力 = 国库 + 成员×100');
 });
 
 test('r=83 mode=1 无国家：a=0 且只发 8 字节', () => {
