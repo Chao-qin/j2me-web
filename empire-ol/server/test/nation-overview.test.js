@@ -1,9 +1,11 @@
 // r=83 mode=1 国家总览（bf.a>0 才会读后续字段）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accounts, handleNationText, handleNationInfo } from '../src/handlers.js';
+import { accounts, handleNationText, handleNationInfo, handleProfile, handleNation } from '../src/handlers.js';
 import { nationOverviewResponse } from '../src/protocol.js';
 import * as social from '../src/social.js';
+import * as wedding from '../src/wedding.js';
+import { sessions } from '../src/sessions.js';
 
 class DIS {
   constructor(b) { this.b = b; this.p = 0; }
@@ -168,4 +170,67 @@ test('bit9 实体带真实国家 id/名称/官阶/称号，不再读空字段', 
   assert.equal(b.readInt32BE(p), social.nationNumId(social.nationOf(king))); p += 4;
   assert.equal(readUtf(), created.nation.name, 'bH = 国家名');
   assert.equal(b.readUInt8(p), 4, 'bI = 国王');
+});
+
+test('r=41 角色详情：bm/bG/bH/bI/aH 用玩家真实称号/国家/官阶/配偶', () => {
+  const king = newPlayer('prof');
+  king.title = '大侠';
+  const spouse = newPlayer('profsp');
+  const created = social.createNation(king, `档案国${Date.now()}`);
+  assert.equal(created.ok, true, JSON.stringify(created));
+  wedding.setPlayerResolver(id => accounts.findPlayer(id));
+  const wed = wedding.marry({ hostPid: king.id, spousePid: spouse.id });
+  assert.equal(wed.ok, true, JSON.stringify(wed));
+
+  const b = handleProfile({ pid: String(king.id) });
+  assert.equal(b[0], 41);
+  assert.equal(b.readInt16BE(1), 0);
+  let p = 3;
+  // bxDetailEntity：bk bF gx gy bz bA by look bn bB bC bD _ by4
+  p += 4 + 4 + 1 + 1 + 4 + 4 + 4 + 1 + 1 + 4 + 4 + 1 + 1 + 1;
+  const u16 = () => { const n = b.readUInt16BE(p); p += 2; return n; };
+  const utf = () => { const n = u16(); const s = b.subarray(p, p + n).toString('utf8'); p += n; return s; };
+  assert.equal(utf(), king.name);
+  assert.equal(utf(), '大侠', 'bm = 称号');
+  assert.equal(b.readUInt8(p), Number(king.level) || 1); p += 1;
+  assert.equal(b.readInt32BE(p), social.nationNumId(social.nationOf(king))); p += 4;
+  assert.equal(utf(), created.nation.name, 'bH = 所属国家');
+  assert.equal(b.readUInt8(p), 4, 'bI = 国王'); p += 1;
+  assert.ok(b.readUInt8(p) === 0); p += 1; // bo
+  p += 4; // aA
+  assert.equal(b.readUInt8(p), 4, '尾部 bI 也是官阶'); p += 1;
+  p += 4; // ar
+  assert.equal(utf(), spouse.name, 'aH = 配偶');
+});
+
+test('r=85 成员行：bI=真实官阶，bM bit0=在线状态', () => {
+  const king = newPlayer('n85k');
+  const member = newPlayer('n85m');
+  const created = social.createNation(king, `成员国${Date.now()}`);
+  assert.equal(created.ok, true, JSON.stringify(created));
+  assert.equal(social.joinNation(member, created.nation.id).ok, true);
+  sessions.touch(member.id, { mapId: 1, x: 8, y: 6 });   // 只有成员在线
+
+  const b = handleNation({ r: '85', pid: String(king.id) });
+  assert.equal(b[0], 85);
+  const n = b.readInt16BE(1);
+  assert.equal(n, 2, '国王 + 成员');
+  assert.equal(b.readInt32BE(3), social.nationNumId(social.nationOf(king)));
+  let p = 7;
+  const rows = [];
+  for (let i = 0; i < n; i++) {
+    const id = b.readInt32BE(p); p += 4;
+    const len = b.readUInt16BE(p); p += 2;
+    const name = b.subarray(p, p + len).toString('utf8'); p += len;
+    const level = b.readUInt8(p++); const klass = b.readUInt8(p++);
+    const bI = b.readUInt8(p++); const bM = b.readUInt8(p++);
+    rows.push({ id, name, level, klass, bI, bM });
+  }
+  assert.equal(p, b.length, 'r=85 字节完全消费');
+  const k = rows.find(r => r.id === Number(king.id));
+  const m = rows.find(r => r.id === Number(member.id));
+  assert.equal(k.bI, 4, '国王 = 4');
+  assert.equal(m.bI, 1, '国民 = 1');
+  assert.equal(k.bM & 1, 0, '国王未建立会话 → 不在线');
+  assert.equal(m.bM & 1, 1, '成员有会话 → 在线');
 });
