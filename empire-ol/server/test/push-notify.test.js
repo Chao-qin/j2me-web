@@ -7,7 +7,7 @@
 //   bx.a(byte,int) @ bx.java:980-998 只认 attr 30/32/113
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accounts, playerFor, handleMap } from '../src/handlers.js';
+import { accounts, playerFor, handleMap, handleHeartbeat } from '../src/handlers.js';
 import { handleTextMessage } from '../src/handlers.js';
 import { world } from '../src/world.js';
 import { packText } from '../src/protocol.js';
@@ -16,6 +16,7 @@ import * as mail from '../src/mail.js';
 import * as items from '../src/items.js';
 import * as auction from '../src/auction.js';
 import * as social from '../src/social.js';
+import { sessions } from '../src/sessions.js';
 
 const map = world.getMap(1);
 
@@ -144,4 +145,32 @@ test('公会科技研究成功后，成员在游戏内收到提示', () => {
 
   assert.ok(segment(leader.pid).includes(packText('公会科技')), '研究发起人应收到通知');
   assert.ok(segment(member.pid).includes(packText('公会科技')), '普通成员同样要看得见');
+});
+
+
+test('xsettitle → 同图玩家收到 xalter_title（称号 bx.bm）', () => {
+  const a = newPlayer('push-title-a');
+  const b = newPlayer('push-title-b');
+  // newPlayer 的 handleMap 不发移动，会话表要靠 touch 登记（同 r=85 在线判定）。
+  sessions.touch(a.pid, { mapId: 1, x: 2, y: 2, dir: 0 });
+  sessions.touch(b.pid, { mapId: 1, x: 3, y: 2, dir: 0 });
+  // 聊天框路径：xsettitle <名字>（客户端自己不更新 ai.g.bm，必须靠推送）
+  const own = handleHeartbeat({ r: '12', pid: a.pid, map: '1', msg: 'xsettitle 大侠' });
+  const seg = segment(b.pid);
+  assert.ok(seg.includes(packText(`xalter_title ${a.pid} 大侠`)), '同图玩家应收到新称号');
+  // 本人也要收到（聊天框路径本地不赋值；本人在本次 r12 响应里就带着）
+  assert.ok(own.includes(packText(`xalter_title ${a.pid} 大侠`)), '本人同步');
+  // 清空称号 → 客户端约定用 "x"
+  handleHeartbeat({ r: '12', pid: a.pid, map: '1', msg: 'xsettitle 0 0' });
+  assert.ok(segment(b.pid).includes(packText(`xalter_title ${a.pid} x`)), '清空用 x');
+});
+
+test('xalter_title 跨地图不下发（其它图没有该实体）', () => {
+  const a = newPlayer('push-title-map-a');
+  const b = newPlayer('push-title-map-b');
+  sessions.touch(a.pid, { mapId: 1, x: 2, y: 2, dir: 0 });
+  sessions.touch(b.pid, { mapId: 2, x: 3, y: 2, dir: 0 });   // b 在 2 号图
+  push.clear(b.pid);
+  handleHeartbeat({ r: '12', pid: a.pid, map: '1', msg: 'xsettitle 隐者' });
+  assert.ok(!segment(b.pid).includes(packText(`xalter_title ${a.pid} 隐者`)), '异图不推');
 });

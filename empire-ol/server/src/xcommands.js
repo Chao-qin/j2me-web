@@ -543,7 +543,7 @@ export function dispatchXCommand(player, raw, deps = {}) {
     }
 
     // ── 其它按钮
-    case 'xsettitle':
+    case 'xsettitle': {
       if (/^\d+$/.test(String(args[0] ?? ''))) {
         // 客户端称号窗：`xsettitle <称号id> <level>` / `xsettitle 0 0` 清空
         result = achievements.setTitle(player, num(args[0]));
@@ -551,7 +551,13 @@ export function dispatchXCommand(player, raw, deps = {}) {
         player.title = args.join(' ').slice(0, 20);
         result = { ok: true, title: player.title };
       }
+      // 称号只存在实体表 bx.bm 里：必须推 `xalter_title <pid> <称号|'x'>`
+      // （bi.java:19456-19470），否则其他玩家要等重新同步实体才看到新称号。
+      if (result?.ok) {
+        try { deps.onTitleChange?.(player); } catch { /* 推送失败不影响设置 */ }
+      }
       break;
+    }
     case 'xenter':
       result = deps.enterMap ? deps.enterMap(player, num(args[0])) : { ok: false, reason: 'unsupported' };
       break;
