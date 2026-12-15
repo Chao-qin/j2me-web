@@ -1,5 +1,15 @@
 # 烬野 / Emberwild 逆向复活进度
 
+## 最新进展（2026-12-15 续 31：仇人/国家管理）
+
+- xrelationadd enemy / xrelationdel：仇人列表，删除时先好友后仇人。
+- xcountrymodify msg/enterfee：国家公告、入境费。
+- xcountrydismiss：国王解散国家，成员 nationId 清空。
+- 单测 relations 2 + nation-admin 2；全量 793 条（792 通过 + 1 PG 跳过）。
+
+---
+
+
 ## 最新进展（2026-12-15 续 30：融合天赋金币）
 
 - ce12 e=15：融合天赋确认按剩余点扣 2 金，余额不足不扣。

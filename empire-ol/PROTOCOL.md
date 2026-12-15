@@ -3000,3 +3000,14 @@ matchOrderWithListing(buyer, seller, listing, order):
 - 服务端 `applyGoldDelta`：只接受负增量（扣款），`spendGold` 校验余额；
   余额不足返回 `insufficient_gold`，不部分扣款。
 - 测试：`item-gaps.test.js` 增至 10 条；全量 **789 条（788 通过 + 1 PG 跳过，0 失败）**。
+
+## 六十五、仇人关系 / 国家公告·入境费·解散
+
+- **xrelationadd enemy <pid>**（t4 358）：之前返回 `unsupported_relation`；
+  现在写 `player.enemies`，`xrelationdel` 先删好友、再删仇人（`removeRelation`）。
+- **xcountrymodify msg <文本>**（t4 367）：`nation.message`，国王/官员可改。
+- **xcountrymodify enterfee <N>**（t4 366）：`nation.enterFee`，0..1000000。
+- **xcountrydismiss**（t4 369）：仅国王可解散；清除所有成员 `nationId` 并删除国家。
+- `syncNation` 给老国家补 `enterFee/message` 默认值。
+- 测试：`relations.test.js` 2 条、`nation-admin.test.js` 2 条；
+  全量 **793 条（792 通过 + 1 PG 跳过，0 失败）**。
