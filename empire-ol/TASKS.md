@@ -45,6 +45,7 @@
 | r=107 任务/成就 | `ai.o @ ai.java:3750` | 富行/短行 + page×10 分页；领取后 listRows 过滤已领取（HTTP 6→5） |
 | r=105 status1/2/3 | `ai.p(byte[],Vector) @ ai.java:3798` | status2：csRecord 全字段（升级需求 u=等级×100、v/ w 道具）；status3：详情 a/b/c/g/h/i/k/j/l/o/e/f/d/biE/biH；`d`=Harvest protection 无模型保持 0，建筑状态 2（建造中）无模型 |
 | r=93 搜索/分页 | `ai.a(Vector,byte[]) @ ai.java:6377` | type=1 我的寄售 / type=2 名称搜索 / type=3 四字节过滤；page×SIZE=30 分页；status 1/2 选窗口 |
+| r=94 拍卖动作 | `ai.q(byte[]) @ ai.java:6408` | op=1 买挂单 / op=2 撤挂单 / op=3 向求购单供货（cnt+背包槽，部分成交）/ op=4 撤销求购（回 n3）；`action` 1/2/3/4 与客户端文案一致（§134） |
 | r=95 拍卖/分页 | `ai.G @ ai.java:6458` | kind 0/1/2 三种 UTF 分支；page×15 分页；a/h/d/e/f/g 行字段一致 |
 | r=87 充值档位 | `ai.D @ ai.java:5587` | 语义=充值档位（Gold/Silver recharge → 窗口 87/119）；`-100` 说明行、配置档位按 type 下发；支付到账依赖外部 wappay 网关（无回调协议，§133） |
 | r=88/89/90/107 | 见 PROTOCOL §119 | 结构逐字段一致；r=90 节点坐标/等级区间已加回归 |
