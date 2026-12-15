@@ -241,7 +241,7 @@ export function isAcceptCommand(cmd) {
   const l = num(cmd.l), m = num(f.m);
   if (!m || l !== m) return false;
   if (Number(f.e) !== 0) return false;
-  // f=-3 是比武邀请的接受（bi.java:5396），不能当队伍接受
-  if (Number(f.f) < 0) return false;
+  // ★ f 是 m 的低 8 位：128..255 会被 readInt8 读成负数（如 pid 385 → f=-127），
+  //   不能因此拒绝；只按无符号低字节比较。比武接受走的是 ce type50 i=-3。
   return (m & 0xff) === (Number(f.f) & 0xff);
 }

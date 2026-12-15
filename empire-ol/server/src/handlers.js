@@ -54,6 +54,10 @@ import { consumeResetCode } from './recovery.js';
 
 export const accounts = new AccountStore();
 
+// 国家结算需要按 pid 找玩家并持久化统计（social 不直接依赖 AccountStore）。
+social.setPlayerResolver?.(id => accounts.findPlayer(String(id)));
+social.setStatSink?.((pid, stats) => accounts.updatePlayer(pid, { stats }));
+
 /**
  * 玩家当前的战斗随机种子（= 客户端里的 ai.aF）。
  * 客户端 `new cr(ai.aF, units)` 用它初始化战斗 RNG（bi.java:10409），
@@ -3469,11 +3473,10 @@ export function handleBattleEnd(params = {}) {
 
   // 玩家统计：胜利 +1 胜场；PvE 击杀按怪物组成员数，PvP 击杀 1。
   // 放在幂等 claim 之后，重复 r=33 不会重复累计。
-  if (acc && victory) {
+  if (acc && victory && !isPvp) {
     playerStats.recordBattle(acc, {
       victory: true,
-      pvp: isPvp,
-      kills: isPvp ? 1 : (group?.members?.length || 1),
+      kills: group?.members?.length || 1,
     });
     accounts.updatePlayer(acc.id, { stats: acc.stats });
   }
@@ -3567,6 +3570,11 @@ function settlePvp(acc, pid, result) {
       gold: goldOf(acc), goldLedger: acc.goldLedger,
       arenaPoints: points,
     };
+    // PvP 统计：只有胜方 +1 胜场/+1 击杀（败方不累计），双方各落一次库。
+    if (result.victory) {
+      playerStats.addStats(acc, { wins: 1, kills: 1 });
+      patch.stats = acc.stats;
+    }
     patch.level = lv.level;
     patch.exp = lv.exp;
     patch.expMax = lv.expMax;
@@ -3575,11 +3583,16 @@ function settlePvp(acc, pid, result) {
   if (foe) {
     const fMax = maxHpOf(foe);
     const fMaxMp = maxMpOf(foe);
-    accounts.updatePlayer(foeId, {
+    const fPatch = {
       hp: Math.max(1, Math.min(fMax, Math.floor(result.foe?.hp ?? fMax))),
       mp: Math.max(0, Math.min(fMaxMp, Math.floor(result.foe?.mp ?? fMaxMp))),
       arenaPoints: (Number(foe.arenaPoints) || 0) + (result.victory ? loseGain : winGain),
-    });
+    };
+    if (!result.victory) {
+      playerStats.addStats(foe, { wins: 1, kills: 1 });
+      fPatch.stats = foe.stats;
+    }
+    accounts.updatePlayer(foeId, fPatch);
   }
 }
 

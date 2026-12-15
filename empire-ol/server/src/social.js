@@ -8,6 +8,18 @@ import { spendGold, grantGold, goldOf } from './economy.js';
 import * as push from './push.js';
 import { addStats } from './playerStats.js';
 
+// 由 handlers 注入：国战结算时给双方成员累计 nationContrib。
+let resolvePlayer = () => null;
+let statSink = null;
+export function setPlayerResolver(fn) { resolvePlayer = typeof fn === 'function' ? fn : () => null; }
+export function setStatSink(fn) { statSink = typeof fn === 'function' ? fn : null; }
+function creditNationContrib(pid, n = 1) {
+  const p = resolvePlayer(pid);
+  if (!p) return;
+  addStats(p, { nationContrib: n });
+  try { statSink?.(String(pid), p.stats); } catch { /* 持久化失败不影响结算 */ }
+}
+
 /**
  * 长线事件 → 客户端定向通知（r13 bit1024，见 push.js）。
  * 公会科技/国家战争原本只有 HTTP API，玩家在游戏里完全看不见结果；
@@ -1011,6 +1023,10 @@ function settleWarNow(war, winnerNationId, at) {
   if (ln) {
     announce(ln.members, `国战 #${war.id} 失利，国库被夺 ${spoils} 金币`
       + (captured ? `，「${captured.seatNationName}据点」被${captured.toNationName}占领` : ''), '国战');
+  }
+  // 国战参与贡献：双方成员各 +1（r=41 c(95) 展示）
+  for (const pid of new Set([...(wn.members || []), ...(ln?.members || [])].map(String))) {
+    creditNationContrib(pid, 1);
   }
   liveops.audit({
     actor: 'system', action: 'nation_settle_war', pid: null,

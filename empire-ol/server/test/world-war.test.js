@@ -203,5 +203,8 @@ test('r=26 可宣战数 q/p、当前占领 i、结算后据点易主', () => {
   social.settleWar(joined.war.id, na.nation.id);
   row = parseR26(handleWorldWarList({ pid: String(a.id) })).rows.find(r => r.a === tgtNum);
   assert.equal(row.i, na.nation.name, '结算后当前占领 = 胜方');
+  // 国战贡献：宣战者 +1（宣战）+1（结算），双方成员结算各 +1
+  assert.equal(statsOf(accounts.findPlayer(a.id)).nationContrib, 2, '宣战 + 结算参与');
+  assert.equal(statsOf(accounts.findPlayer(b.id)).nationContrib, 1, '防守方成员结算参与');
 });
 
