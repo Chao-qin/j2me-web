@@ -64,11 +64,11 @@
 | 心跳任务/背包命令 | 12B 记录必须 `compressCeRecord` 成 ce.d 压缩流，否则客户端整批丢命令 | PROTOCOL §138/§140 + heartbeat-cmd-codec.test.js |
 | 国战储备银 | `reserveSilver` 已存储/扣款；r=83 r/s、r=26 j/k、r=25 k 全部接线 | PROTOCOL §140 |
 | r=51 家园升级费用/时间 | 客户端 bt 读取四项；命令无参数、原服数值无来源 → 金价即时升级，其余 0 | PROTOCOL §140 |
-| r=83 t/D | 只有读取点与列名（bi.java:6664/6684、ck.java:555）；r=83 请求仅 type/cid/pid、无国家等级/声望命令 → 不发假数据 | PROTOCOL §143 |
-| r=105 d/状态2 | 请求与 7 个农场命令均无时长/建造参数 → d=0、状态 0/1 | PROTOCOL §143 |
+| r=83 t/D | 静态证明仅解析器写（ai.java:4939/4952）；已持久化 level/rep + 后台 meta 写入口，r=83 下发 | PROTOCOL §146 |
+| r=105 d/状态2 | 状态2=成熟可收获（字符串971）；d=守卫剩余秒（字符串1295/1304） | PROTOCOL §146 |
 | r=93 三币种 | 挂单存单价金/银/铜，r=93 回 ab/ac/ad + 税率 5；购买按三币种+税结算 | PROTOCOL §144 + auction-in-game.test.js |
 | 路由总审计 | 客户端 65 条 r= 字面量全部注册；服务端 67 条（r33/r79 动态）；x 命令 63 条全覆盖 | PROTOCOL §145 |
-| 最终无源项 | wappay 回调 / r83 t,D / r105 d,状态2 / 照片 WAP / r90 背景图，逐条证据 | PROTOCOL §145 |
+| 最终无源项 | wappay 回调 / 照片 WAP 仅剩外部依赖；r83/r105/r90 已实现（§146） | PROTOCOL §145/§146 |
 | 世界状态 ce18 | 实体 Y/Z/aa/ac/ad/ae + 心跳 type18 全链路；客户端无申请入口，后台 `/api/admin/status` 为唯一写入源；解毒草清 debuff | PROTOCOL §141 + world-status.test.js |
 | 农场点发放 | `farm.grantPoints` + `/api/admin/farm/points`（正数/100 万封顶/审计），守卫走真实 xfarmguarder | PROTOCOL §141 |
 | r=30/36 记录 70/71 | e/f/g/h/i/j/k 与暴击位按 ce.b/ab.a 解码回归 | PROTOCOL §141 + battle-round-wire.test.js |

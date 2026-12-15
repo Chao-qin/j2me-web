@@ -50,6 +50,16 @@ export function remainingSeconds(b, t = now()) {
   return Math.max(0, Math.ceil((Number(b.endAt) - t) / 1000));
 }
 
+/**
+ * 客户端 cs.a() 状态（cs.java:51-72 + 字符串 968/971/972）：
+ *   0 = Idle；1 = 生产倒计时；2 = Has been harvested（可收获）。
+ * 以前只发 0/1，作物成熟后仍显示「生产中」。
+ */
+export function statusOf(b, t = now()) {
+  if (!b || b.state !== 'growing') return 0;
+  return remainingSeconds(b, t) > 0 ? 1 : 2;
+}
+
 export function create(player, type = 1) {
   if (!player) return { ok: false, reason: 'no_player' };
   const def = FARM_TYPES[Number(type)] || FARM_TYPES[1];
@@ -160,10 +170,11 @@ export function listRows(farm) {
 // status=1 生产总览（t 对象）。
 export function timerRows(farm) {
   if (!farm) return [];
+  const t = now();
   const rows = farm.buildings.map(b => ({
     a: b.slot, c: b.kind,
-    g: b.state === 'growing' ? 1 : 0,
-    seconds: remainingSeconds(b),
+    g: statusOf(b, t),
+    seconds: remainingSeconds(b, t),
   }));
   rows.push({
     label: farm.name || '农场',
@@ -179,11 +190,11 @@ export function detailRow(farm, slot) {
   const b = buildingAt(farm, slot);
   if (!b) return null;
   const kind = KIND[b.kind] || KIND[4];
-  const growing = b.state === 'growing';
   const product = b.product || { ...kind.product, count: 1 };
+  const guard = guardInfo(farm);
   return {
     c: b.kind, b: b.level, a: b.slot,
-    g: growing ? 1 : 0,
+    g: statusOf(b),
     h: Math.max(1, Number(b.workers) || 1),
     // bn.java:222-227：a.i>0 时显示 a.k（产物名），a.j>0 时显示 a.l（第二产物）。
     i: Number(product.defId) || 0, j: 0,
@@ -191,7 +202,9 @@ export function detailRow(farm, slot) {
     o: farm.points || 0,
     seconds: remainingSeconds(b),
     f: kind.seconds,
-    d: 0,
+    // d = Harvest protection（字符串 1304）：守卫剩余保护秒数；
+    // 字符串 1295「雇佣守卫后 24 小时内农场受保护」。
+    d: guard ? Math.max(0, Math.ceil((Number(guard.expiresAt) - now()) / 1000)) : 0,
     biE: 0, biHSeconds: 0,
   };
 }

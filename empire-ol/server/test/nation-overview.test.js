@@ -100,6 +100,28 @@ test('r=83 r/s 与 r=26 j/k = 宣战储备金/银（银已接线）', () => {
   social.settleWar(decl.war.id, na.id);
 });
 
+test('r=83 D/t 数据驱动：后台设置国家等级/声望后直接下发', () => {
+  const king = newPlayer('meta');
+  const created = social.createNation(king, `等级国${Date.now()}`);
+  assert.equal(created.ok, true);
+  const n = social.nationOf(king);
+  assert.equal(n.level, 1, '新建默认 1 级');
+  assert.equal(n.rep, 0, '新建默认 0 声望');
+
+  const set = social.setNationMeta(n.id, { level: 6, rep: 1234 });
+  assert.equal(set.ok, true);
+  assert.equal(set.level, 6);
+  assert.equal(set.rep, 1234);
+
+  const o = parseOverview(handleNationText({ pid: String(king.id), type: '1' }));
+  assert.equal(o.D, 6, 'bf.D = National level');
+  assert.equal(o.t, 1234, 'bf.t = 声望值');
+  // 越界值收敛，不把客户端 byte 打崩
+  social.setNationMeta(n.id, { level: 999, rep: -5 });
+  assert.equal(social.nationOf(king).level, 255);
+  assert.equal(social.nationOf(king).rep, 0);
+});
+
 test('r=83 mode=3 国家文本：5 行都有内容（公告/税率/入境费不再空）', () => {
   const king = newPlayer('txt');
   const created = social.createNation(king, `文本国${Date.now()}`);

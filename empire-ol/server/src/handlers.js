@@ -52,6 +52,7 @@ import * as chat from './chat.js';
 import * as gm from './gm.js';
 import * as push from './push.js';
 import * as worldStatus from './worldStatus.js';
+import { worldMapBackgroundPng, worldMapIconPng } from './worldMapImage.js';
 import { issueCaptcha, verifyCaptcha } from './captcha.js';
 import { grantGold, goldOf, moneyOf } from './economy.js';
 import { consumeResetCode } from './recovery.js';
@@ -843,6 +844,17 @@ export function handleHeartbeat(params = {}) {
   // 覆盖客户端 tid）；② 通过 r13 bit1024 聊天泡泡（ai.n case 1024 → ai.u，
   // ai.java:5336/4812）把对手 id 告诉玩家，让他发出 r=35。
   const hbPid = String(params.pid ?? '');
+  // 竞拍离线退款：被超价时若买家不在线，退款挂账，下次心跳补发。
+  const hbAcc = hbPid ? accounts.findPlayer(hbPid) : null;
+  if (hbAcc) {
+    const refund = auction.claimPendingRefunds(hbAcc);
+    if (refund.paid) {
+      accounts.updatePlayer(hbAcc.id, {
+        gold: hbAcc.gold, silver: hbAcc.silver, copper: hbAcc.copper,
+        goldLedger: hbAcc.goldLedger,
+      });
+    }
+  }
   const pvpTask = pvpPending.get(hbPid);
   if (pvpTask && Date.now() - pvpTask.at >= 120_000) pvpPending.delete(hbPid);
   else if (pvpTask && !pvpTask.notified) {
@@ -4154,7 +4166,13 @@ export function handleMapSwitch(params = {}) {
       ]);
     }
   }
-  return mapSwitchResponse(1, list, { lines });
+  return mapSwitchResponse(1, list, {
+    lines,
+    // cj.java:34-35 需要有效图片才能得到宽高；内容包没有原版素材，
+    // 用确定性 PNG 保证布局与拖动范围正确（见 worldMapImage.js）。
+    a: worldMapBackgroundPng(),
+    b: worldMapIconPng(),
+  });
 }
 
 // r=50 婚姻/结婚信息（分发器 case 50 按 bi.C 选 ai.f/h/g）

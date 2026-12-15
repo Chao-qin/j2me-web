@@ -130,19 +130,29 @@ test('xfarm* 命令：upgrade/guarder/steal 走聊天命令通道', () => {
   assert.equal(dispatchXCommand(thief, 'xfarmsteal 1', deps()).result.reason, 'no_farm_visit');
 });
 
-test('r=105 status3：d（Harvest protection）=0，状态只编码 0/1', () => {
+test('r=105 status3：g=0 空闲/1 生产/2 可收获；d=守卫保护剩余秒数', () => {
   const p = newPlayer('prot');
   assert.equal(farm.produce(p, 0, { workers: 1 }).ok, true);
   const growing = farm.detailRow(p.farm, 0);
-  assert.equal(growing.g, 1, '生产中');
-  assert.equal(growing.d, 0, 'Harvest protection 无客户端数据源，保持 0');
+  assert.equal(growing.g, 1, '生产中（字符串 968）');
+  assert.equal(growing.d, 0, '无守卫 → Harvest protection 0');
   assert.equal(growing.biE, 0);
   assert.equal(growing.biHSeconds, 0);
+  // 到期未收：客户端 cs.a() case 2 = “Has been harvested”（字符串 971）
   p.farm.buildings[0].endAt = Date.now() - 1000;
+  const ready = farm.detailRow(p.farm, 0);
+  assert.equal(ready.g, 2, '成熟可收获');
+  assert.equal(ready.seconds, 0);
+
+  // 守卫 24h：d = 剩余保护秒数（字符串 1295/1304）
+  p.farm.points = 1200;
+  assert.equal(farm.hireGuard(p, 1).ok, true);
+  const guarded = farm.detailRow(p.farm, 0);
+  assert.ok(guarded.d > 23 * 3600 && guarded.d <= 24 * 3600, `保护时长 ${guarded.d}`);
   assert.equal(farm.harvest(p, 0).ok, true);
   const idle = farm.detailRow(p.farm, 0);
-  assert.equal(idle.g, 0, '空闲');
-  assert.equal(idle.d, 0);
+  assert.equal(idle.g, 0, '收获后空闲（字符串 972）');
+  assert.ok(idle.d > 23 * 3600, '保护仍在（与建造状态无关）');
 });
 
 test('r=105 status=3 详情：i/k 是当前产物，不再 No props', () => {

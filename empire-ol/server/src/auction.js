@@ -5,7 +5,7 @@
 //          到期无出价退回卖家，有出价则按最高价成交。
 // 税：卖家有国家时调用 social.collectTax 入国库，否则由系统回收。
 import * as items from './items.js';
-import { transferGold, spendGold, grantGold, goldOf, recordMoney } from './economy.js';
+import { grantGold, goldOf, recordMoney } from './economy.js';
 import { liveops } from './liveopsStore.js';
 import * as social from './social.js';
 import * as push from './push.js';
@@ -135,39 +135,45 @@ function withRemaining(a, now) {
   };
 }
 
-function recordPendingRefund(pid, amount, ref, at) {
+function recordPendingRefund(pid, money, ref, at) {
   if (!Array.isArray(liveops.state.auctionRefunds)) liveops.state.auctionRefunds = [];
-  liveops.state.auctionRefunds.push({ pid: String(pid), amount: Number(amount), ref, at });
+  const m = moneyOf3(money);
+  liveops.state.auctionRefunds.push({ pid: String(pid), amount: m.gold, money: m, ref, at });
   if (liveops.state.auctionRefunds.length > 500) {
     liveops.state.auctionRefunds.splice(0, liveops.state.auctionRefunds.length - 500);
   }
 }
 
-/** 退还上一买家；解析不到玩家时先记待退款，避免金币凭空消失。 */
-function refundBidder(pid, amount, ref, at = Date.now()) {
-  const amt = Math.max(0, Math.trunc(Number(amount) || 0));
-  if (!pid || !amt) return { ok: true, skipped: true };
+/** 退还上一买家（金币 + 已付税）；离线时挂账，下次心跳补发。 */
+function refundBidder(pid, money, ref, at = Date.now()) {
+  const m = moneyOf3(money);
+  if (!pid || isZero(m)) return { ok: true, skipped: true };
   const p = resolvePlayer(pid);
   if (!p) {
-    recordPendingRefund(pid, amt, ref, at);
+    recordPendingRefund(pid, m, ref, at);
     return { ok: false, reason: 'player_missing', pending: true };
   }
-  grantGold(p, amt, { reason: 'auction_bid_refund', ref });
-  announce(pid, `竞拍被超过，${amt} 金币已退回`);
+  gainMoney(p, m, { reason: 'auction_bid_refund', ref });
+  announce(pid, `竞拍被超过，${m.gold} 金币已退回`);
   return { ok: true, player: p };
 }
 
-/** 卖家到账净额 + 5% 税入国库（无国家则系统回收）。 */
-function settleProceeds(seller, gross, ref) {
-  const tax = Math.max(0, Math.floor(gross * TAX_RATE));
-  const net = Math.max(0, gross - tax);
-  grantGold(seller, net, { reason: 'auction_settle', ref: `${ref}:net` });
-  announce(seller.id, `拍卖成交，到账 ${net} 金币（税 ${tax}）`);
-  if (tax > 0) {
-    const nation = social.nationOf(seller);
-    if (nation) social.collectTax(nation.id, tax);
+/** 心跳/登录时补发离线期间产生的竞拍退款。 */
+export function claimPendingRefunds(player) {
+  if (!player) return { paid: 0, money: { gold: 0, silver: 0, copper: 0 } };
+  const list = Array.isArray(liveops.state.auctionRefunds) ? liveops.state.auctionRefunds : [];
+  let total = { gold: 0, silver: 0, copper: 0 };
+  let n = 0;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const r = list[i];
+    if (String(r.pid) !== String(player.id)) continue;
+    const m = moneyOf3(r.money ?? { gold: r.amount });
+    gainMoney(player, m, { reason: 'auction_bid_refund', ref: r.ref ?? `auction_refund:${i}` });
+    total = addMoney(total, m); n++;
+    list.splice(i, 1);
   }
-  return { tax, net };
+  if (n) liveops.save();
+  return { paid: n, money: total };
 }
 
 /**
@@ -403,26 +409,35 @@ export function bid(bidder, listingId, amount, { now = Date.now() } = {}) {
   }
 
   const due = isTop ? Math.max(0, amt - prevTop) : amt;
-  if (due > 0) {
-    const pay = spendGold(bidder, due, {
+  // 与固定价/一口价一致：买家付 5% 税（银/铜），税按当前最高价累计。
+  const taxNew = taxOf({ gold: amt, silver: 0, copper: 0 });
+  const prevTax = isTop ? moneyOf3(a.taxHeldMoney ?? {}) : { gold: 0, silver: 0, copper: 0 };
+  const taxDelta = isTop ? subMoney(taxNew, prevTax) : taxNew;
+  const cost = addMoney({ gold: due, silver: 0, copper: 0 }, taxDelta);
+  if (!isZero(cost)) {
+    const pay = payMoney(bidder, cost, {
       reason: 'auction_bid',
       ref: `auction_bid:${a.id}:${(a.bids || []).length}:${at}`,
     });
-    if (!pay.ok) return { ok: false, reason: pay.reason || 'insufficient_gold', gold: goldOf(bidder) };
+    if (!pay.ok) return { ok: false, reason: pay.reason || 'insufficient_gold', gold: goldOf(bidder), need: cost };
   }
 
   let refundedPid = null;
   let refundedAmount = 0;
+  let refundedTax = { gold: 0, silver: 0, copper: 0 };
   if (prevTop > 0 && a.topBidderPid && !isTop) {
     refundedPid = String(a.topBidderPid);
     refundedAmount = prevTop;
-    refundBidder(refundedPid, prevTop, `auction_refund:${a.id}:${(a.bids || []).length}`, at);
+    refundedTax = moneyOf3(a.taxHeldMoney ?? {});
+    refundBidder(refundedPid, addMoney({ gold: prevTop, silver: 0, copper: 0 }, refundedTax),
+      `auction_refund:${a.id}:${(a.bids || []).length}`, at);
   }
 
   a.bids ||= [];
   a.bids.push({ pid: String(bidder.id), amount: amt, at });
   a.topBidderPid = String(bidder.id);
   a.topBid = amt;
+  a.taxHeldMoney = taxNew;
   if (String(a.sellerPid) !== String(bidder.id)) {
     announce(a.sellerPid, `你的挂单 #${a.id} 有人出价 ${amt} 金币`);
   }
@@ -462,30 +477,31 @@ export function buyout(buyer, listingId, { now = Date.now() } = {}) {
   const prevTop = Math.max(0, Math.trunc(Number(a.topBid) || 0));
   const isTop = a.topBidderPid && String(a.topBidderPid) === String(buyer.id);
   const due = isTop ? Math.max(0, price - prevTop) : price;
-  if (due > 0) {
-    const pay = spendGold(buyer, due, {
+  // 一口价确认窗同样按客户端公式加税（cg.java:696-712），税由买家承担。
+  // 若买家本来就是最高出价者，只补与已付税的差额。
+  const tax = taxOf({ gold: price, silver: 0, copper: 0 });
+  const prevTax = isTop ? moneyOf3(a.taxHeldMoney ?? {}) : { gold: 0, silver: 0, copper: 0 };
+  const taxDue = isTop ? subMoney(tax, prevTax) : tax;
+  const cost = addMoney({ gold: due, silver: 0, copper: 0 }, taxDue);
+  if (!isZero(cost)) {
+    const pay = payMoney(buyer, cost, {
       reason: 'auction_buyout',
       ref: `auction_buyout:${a.id}:${at}`,
     });
-    if (!pay.ok) return { ok: false, reason: pay.reason || 'insufficient_gold', gold: goldOf(buyer) };
+    if (!pay.ok) return { ok: false, reason: pay.reason || 'insufficient_gold', gold: goldOf(buyer), need: cost };
   }
 
   let refundedPid = null;
   let refundedAmount = 0;
+  let refundedTax = { gold: 0, silver: 0, copper: 0 };
   if (prevTop > 0 && a.topBidderPid && !isTop) {
     refundedPid = String(a.topBidderPid);
     refundedAmount = prevTop;
-    refundBidder(refundedPid, prevTop, `auction_refund:${a.id}:buyout`, at);
+    refundedTax = moneyOf3(a.taxHeldMoney ?? {});
+    refundBidder(refundedPid, addMoney({ gold: prevTop, silver: 0, copper: 0 }, refundedTax),
+      `auction_refund:${a.id}:buyout`, at);
   }
-
-  // 一口价确认窗同样按客户端公式加税（cg.java:696-712），税由买家承担。
-  const tax = taxOf({ gold: price, silver: 0, copper: 0 });
-  if (!isZero(tax)) {
-    const taxed = payMoney(buyer, tax, {
-      reason: 'auction_buyout_tax', ref: `auction_buyout_tax:${a.id}`,
-    });
-    if (!taxed.ok) return { ok: false, reason: taxed.reason, need: tax };
-  }
+  a.taxHeldMoney = { gold: 0, silver: 0, copper: 0 };
   gainMoney(seller, { gold: price, silver: 0, copper: 0 }, {
     reason: 'auction_buyout_sell', ref: `auction_buyout:${a.id}`,
   });
@@ -510,6 +526,7 @@ export function buyout(buyer, listingId, { now = Date.now() } = {}) {
     net,
     refundedPid,
     refundedAmount,
+    refundedTax,
     gold: goldOf(buyer),
   };
 }
@@ -552,7 +569,13 @@ export function settleExpired(now = Date.now()) {
         continue;
       }
       const price = Math.max(0, Math.trunc(Number(a.topBid) || 0));
-      const { tax, net } = settleProceeds(seller, price, `auction_settle:${a.id}`);
+      // 出价时已由买家付税（taxHeldMoney），成交时卖家拿全款、税入国库。
+      const tax = moneyOf3(a.taxHeldMoney ?? taxOf({ gold: price }));
+      gainMoney(seller, { gold: price, silver: 0, copper: 0 }, {
+        reason: 'auction_settle', ref: `auction_settle:${a.id}`,
+      });
+      collectTaxMoney(seller, tax, `auction_settle_tax:${a.id}`);
+      const net = price;
       items.addItem(buyer, a.defId, a.count);
       items.syncPlayerRows(buyer);
       a.status = 'sold';
